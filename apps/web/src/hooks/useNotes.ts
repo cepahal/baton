@@ -21,7 +21,7 @@ export type NotesState = {
 };
 
 /** The canvas's sticky notes, shared with everyone on the hub and kept live by the socket. */
-export function useNotes(): NotesState {
+export function useNotes(personal = false): NotesState {
   const [notes, setNotes] = useState<Note[]>([]);
   const [error, setError] = useState<string | undefined>(undefined);
   const notesRef = useRef(notes);
@@ -29,14 +29,23 @@ export function useNotes(): NotesState {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetchNotes(controller.signal).then(
-      (loaded) => setNotes((current) => mergeNotes(loaded, current)),
-      (err: unknown) => {
-        if (!controller.signal.aborted) setError(message(err));
-      },
-    );
-    return () => controller.abort();
-  }, []);
+    const load = () =>
+      fetchNotes(controller.signal, personal).then(
+        (loaded) => {
+          if (!controller.signal.aborted)
+            setNotes((current) => (personal ? loaded : mergeNotes(loaded, current)));
+        },
+        (err: unknown) => {
+          if (!controller.signal.aborted && !personal) setError(message(err));
+        },
+      );
+    void load();
+    const interval = personal ? setInterval(load, 1500) : undefined;
+    return () => {
+      controller.abort();
+      clearInterval(interval);
+    };
+  }, [personal]);
 
   const onMessage = useCallback((m: NotesMessage) => setNotes((n) => applyNotesMessage(n, m)), []);
   const fail = useCallback((err: unknown) => setError(message(err)), []);
@@ -44,7 +53,7 @@ export function useNotes(): NotesState {
   const create = useCallback(
     async (body: NoteCreate) => {
       try {
-        const note = await createNote(body);
+        const note = await createNote(body, personal);
         setNotes((n) => mergeNotes(n, [note]));
         return note;
       } catch (err) {
@@ -52,24 +61,24 @@ export function useNotes(): NotesState {
         return undefined;
       }
     },
-    [fail],
+    [fail, personal],
   );
 
   const update = useCallback(
     (id: string, patch: NotePatch) => {
       // Shown at once; the hub's echo (or the response) confirms it.
       setNotes((n) => n.map((x) => (x.id === id ? applyPatch(x, patch) : x)));
-      patchNote(id, patch).then((note) => setNotes((n) => mergeNotes(n, [note])), fail);
+      patchNote(id, patch, personal).then((note) => setNotes((n) => mergeNotes(n, [note])), fail);
     },
-    [fail],
+    [fail, personal],
   );
 
   const remove = useCallback(
     (id: string) => {
       setNotes((n) => n.filter((x) => x.id !== id));
-      deleteNote(id).catch(fail);
+      deleteNote(id, personal).catch(fail);
     },
-    [fail],
+    [fail, personal],
   );
 
   const attach = useCallback(

@@ -9,6 +9,7 @@ import {
   NoteResponse,
   NotesResponse,
 } from "@baton/core";
+import { batonFetch } from "./mcp-app.js";
 
 export const NOTE_COLORS: readonly NoteColor[] = ["yellow", "pink", "orange", "blue"];
 
@@ -26,14 +27,14 @@ async function failure(res: Response, what: string): Promise<Error> {
   return new Error(`${what}: ${reason}`);
 }
 
-export async function fetchNotes(signal?: AbortSignal): Promise<Note[]> {
-  const res = await fetch("/notes", signal ? { signal } : {});
+export async function fetchNotes(signal?: AbortSignal, personal = false): Promise<Note[]> {
+  const res = await batonFetch(personal ? "/local/notes" : "/notes", signal ? { signal } : {});
   if (!res.ok) throw await failure(res, "Couldn't load sticky notes");
   return NotesResponse.parse(await res.json()).notes;
 }
 
-export async function createNote(body: NoteCreate): Promise<Note> {
-  const res = await fetch("/notes", {
+export async function createNote(body: NoteCreate, personal = false): Promise<Note> {
+  const res = await batonFetch(personal ? "/local/notes" : "/notes", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -42,18 +43,24 @@ export async function createNote(body: NoteCreate): Promise<Note> {
   return NoteResponse.parse(await res.json()).note;
 }
 
-export async function patchNote(id: string, patch: NotePatch): Promise<Note> {
-  const res = await fetch(`/notes/${encodeURIComponent(id)}`, {
-    method: "PATCH",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(patch),
-  });
+export async function patchNote(id: string, patch: NotePatch, personal = false): Promise<Note> {
+  const res = await batonFetch(
+    `${personal ? "/local/notes" : "/notes"}/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    },
+  );
   if (!res.ok) throw await failure(res, "Couldn't save the note");
   return NoteResponse.parse(await res.json()).note;
 }
 
-export async function deleteNote(id: string): Promise<void> {
-  const res = await fetch(`/notes/${encodeURIComponent(id)}`, { method: "DELETE" });
+export async function deleteNote(id: string, personal = false): Promise<void> {
+  const res = await batonFetch(
+    `${personal ? "/local/notes" : "/notes"}/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+  );
   if (!res.ok && res.status !== 404) throw await failure(res, "Couldn't remove the note");
 }
 
@@ -62,7 +69,7 @@ export async function uploadFile(file: File): Promise<NoteFile> {
   if (file.size > NOTE_FILE_MAX_BYTES) {
     throw new Error(`${file.name} is over ${NOTE_FILE_MAX_BYTES / (1024 * 1024)} MB`);
   }
-  const res = await fetch("/blobs", {
+  const res = await batonFetch("/blobs", {
     method: "POST",
     headers: { "content-type": "application/octet-stream" },
     body: file,

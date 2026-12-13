@@ -7,11 +7,13 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:mcp-app": "vite build --mode mcp-app",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@baton/core": "workspace:*",
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
     "@tanstack/react-virtual": "^3.14.25",
     "@xyflow/react": "^12.12.1",
     "react": "^19.3.1",
@@ -24,6 +26,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
-    "vite": "^8.3.5"
+    "vite": "^8.3.5",
+    "vite-plugin-singlefile": "^2.3.4"
   }
 }

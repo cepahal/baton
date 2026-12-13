@@ -4,6 +4,8 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "customConditions": [],
+    "paths": { "@baton/core": ["../../packages/core/src/index.ts"] },
     "jsx": "react-jsx",
     "types": ["vite/client", "node"],
     "declaration": false

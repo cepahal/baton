@@ -1,6 +1,7 @@
 import type { Handoff, HandoffMessage } from "@baton/core";
 import { useCallback, useEffect, useState } from "react";
 import { fetchHandoffs, mergeHandoffs } from "../lib/handoff-api.js";
+import { embedded } from "../lib/mcp-app.js";
 
 export type Handoffs = {
   handoffs: Handoff[];
@@ -14,7 +15,7 @@ export function useHandoffs(live: boolean): Handoffs {
 
   // On load and on each (re)connect: updates sent while the socket was down are missed.
   useEffect(() => {
-    if (!live) return;
+    if (!live || embedded) return;
     const abort = new AbortController();
     fetchHandoffs(abort.signal).then(
       (list) => setHandoffs((cur) => list.reduce(mergeHandoffs, cur)),

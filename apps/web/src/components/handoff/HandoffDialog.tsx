@@ -12,8 +12,13 @@ type Props = {
   onClose(): void;
 };
 
-const storage = (): Storage | undefined =>
-  typeof localStorage === "undefined" ? undefined : localStorage;
+function storage(): Storage | undefined {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return undefined;
+  }
+}
 
 export function partyLabel(s: SessionInfo | undefined): string {
   if (!s) return "unknown session";

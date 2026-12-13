@@ -8,9 +8,10 @@ import {
   type NodeChange,
   ReactFlow,
   ReactFlowProvider,
+  useNodesInitialized,
   useReactFlow,
 } from "@xyflow/react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CanvasLink, CanvasModel } from "../../lib/canvas-model.js";
 import { type HandoffDrag, SESSION_DRAG_TYPE } from "../../lib/drag.js";
 import { LinkEdge, type LinkEdgeType } from "./LinkEdge.js";
@@ -21,6 +22,9 @@ import { SessionNode, type SessionNodeType } from "./SessionNode.js";
 
 type Props = {
   model: CanvasModel;
+  fitOnPopulate?: boolean;
+  emptyMessage?: string;
+  shareable?: boolean;
   now: number;
   openId: string | undefined;
   onOpen(sessionId: string): void;
@@ -98,12 +102,24 @@ function CanvasFlow(props: Props) {
     () => [
       ...toNodes(
         model,
-        { now, openId, onOpen, onRemove, onDomain, onHandoff },
+        { now, openId, onOpen, onRemove, onDomain, onHandoff, shareable: props.shareable },
         noteTarget?.session,
       ),
       ...toNoteNodes(notes, noteHandlers, noteTarget?.note),
     ],
-    [model, now, openId, onOpen, onRemove, onDomain, onHandoff, notes, noteHandlers, noteTarget],
+    [
+      model,
+      now,
+      openId,
+      onOpen,
+      onRemove,
+      onDomain,
+      onHandoff,
+      notes,
+      noteHandlers,
+      noteTarget,
+      props.shareable,
+    ],
   );
   const [nodes, setNodes] = useState<CanvasNode[]>(built);
   // New data replaces the nodes, keeping what React Flow learnt about them.
@@ -125,7 +141,7 @@ function CanvasFlow(props: Props) {
   );
   const onNodeDrag = useCallback(
     (_: unknown, node: Node) => {
-      if (node.type !== "note") return;
+      if (node.type !== "note" || props.shareable) return;
       const session = sessionUnder(node);
       const noteId = noteIdOf(node.id);
       setNoteTarget((t) =>
@@ -136,7 +152,7 @@ function CanvasFlow(props: Props) {
             : { note: noteId, session },
       );
     },
-    [sessionUnder],
+    [sessionUnder, props.shareable],
   );
   const onNodeDragStop = useCallback(
     (_: unknown, node: Node, dragged: Node[]) => {
@@ -144,7 +160,7 @@ function CanvasFlow(props: Props) {
         setNoteTarget(undefined);
         const id = noteIdOf(node.id);
         const note = notes.find((n) => n.id === id);
-        const session = sessionUnder(node);
+        const session = props.shareable ? undefined : sessionUnder(node);
         if (note && session !== undefined) {
           // Handing off copies the note: it goes back where it was.
           setNodes((ns) =>
@@ -162,12 +178,20 @@ function CanvasFlow(props: Props) {
       }
       if (Object.keys(moved).length > 0) onMove(moved);
     },
-    [nodes, flow, onMove, notes, sessionUnder, onHandoff, onNoteMove],
+    [nodes, flow, onMove, notes, sessionUnder, onHandoff, onNoteMove, props.shareable],
   );
   const dropPoint = (e: { clientX: number; clientY: number }): CanvasPoint => {
     const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
     return { x: Math.round(p.x - NOTE_SIZE / 2), y: Math.round(p.y - NOTE_SIZE / 2) };
   };
+  const measured = useNodesInitialized();
+  const fitted = useRef(0);
+  const cardCount = model.groups.reduce((count, group) => count + group.cards.length, 0);
+  useEffect(() => {
+    if (!props.fitOnPopulate || !measured || cardCount <= fitted.current) return;
+    fitted.current = cardCount;
+    void flow.fitView({ padding: 0.15, minZoom: 0.2, maxZoom: 1 });
+  }, [flow, measured, cardCount, props.fitOnPopulate]);
   const edges = useMemo(() => model.links.map(toEdge), [model.links]);
 
   return (
@@ -179,7 +203,8 @@ function CanvasFlow(props: Props) {
         const notesOk = onNoteCreate !== undefined;
         if (
           types.includes(SESSION_DRAG_TYPE) ||
-          (notesOk && (types.includes(NOTE_PAD_DRAG_TYPE) || types.includes("Files")))
+          (notesOk &&
+            (types.includes(NOTE_PAD_DRAG_TYPE) || (onNoteFiles && types.includes("Files"))))
         ) {
           e.preventDefault();
           e.dataTransfer.dropEffect = "copy";
@@ -202,7 +227,7 @@ function CanvasFlow(props: Props) {
         if (e.dataTransfer.getData(NOTE_PAD_DRAG_TYPE)) {
           e.preventDefault();
           onNoteCreate(dropPoint(e));
-        } else if (e.dataTransfer.files.length > 0) {
+        } else if (onNoteFiles && e.dataTransfer.files.length > 0) {
           // Files dropped on bare canvas: a new note holding them.
           e.preventDefault();
           onNoteCreate(dropPoint(e), Array.from(e.dataTransfer.files));
@@ -245,13 +270,17 @@ function CanvasFlow(props: Props) {
         />
       )}
       {model.groups.length === 0 && notes.length === 0 && (
-        <p className="canvas-empty">Drag sessions from the sidebar onto the canvas.</p>
+        <p className="canvas-empty">
+          {props.emptyMessage ?? "Drag sessions from the sidebar onto the canvas."}
+        </p>
       )}
     </main>
   );
 }
 
-type Handlers = Pick<Props, "now" | "openId" | "onOpen" | "onRemove" | "onDomain" | "onHandoff">;
+type Handlers = Pick<Props, "now" | "openId" | "onOpen" | "onRemove" | "onDomain" | "onHandoff"> & {
+  shareable?: boolean | undefined;
+};
 
 /**
  * React Flow nodes: each group's box, then its cards (children must follow
@@ -285,6 +314,7 @@ export function toNodes(model: CanvasModel, h: Handlers, noteTarget?: string): C
           onRemove: h.onRemove,
           onDomain: h.onDomain,
           onHandoff: h.onHandoff,
+          shareable: h.shareable,
         },
         ...(c.session.sessionId === noteTarget ? { className: "is-note-target" } : {}),
         zIndex: 1,
@@ -318,14 +348,14 @@ export function toNoteNodes(
 }
 
 export function toEdge(link: CanvasLink): LinkEdgeType {
-  const color = LINK_COLORS[link.level];
+  const color = link.santaro ? "#ff7900" : LINK_COLORS[link.level];
   return {
     id: link.key,
     type: "link",
     source: link.source,
     target: link.target,
     className: `link is-${link.level}${link.directed ? " is-directed" : ""}`,
-    style: { stroke: color, strokeWidth: link.level === "none" ? 2 : 3 },
+    style: { stroke: color, strokeWidth: link.santaro || link.level !== "none" ? 3 : 2 },
     zIndex: 1,
     data: {
       label: link.label,
@@ -333,6 +363,7 @@ export function toEdge(link: CanvasLink): LinkEdgeType {
       directed: link.directed,
       shared: link.shared,
       color,
+      ...(link.santaro ? { santaro: true } : {}),
     },
   };
 }

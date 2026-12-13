@@ -2,6 +2,7 @@ import type { CanvasMessage, HandoffMessage, NotesMessage } from "@baton/core";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ConnectionManager, type ConnectionState } from "../lib/connection.js";
 import type { EventStore } from "../lib/event-store.js";
+import { createMcpSocket, embedded } from "../lib/mcp-app.js";
 import { defaultSocketUrl } from "../lib/sessions.js";
 
 export type Connection = {
@@ -30,7 +31,8 @@ export function useConnection(
   const [manager] = useState(
     () =>
       new ConnectionManager({
-        url,
+        url: embedded ? "https://baton.invalid/ws" : url,
+        ...(embedded ? { createSocket: createMcpSocket } : {}),
         onEvent: (message) => store.add(message.event),
         onCanvas: (message) => canvasRef.current?.(message),
         onHandoff: (message) => handoffRef.current?.(message),

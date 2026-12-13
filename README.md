@@ -191,3 +191,7 @@ pnpm check        # lint + typecheck + test + build
 pnpm test:multi   # Docker: a team server and 9 simulated machines
 pnpm test:e2e     # Docker + Playwright: the viewer end to end
 ```
+
+## Claude Desktop
+
+Use Baton inside Claude Desktop through the [Santaro MCP App](docs/claude-desktop.md).

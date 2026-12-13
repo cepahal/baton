@@ -30,6 +30,8 @@ import { z } from "zod";
 import {
   bearerToken,
   isAuthorized,
+  isDirectLoopback,
+  isLocalRequest,
   isSameOrigin,
   secretsMatch,
   sessionCookieHeader,
@@ -40,10 +42,12 @@ import type { Asker, HandoffService } from "./handoff-service.js";
 import type { Hub } from "./hub.js";
 import type { LocalSessions } from "./local-sessions.js";
 import { LOGIN_PAGE } from "./login-page.js";
+import { localHistory, type McpTeam, registerMcpAppRoutes } from "./mcp-app.js";
 import { type NoteRouteOptions, registerNoteRoutes } from "./note-routes.js";
 import { pairingOf, registerLocalMe, registerPairingRoutes } from "./pairing-routes.js";
 import type { PairingStore } from "./pairing-store.js";
 import { registerReportRoute } from "./report-page.js";
+import { readSantaroUsage } from "./santaro.js";
 
 /** Close code for a request the server refuses (RFC 6455 "policy violation"). */
 const CLOSE_POLICY = 1008;
@@ -52,44 +56,6 @@ const MAX_CLIENT_MESSAGE_BYTES = 64 * 1024;
 export const MAX_INGEST_MESSAGE_BYTES = 16 * 1024 * 1024;
 /** A daemon connection that misses a ping for this long is closed. */
 const INGEST_PING_MS = 15_000;
-
-const LOCAL_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
-
-/** Hostname of a `Host` header or origin URL, or undefined if it can't be parsed. */
-function hostnameOf(value: string, isOrigin: boolean): string | undefined {
-  try {
-    return new URL(isOrigin ? value : `http://${value}`).hostname;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Only local pages may talk to the daemon. The Host check stops DNS rebinding;
- * the Origin check stops other websites from opening a WebSocket (browsers
- * don't apply CORS to WebSockets). Clients that send no Origin, like wscat, are
- * allowed.
- */
-export function isLocalRequest(headers: FastifyRequest["headers"]): boolean {
-  const host = headers.host;
-  if (host === undefined || !LOCAL_HOSTNAMES.has(hostnameOf(host, false) ?? "")) return false;
-  const origin = headers.origin;
-  return origin === undefined || LOCAL_HOSTNAMES.has(hostnameOf(origin, true) ?? "");
-}
-
-/** Restrict machine-local data and writes even when the team server has a tunnel. */
-export function isDirectLoopback(req: FastifyRequest): boolean {
-  const peer = req.raw.socket.remoteAddress;
-  return (
-    (peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1") &&
-    isLocalRequest(req.headers) &&
-    !(
-      "forwarded" in req.headers ||
-      "x-forwarded-for" in req.headers ||
-      "cf-connecting-ip" in req.headers
-    )
-  );
-}
 
 /**
  * Who may connect. `local` (`baton start`): this machine only, no auth.
@@ -102,6 +68,7 @@ export type ServerOptions = {
   /** Directory of the built viewer, served at `/`. Without it `/` explains how to build it. */
   webDir?: string;
   localSessions?: LocalSessions;
+  mcpTeam?: McpTeam;
   /** Default `local`. */
   access?: Access;
   /** Drafting, storing and routing handoffs (`/handoffs`). */
@@ -133,7 +100,15 @@ const API_PATHS = new Set([
   "/me",
 ]);
 /** Prefixes whose subpaths also answer with data. */
-const API_PREFIXES = ["/notes/", "/blobs/", "/handoffs/", "/canvas/", "/sessions/", "/local/"];
+const API_PREFIXES = [
+  "/notes/",
+  "/blobs/",
+  "/handoffs/",
+  "/canvas/",
+  "/sessions/",
+  "/local/",
+  "/mcp-app/",
+];
 
 function isApiPath(pathname: string): boolean {
   return API_PATHS.has(pathname) || API_PREFIXES.some((p) => pathname.startsWith(p));
@@ -187,7 +162,7 @@ export async function createServer(hub: Hub, logger: Logger, options: ServerOpti
         return reply.code(403).send({ error: "cross-origin requests are not allowed" });
       }
       if (PUBLIC_PATHS.has(url.pathname)) return;
-      // `/?token=…` signs a browser in, so a link can be shared.
+      // `/?token=â€¦` signs a browser in, so a link can be shared.
       const linkToken = url.searchParams.get("token");
       if (req.method === "GET" && url.pathname === "/" && linkToken !== null) {
         if (!secretsMatch(linkToken, team.token)) return reply.redirect("/login");
@@ -304,23 +279,26 @@ export async function createServer(hub: Hub, logger: Logger, options: ServerOpti
 
   const catalog = options.localSessions;
   if (catalog) {
+    app.get("/local/santaro/usage", async (req, reply) => {
+      if (!isDirectLoopback(req)) return reply.code(404).send();
+      const usage = await readSantaroUsage();
+      if (!usage) return reply.code(503).send({ error: "Santaro is offline." });
+      return reply.header("cache-control", "no-store").send(usage);
+    });
     app.get("/local/sessions", async (req, reply) => {
       if (!isDirectLoopback(req)) return reply.code(404).send();
       return reply.header("cache-control", "no-store").send({ sessions: catalog.list() });
     });
     app.get<{ Params: { id: string } }>("/local/sessions/:id", async (req, reply) => {
       if (!isDirectLoopback(req)) return reply.code(404).send();
-      const events = catalog.history(req.params.id);
-      // A bounded live tail and the task/attempt transitions for retry history.
-      const history = events.filter(
-        (event) => event.meta?.santaroKind === "task" || event.meta?.santaroKind === "attempt",
-      );
-      const output = events
-        .filter(
-          (event) => event.meta?.santaroKind === "stderr" || event.meta?.santaroKind === "stdout",
-        )
-        .slice(-80);
-      return reply.header("cache-control", "no-store").send({ history, output });
+      return reply.header("cache-control", "no-store").send(localHistory(catalog, req.params.id));
+    });
+    app.put<{ Params: { id: string } }>("/local/sessions/:id/domain", async (req, reply) => {
+      if (!isDirectLoopback(req)) return reply.code(404).send();
+      const input = DomainOverrideBody.safeParse(req.body);
+      if (!input.success) return reply.code(400).send({ error: "Invalid session domain." });
+      const session = catalog.setDomain(req.params.id, input.data.label);
+      return session?.domain ?? reply.code(404).send({ error: "Unknown session." });
     });
     app.post<{ Params: { id: string } }>("/local/sessions/:id/publish", async (req, reply) => {
       if (!isDirectLoopback(req)) return reply.code(404).send();
@@ -381,6 +359,7 @@ export async function createServer(hub: Hub, logger: Logger, options: ServerOpti
     registerLocalMe(app);
   }
   if (options.notes) registerNoteRoutes(app, { hub, ...options.notes });
+  registerMcpAppRoutes(app, hub, options);
   if (options.report && !team) registerReportRoute(app, options.report);
 
   if (options.webDir === undefined) {

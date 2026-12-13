@@ -1,5 +1,6 @@
-import type { BatonEvent, CanvasPoint, SessionInfo } from "@baton/core";
+import type { BatonEvent, CanvasPoint, SantaroUsage, SessionInfo } from "@baton/core";
 import { useEffect, useState } from "react";
+import { batonFetch } from "../lib/mcp-app.js";
 
 function useLocalPoll<T>(path: string | undefined, delay: number): T | undefined {
   const [result, setResult] = useState<{ path: string; data: T }>();
@@ -9,7 +10,7 @@ function useLocalPoll<T>(path: string | undefined, delay: number): T | undefined
     let next: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const response = await fetch(path, { signal: controller.signal, cache: "no-store" });
+        const response = await batonFetch(path, { signal: controller.signal, cache: "no-store" });
         if (response.ok) setResult({ path, data: (await response.json()) as T });
         if (response.status === 404) return;
       } catch {
@@ -30,6 +31,10 @@ export function useLocalSessions(): SessionInfo[] {
   return useLocalPoll<{ sessions: SessionInfo[] }>("/local/sessions", 1500)?.sessions ?? [];
 }
 
+export function useLocalUsage(enabled: boolean) {
+  return useLocalPoll<SantaroUsage>(enabled ? "/local/santaro/usage" : undefined, 3000);
+}
+
 export function useLocalHistory(id: string | undefined) {
   return useLocalPoll<{ history: BatonEvent[]; output: BatonEvent[] }>(
     id ? `/local/sessions/${encodeURIComponent(id)}` : undefined,
@@ -38,7 +43,7 @@ export function useLocalHistory(id: string | undefined) {
 }
 
 export async function publishLocalSession(id: string, point: CanvasPoint): Promise<void> {
-  const response = await fetch(`/local/sessions/${encodeURIComponent(id)}/publish`, {
+  const response = await batonFetch(`/local/sessions/${encodeURIComponent(id)}/publish`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(point),

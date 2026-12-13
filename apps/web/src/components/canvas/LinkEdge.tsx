@@ -14,6 +14,7 @@ export type LinkEdgeData = {
   directed: boolean;
   shared: string[];
   color: string;
+  santaro?: true;
 };
 
 export type LinkEdgeType = Edge<LinkEdgeData, "link">;
@@ -48,7 +49,7 @@ export function LinkEdge({ id, source, target, data, style }: EdgeProps<LinkEdge
       )}
       <EdgeLabelRenderer>
         <div
-          className={`link-label is-${data.level} nodrag nopan`}
+          className={`link-label is-${data.level}${data.santaro ? " is-santaro" : ""} nodrag nopan`}
           style={{
             // Below the line when the middle holds an arrow or the split.
             transform: `translate(-50%, ${data.directed || conflict ? "12px" : "-50%"}) translate(${mid.x}px, ${mid.y}px)`,
@@ -56,7 +57,9 @@ export function LinkEdge({ id, source, target, data, style }: EdgeProps<LinkEdge
           }}
           title={
             data.shared.length > 0
-              ? `Possible merge conflict${data.level === "lines" ? " (same lines)" : ""}: ${data.shared.join(", ")}`
+              ? data.santaro
+                ? data.shared.join(", ")
+                : `Possible merge conflict${data.level === "lines" ? " (same lines)" : ""}: ${data.shared.join(", ")}`
               : undefined
           }
         >

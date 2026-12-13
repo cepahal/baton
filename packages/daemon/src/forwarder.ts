@@ -15,6 +15,7 @@ import { Inbox } from "./inbox.js";
 import { LocalSessions } from "./local-sessions.js";
 import { logFilePath } from "./logging.js";
 import { loadMachineId } from "./machine-id.js";
+import { mcpTeam } from "./mcp-team.js";
 import { openUrl } from "./open-url.js";
 import { type PairLink, requestPairLink } from "./pair-client.js";
 import { httpBase, remoteBlobFetcher } from "./remote-blobs.js";
@@ -209,6 +210,7 @@ Pair your browser with this machine to accept handoffs (link works once, for 10 
   const local = await createServer(hub, inboxLogger, {
     ...(webDir ? { webDir } : {}),
     localSessions: catalog,
+    mcpTeam: mcpTeam({ ...remote, machine }),
     report: {
       logFile: logFilePath(stateDir, "daemon"),
       secrets: [remote.token],

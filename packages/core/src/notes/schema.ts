@@ -34,6 +34,7 @@ const coord = z.number().finite().min(-1e6).max(1e6);
 
 export const Note = z.object({
   id: NoteId,
+  sessionId: z.string().min(1).max(1024).optional(),
   x: coord,
   y: coord,
   color: NoteColor,
@@ -53,6 +54,7 @@ export const NotesFile = z.array(Note).max(NOTES_MAX);
 
 /** `POST /notes` body. */
 export const NoteCreate = z.object({
+  sessionId: z.string().min(1).max(1024).optional(),
   x: coord,
   y: coord,
   color: NoteColor,

@@ -1,13 +1,27 @@
 import { type ReactNode, useState } from "react";
 
 /** The plain layout of Baton's standalone pages (handoff, pairing). */
-export function PageFrame({ title, children }: { title: string; children: ReactNode }) {
+export function PageFrame({
+  title,
+  children,
+  onClose,
+}: {
+  title: string;
+  children: ReactNode;
+  onClose?: (() => void) | undefined;
+}) {
   return (
     <div className="page">
       <header className="page-head">
-        <a href="/" className="page-home">
-          ← Baton
-        </a>
+        {onClose ? (
+          <button type="button" onClick={onClose}>
+            Back to Baton
+          </button>
+        ) : (
+          <a href="/" className="page-home">
+            ← Baton
+          </a>
+        )}
         <h1>{title}</h1>
       </header>
       <main className="page-body">{children}</main>

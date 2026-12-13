@@ -13,7 +13,7 @@ import { HANDOFF_KIND_NAMES } from "../lib/drag.js";
 import { acceptHandoff, declineHandoff, fetchHandoffView } from "../lib/handoff-api.js";
 import { CopyButton, PageFrame, PairPrompt } from "./PageFrame.js";
 
-type Props = { id: string; me: MeResponse | undefined };
+type Props = { id: string; me: MeResponse | undefined; onClose?: () => void };
 
 /**
  * `/handoffs/:id`: a handoff's preview and, for a browser paired with the
@@ -21,7 +21,7 @@ type Props = { id: string; me: MeResponse | undefined };
  * the handoff's files into a folder; it starts nothing there. The page then
  * shows the prompt and the commands to run yourself.
  */
-export function HandoffPage({ id, me }: Props) {
+export function HandoffPage({ id, me, onClose }: Props) {
   const [view, setView] = useState<HandoffView | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
 
@@ -52,7 +52,7 @@ export function HandoffPage({ id, me }: Props) {
 
   if (error && !view) {
     return (
-      <PageFrame title="Handoff">
+      <PageFrame onClose={onClose} title="Handoff">
         <p className="page-error" role="alert">
           {error}
         </p>
@@ -61,14 +61,17 @@ export function HandoffPage({ id, me }: Props) {
   }
   if (!view) {
     return (
-      <PageFrame title="Handoff">
+      <PageFrame onClose={onClose} title="Handoff">
         <p className="page-faint">Loading…</p>
       </PageFrame>
     );
   }
   const { handoff } = view;
   return (
-    <PageFrame title={`${capital(HANDOFF_KIND_NAMES[handoff.kind])} from ${handoff.sender}`}>
+    <PageFrame
+      onClose={onClose}
+      title={`${capital(HANDOFF_KIND_NAMES[handoff.kind])} from ${handoff.sender}`}
+    >
       <p className="page-route">
         {party(handoff.from, handoff.kind === "note")} <span aria-hidden>→</span>{" "}
         {party(handoff.to, false)}

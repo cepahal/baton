@@ -64,7 +64,7 @@ export function classifyDomain(
   };
 
   for (const event of recent) {
-    if (event.kind === "tool_call") {
+    if (event.kind === "tool_call" || Array.isArray(event.meta?.santaroWrites)) {
       for (const path of touchedPaths(event)) {
         const rel = displayPath(path, options.repoRoot ?? event.projectPath);
         const labels = matchPath(rel);

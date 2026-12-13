@@ -114,7 +114,15 @@ export async function startDaemon(
       codex: config.codexDir,
       cursor: config.cursorDir,
     }),
-    sink: new RepoTaggingSink(hub, new RepoResolver()),
+    sink: new RepoTaggingSink(
+      {
+        publish(events, options) {
+          hub.publish(events, options);
+          localSessions.observe(events, options);
+        },
+      },
+      new RepoResolver(),
+    ),
     state,
     logger: logger.child({ component: "watcher" }),
     backlogPerSession: config.backlog === "all" ? Number.POSITIVE_INFINITY : config.backlog,

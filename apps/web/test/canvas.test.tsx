@@ -25,6 +25,7 @@ import {
   GROUP_HEAD,
   GROUP_PAD,
   groupTitle,
+  personalLayout,
   placeDrop,
   rangesOverlap,
   SPAWN_DISTANCE,
@@ -143,6 +144,66 @@ describe("flowBetween", () => {
     expect(flowBetween("frontend", "infra")).toBeUndefined();
     expect(flowBetween("frontend", "frontend")).toBeUndefined();
     expect(flowBetween(undefined, "backend")).toBeUndefined();
+  });
+});
+
+describe("Santaro session graph", () => {
+  const orchestrator = session("santaro-orchestrator:root", {
+    santaro: { role: "orchestrator" },
+  });
+  const codex = session("santaro:codex", {
+    agent: "codex",
+    santaro: { role: "subagent", parentSessionId: orchestrator.sessionId },
+  });
+  const agy = session("santaro:agy", {
+    agent: "agy",
+    santaro: {
+      role: "subagent",
+      parentSessionId: orchestrator.sessionId,
+      dependencies: [codex.sessionId],
+    },
+  });
+  const claude = session("santaro:claude", {
+    santaro: { role: "subagent", parentSessionId: orchestrator.sessionId },
+  });
+
+  it("lays out all runs and links the orchestrator and actual dependencies in My Sessions", () => {
+    const runs = [orchestrator, codex, agy, claude];
+    const layout = personalLayout(runs);
+    const graph = buildCanvas(runs, layout, { personal: true });
+    expect(Object.values(layout).length).toBe(4);
+    expect(new Set(Object.values(layout).map(({ x, y }) => `${x},${y}`)).size).toBe(4);
+    expect(graph.links.map((link) => [link.source, link.target, link.label])).toEqual([
+      ["session:santaro-orchestrator:root", "session:santaro:codex", "Delegated"],
+      ["session:santaro-orchestrator:root", "session:santaro:agy", "Delegated"],
+      ["session:santaro:codex", "session:santaro:agy", "Depends on"],
+      ["session:santaro-orchestrator:root", "session:santaro:claude", "Delegated"],
+    ]);
+    expect(personalLayout(runs.map((run) => ({ ...run, lastActivity: ago(0) })))).toEqual(layout);
+  });
+
+  it("links two shared models in bright orange without grouping or overlapping them", () => {
+    const first = buildCanvas([codex], { "session:santaro:codex": { x: 0, y: 0 } });
+    const dropped = placeDrop(agy, { x: CARD_W / 2, y: CARD_H / 2 }, first, () => 0);
+    expect(dropped.x).toBe(SPAWN_DISTANCE);
+    const graph = buildCanvas([codex, agy], {
+      "session:santaro:codex": { x: 0, y: 0 },
+      "session:santaro:agy": dropped,
+    });
+    expect(graph.groups).toHaveLength(2);
+    expect(graph.links).toHaveLength(1);
+    const [link] = graph.links;
+    expect(link && toEdge(link).style).toMatchObject({ stroke: "#ff7900", strokeWidth: 3 });
+  });
+
+  it("links shared written files without relying on an explicit dependency", () => {
+    const files = [{ path: "routes.ts", ranges: [] }];
+    const runs = [
+      { ...codex, files },
+      { ...claude, files },
+    ];
+    const graph = buildCanvas(runs, personalLayout(runs), { personal: true });
+    expect(graph.links[0]).toMatchObject({ label: "1 shared file", shared: ["routes.ts"] });
   });
 });
 

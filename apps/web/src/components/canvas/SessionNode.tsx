@@ -6,6 +6,7 @@ import {
   type HandoffDrag,
   isHandoffDrag,
   readHandoffDrag,
+  SESSION_DRAG_TYPE,
   setHandoffDrag,
 } from "../../lib/drag.js";
 import { formatAgo, isLive } from "../../lib/time.js";
@@ -21,8 +22,16 @@ export type SessionNodeData = {
   onOpen(sessionId: string): void;
   onRemove(sessionId: string): void;
   onDomain(sessionId: string, label: DomainLabel | null): void;
+  shareable?: boolean | undefined;
   onHandoff(drag: HandoffDrag, toSessionId: string): void;
 };
+const CATEGORY_LABELS: Record<string, string> = {
+  boilerplate_or_feature: "Implementation",
+  research_architecture_or_review: "Research & review",
+  complex_bugfix_or_debugging: "Debugging",
+  general: "General work",
+};
+
 export type SessionNodeType = Node<SessionNodeData, "session">;
 
 /**
@@ -67,10 +76,22 @@ export function SessionNode({ data }: NodeProps<SessionNodeType>) {
           className="scard-grip nodrag"
           draggable
           tabIndex={-1}
-          aria-label="Drag onto another card to hand this session off"
-          title="Drag onto another card to hand this session off"
+          aria-label={
+            data.shareable
+              ? "Drag to Team Sessions to share"
+              : "Drag onto another card to hand this session off"
+          }
+          title={
+            data.shareable
+              ? "Drag to Team Sessions to share"
+              : "Drag onto another card to hand this session off"
+          }
           onDragStart={(e) => {
             e.stopPropagation();
+            if (data.shareable) {
+              e.dataTransfer.setData(SESSION_DRAG_TYPE, s.sessionId);
+              e.dataTransfer.effectAllowed = "copy";
+            }
             setHandoffDrag(e.dataTransfer, { kind: "full", sessionId: s.sessionId });
           }}
         >
@@ -95,11 +116,29 @@ export function SessionNode({ data }: NodeProps<SessionNodeType>) {
           ×
         </button>
       </header>
-      <DomainChip domain={card.domain} onPick={(label) => data.onDomain(s.sessionId, label)} />
-      <div className="scard-branch" title="Branch">
-        <span aria-hidden>⎇</span> {s.repo?.branch ?? <span className="is-faint">no branch</span>}
-        {s.repo?.relativeCwd ? <span className="scard-cwd"> · {s.repo.relativeCwd}</span> : null}
+      <div className="scard-tags">
+        {s.santaro && (
+          <span className={`domain-chip is-${s.santaro.role}`}>
+            {s.santaro.role === "orchestrator" ? "Orchestrator" : "Subagent"}
+          </span>
+        )}
+        {s.santaro?.role !== "orchestrator" && (
+          <DomainChip domain={card.domain} onPick={(label) => data.onDomain(s.sessionId, label)} />
+        )}
       </div>
+      {s.santaro?.role === "subagent" && (
+        <div className="scard-work" title={s.projectName}>
+          {s.santaro.title ??
+            (s.santaro.category ? CATEGORY_LABELS[s.santaro.category] : undefined) ??
+            s.projectName}
+        </div>
+      )}
+      {!s.santaro && (
+        <div className="scard-branch" title="Branch">
+          <span aria-hidden>⎇</span> {s.repo?.branch ?? <span className="is-faint">no branch</span>}
+          {s.repo?.relativeCwd ? <span className="scard-cwd"> · {s.repo.relativeCwd}</span> : null}
+        </div>
+      )}
       <ContractCaution issues={s.contractIssues} />
       <footer className="scard-foot">
         {live ? "active " : "last active "}

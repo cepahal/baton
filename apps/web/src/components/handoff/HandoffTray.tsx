@@ -5,9 +5,11 @@ import { isForMe } from "../../lib/handoff-api.js";
 import { formatAgo } from "../../lib/time.js";
 
 type Props = {
-  handoffs: readonly Handoff[];
+  handoffs: readonly Pick<Handoff, "id" | "kind" | "status" | "sender" | "to" | "updatedAt">[];
   me: MeResponse | undefined;
   now: number;
+  daemonName?: string | undefined;
+  onReview?(id: string): void;
 };
 
 /** Most handoffs listed. */
@@ -18,26 +20,47 @@ const SHOWN = 8;
  * answer (it is paired with the receiving machine, or it is the local viewer),
  * each linking to its page with Accept / Decline.
  */
-export function HandoffTray({ handoffs, me, now }: Props) {
-  const [open, setOpen] = useState(true);
-  const waiting = handoffs.filter((h) => h.status === "pending" && isForMe(h, me));
-  const unpaired = me !== undefined && !me.local && me.pairing === null;
-  if (handoffs.length === 0) return null;
+export function HandoffTray({ handoffs, me, now, daemonName, onReview }: Props) {
+  const [open, setOpen] = useState(!onReview);
+  const waiting = handoffs.filter(
+    (h) => h.status === "pending" && (daemonName ? h.to.daemon === daemonName : isForMe(h, me)),
+  );
+  const unpaired = !onReview && me !== undefined && !me.local && me.pairing === null;
+  if (!onReview && handoffs.length === 0) return null;
   return (
-    <section className={`handoff-tray${open ? "" : " is-closed"}`} aria-label="Handoffs">
-      <button type="button" className="handoff-tray-head" onClick={() => setOpen((o) => !o)}>
+    <section
+      className={`handoff-tray${onReview ? " mcp-handoff-tray" : ""}${open ? "" : " is-closed"}`}
+      aria-label="Handoffs"
+    >
+      <button
+        type="button"
+        className="handoff-tray-head"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
         Handoffs
-        {waiting.length > 0 && <span className="handoff-count">{waiting.length} for you</span>}
+        {waiting.length > 0 && (
+          <span className="handoff-count">
+            {onReview ? waiting.length : `${waiting.length} for you`}
+          </span>
+        )}
         <span aria-hidden>{open ? "▾" : "▸"}</span>
       </button>
       {open && (
         <ul>
+          {handoffs.length === 0 && <li className="handoff-item">No handoffs yet.</li>}
           {waiting.map((h) => (
             <li key={`in-${h.id}`} className="handoff-item is-incoming">
               <span>
                 <b>{h.sender}</b> sent you a {HANDOFF_KIND_NAMES[h.kind]}
               </span>
-              <a href={`/handoffs/${h.id}`}>Review</a>
+              {onReview ? (
+                <button type="button" onClick={() => onReview(h.id)}>
+                  Review
+                </button>
+              ) : (
+                <a href={`/handoffs/${h.id}`}>Review</a>
+              )}
             </li>
           ))}
           {handoffs.slice(0, SHOWN).map((h) => (
@@ -48,9 +71,19 @@ export function HandoffTray({ handoffs, me, now }: Props) {
                   {HANDOFF_KIND_NAMES[h.kind]} · {formatAgo(Date.parse(h.updatedAt), now)}
                 </span>
               </span>
-              <a className={`handoff-status is-${h.status}`} href={`/handoffs/${h.id}`}>
-                {h.status}
-              </a>
+              {onReview ? (
+                <button
+                  type="button"
+                  className={`handoff-status is-${h.status}`}
+                  onClick={() => onReview(h.id)}
+                >
+                  {h.status}
+                </button>
+              ) : (
+                <a className={`handoff-status is-${h.status}`} href={`/handoffs/${h.id}`}>
+                  {h.status}
+                </a>
+              )}
             </li>
           ))}
           {unpaired && (

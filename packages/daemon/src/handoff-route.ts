@@ -96,6 +96,10 @@ export class IngestRoute implements HandoffRoute {
     return daemon === undefined ? undefined : this.#sockets.get(daemon)?.machine;
   }
 
+  connectedNames(): string[] {
+    return [...this.#sockets.keys()].sort();
+  }
+
   offer(daemon: string | undefined, message: HandoffOfferMessage): boolean {
     const held = daemon === undefined ? undefined : this.#sockets.get(daemon);
     if (!held) return false;

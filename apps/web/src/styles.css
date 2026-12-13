@@ -2394,8 +2394,7 @@ button.scard-grip {
   display: flex;
   gap: 8px;
 }
-.workspace-tabs button,
-.my-session-list button {
+.workspace-tabs button {
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   padding: 7px 14px;
@@ -2403,28 +2402,170 @@ button.scard-grip {
   background: var(--clay-2);
   cursor: pointer;
 }
-.workspace-tabs button[aria-pressed="true"],
-.my-session-list button[aria-pressed="true"] {
+.workspace-tabs button[aria-pressed="true"] {
   box-shadow: var(--clay-pressed);
   font-weight: 700;
 }
-.my-sessions {
-  overflow: auto;
-  min-height: 0;
-  padding: 18px;
-  border-radius: var(--radius-lg);
-  background: var(--clay-2);
-}
-.my-session-list {
-  list-style: none;
-  padding: 0;
+.workspace-surface {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: 12px;
+  overflow: auto;
 }
-.my-session-detail pre {
+.workspace-surface > .canvas {
+  flex: 1 0 340px;
+}
+.my-session-detail {
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 14px;
+}
+.my-session-detail pre,
+.my-session-detail li {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.scard-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.scard .scard-tags > .domain-chip {
+  padding: 2px 7px;
+  font-size: 10px;
+}
+.domain-chip.is-orchestrator {
+  color: #9e4000;
+  background: #ffddb7;
+}
+.domain-chip.is-subagent {
+  color: #495671;
+  background: #e6ebf8;
+}
+.scard-work {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--ink);
+}
+.link-label.is-santaro {
+  color: #a64500;
+  background: #fff2de;
+  border: 1px solid #ffd09c;
+}
+.usage-panel {
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  background: var(--gloss), var(--clay-2);
+  box-shadow: var(--clay-pressed);
+}
+.usage-heading,
+.usage-quota > div,
+.usage-chart figcaption,
+.usage-chart-axis {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.usage-heading {
+  margin: 0 3px 9px;
+}
+.usage-heading h2,
+.usage-card h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.usage-heading span,
+.usage-chart-axis {
+  color: var(--ink-soft);
+  font-size: 11px;
+}
+.usage-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.usage-card {
+  --usage-accent: #e77925;
+  display: grid;
+  align-content: start;
+  gap: 7px;
+  min-width: 0;
+  padding: 10px;
+  border-radius: var(--radius);
+  background: var(--gloss), var(--clay);
+  box-shadow: var(--clay-shadow-sm);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.usage-claude {
+  --usage-accent: #bc5b37;
+}
+.usage-agy {
+  --usage-accent: #6277c0;
+}
+.usage-card h3 {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.usage-quota meter,
+.usage-empty-meter {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 7px;
+  margin-top: 3px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 99px;
+  background: var(--clay-2);
+  box-shadow: var(--clay-pressed);
+}
+.usage-quota meter::-webkit-meter-bar {
+  border: 0;
+  background: transparent;
+}
+.usage-quota meter::-webkit-meter-optimum-value {
+  background: var(--usage-accent);
+  border-radius: 99px;
+}
+.usage-quota meter::-moz-meter-bar {
+  background: var(--usage-accent);
+}
+.usage-chart {
+  margin: 2px 0 0;
+}
+.usage-chart svg {
+  display: block;
+  width: 100%;
+  height: 48px;
+  margin: 3px 0;
+  fill: var(--usage-accent);
+}
+.usage-chart-grid {
+  stroke: var(--line);
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+.usage-chart-empty {
+  margin: 6px 0 0;
+  color: var(--ink-soft);
+}
+
+@container usage (max-width: 550px) {
+  .usage-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.usage-panel {
+  container: usage / inline-size;
 }
 .session-stderr {
   text-decoration: underline dotted;
@@ -2439,5 +2580,208 @@ button.scard-grip {
   }
   .workspace-tabs {
     grid-column: 1;
+  }
+}
+
+/* Claude's embedded panel keeps the session controls and the review drawer in the iframe. */
+.mcp-app {
+  gap: 10px;
+  padding: 10px;
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+.mcp-app > .sidebar {
+  grid-row: 2 / -1;
+}
+.mcp-header {
+  position: relative;
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.mcp-header > button:last-child {
+  margin-inline-start: auto;
+}
+.mcp-header button,
+.mcp-session-actions button,
+.mcp-session-actions select,
+.mcp-app .handoff-item button {
+  min-height: 32px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--clay-2);
+  color: inherit;
+  font: inherit;
+  padding: 4px 8px;
+}
+.mcp-app button:not(:disabled) {
+  cursor: pointer;
+}
+.mcp-team {
+  display: none;
+}
+.mcp-quota {
+  display: flex;
+  gap: 5px 10px;
+  flex-wrap: wrap;
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+}
+.mcp-session-actions {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  margin-block: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--clay-2);
+}
+.mcp-action-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.mcp-action-line select {
+  max-width: 100%;
+}
+.mcp-session-actions summary {
+  cursor: pointer;
+}
+.mcp-note-editor {
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+}
+.mcp-session-actions textarea {
+  width: 100%;
+  min-height: 4em;
+  resize: vertical;
+  color: inherit;
+  font: inherit;
+}
+.mcp-session-notes {
+  padding: 0;
+  list-style: none;
+}
+.mcp-session-notes li {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-block: 4px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  background: #ffedaa;
+  color: #35271a;
+}
+.mcp-review {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: auto;
+  background: var(--clay);
+}
+.mcp-header .mcp-handoff-tray {
+  position: static;
+  box-shadow: none;
+  width: auto;
+  max-height: none;
+  overflow: visible;
+}
+.mcp-header .handoff-tray-head {
+  padding: 5px 7px;
+}
+.mcp-header .handoff-count {
+  padding-inline: 5px;
+}
+.mcp-header .handoff-tray ul {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-end: 0;
+  width: min(300px, calc(100vw - 36px));
+  max-height: 50vh;
+  overflow: auto;
+  border-radius: var(--radius-lg);
+  background: var(--clay);
+  box-shadow: var(--clay-shadow);
+}
+.mcp-app .handoff-dialog {
+  max-height: calc(100dvh - 20px);
+  overflow: auto;
+}
+
+@media (max-width: 900px) {
+  .mcp-app > .sidebar {
+    display: none;
+  }
+}
+@media (max-width: 560px) {
+  .mcp-app,
+  .mcp-app.has-panel {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+    padding-bottom: 12px;
+  }
+  .mcp-app > .sidebar {
+    display: none;
+  }
+  .mcp-app > .workspace-surface {
+    flex: none;
+    overflow: visible;
+  }
+  .mcp-app .workspace-surface > .canvas {
+    flex-basis: clamp(280px, 52vh, 460px);
+  }
+  .mcp-app.mcp-canvas-expanded .workspace-surface > .canvas {
+    flex-basis: max(340px, 70vh);
+  }
+  .mcp-header {
+    flex-wrap: wrap;
+  }
+  .mcp-app .workspace-tabs button {
+    flex: 1;
+    padding: 6px;
+  }
+  .mcp-app .mcp-team {
+    display: block;
+    padding-inline: 4px;
+  }
+  .mcp-app.mcp-canvas-expanded .mcp-team {
+    display: none;
+  }
+  .mcp-app .mcp-team-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .mcp-app .mcp-team-list button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    margin-block: 4px;
+    padding: 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--clay-2);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .mcp-team-list small {
+    margin-inline-start: auto;
+  }
+  .mcp-app > .panel {
+    position: fixed;
+    inset: auto 8px 8px;
+    z-index: 15;
+    height: min(65dvh, 580px);
+  }
+  .mcp-app .handoff-dialog {
+    width: calc(100vw - 20px);
+    padding: 12px;
+  }
+  .mcp-app .canvas-error {
+    position: static;
   }
 }

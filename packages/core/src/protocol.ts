@@ -197,7 +197,39 @@ export type DomainOverrideBody = z.infer<typeof DomainOverrideBody>;
 
 export { TouchedFile };
 
+export const SantaroSession = z.object({
+  role: z.enum(["orchestrator", "subagent"]),
+  parentSessionId: z.string().optional(),
+  dependencies: z.array(z.string()).max(32).optional(),
+  title: z.string().min(1).max(120).optional(),
+  domain: DomainLabel.optional(),
+  category: z.string().optional(),
+});
+export type SantaroSession = z.infer<typeof SantaroSession>;
+
+export const SantaroUsage = z.object({
+  enabled: z.boolean(),
+  models: z.array(
+    z.object({
+      model: z.enum(["codex", "claude", "agy"]),
+      five_hour_pct: z.number(),
+      weekly_pct: z.number(),
+    }),
+  ),
+  history: z
+    .array(
+      z.object({
+        model: z.enum(["codex", "claude", "agy"]),
+        at: z.number().int(),
+        tokens: z.number().int().nonnegative(),
+      }),
+    )
+    .default([]),
+});
+export type SantaroUsage = z.infer<typeof SantaroUsage>;
+
 export const SessionInfo = z.object({
+  santaro: SantaroSession.optional(),
   sessionId: z.string().min(1),
   /** Which coding agent the session runs in. Older servers omit it: Claude Code. */
   agent: AgentId.default("claude-code"),

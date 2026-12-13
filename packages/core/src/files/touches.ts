@@ -17,6 +17,16 @@ export type FileTouch = {
  * results don't say where the edit landed, so those touches have no ranges.
  */
 export function fileTouches(event: BatonEvent): FileTouch[] {
+  const writes = event.meta?.santaroWrites;
+  if (event.sessionId.startsWith("santaro:") && Array.isArray(writes)) {
+    return writes
+      .slice(0, 128)
+      .flatMap((path) =>
+        typeof path === "string" && path.length > 0 && path.length <= 4096
+          ? [{ path, ranges: [] }]
+          : [],
+      );
+  }
   if (event.kind !== "tool_call") return [];
   const meta = event.meta;
   const input = asRecord(meta?.input);

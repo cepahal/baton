@@ -2,6 +2,7 @@ import type { SessionInfo } from "@baton/core";
 import wordmark from "../assets/baton-wordmark.png";
 import type { ConnectionState } from "../lib/connection.js";
 import { SESSION_DRAG_TYPE } from "../lib/drag.js";
+import { embedded } from "../lib/mcp-app.js";
 import { groupBySource } from "../lib/session-groups.js";
 import { formatAgo, isLive } from "../lib/time.js";
 import { AgentIcon } from "./AgentIcon.js";
@@ -85,16 +86,18 @@ export function Sidebar(props: Props) {
           </section>
         ))}
       </div>
-      <footer className="sidebar-foot">
-        <a
-          className="report-link"
-          href={reportUrl(globalThis.location)}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Report issue
-        </a>
-      </footer>
+      {!embedded && (
+        <footer className="sidebar-foot">
+          <a
+            className="report-link"
+            href={reportUrl(globalThis.location)}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Report issue
+          </a>
+        </footer>
+      )}
     </aside>
   );
 }

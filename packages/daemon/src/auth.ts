@@ -64,3 +64,41 @@ export function isSameOrigin(headers: FastifyRequest["headers"]): boolean {
     return false;
   }
 }
+
+const LOCAL_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+/** Hostname of a `Host` header or origin URL, or undefined if it can't be parsed. */
+function hostnameOf(value: string, isOrigin: boolean): string | undefined {
+  try {
+    return new URL(isOrigin ? value : `http://${value}`).hostname;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Only local pages may talk to the daemon. The Host check stops DNS rebinding;
+ * the Origin check stops other websites from opening a WebSocket (browsers
+ * don't apply CORS to WebSockets). Clients that send no Origin, like wscat, are
+ * allowed.
+ */
+export function isLocalRequest(headers: FastifyRequest["headers"]): boolean {
+  const host = headers.host;
+  if (host === undefined || !LOCAL_HOSTNAMES.has(hostnameOf(host, false) ?? "")) return false;
+  const origin = headers.origin;
+  return origin === undefined || LOCAL_HOSTNAMES.has(hostnameOf(origin, true) ?? "");
+}
+
+/** Restrict machine-local data and writes even when the team server has a tunnel. */
+export function isDirectLoopback(req: FastifyRequest): boolean {
+  const peer = req.raw.socket.remoteAddress;
+  return (
+    (peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1") &&
+    isLocalRequest(req.headers) &&
+    !(
+      "forwarded" in req.headers ||
+      "x-forwarded-for" in req.headers ||
+      "cf-connecting-ip" in req.headers
+    )
+  );
+}

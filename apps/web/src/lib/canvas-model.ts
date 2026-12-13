@@ -2,6 +2,7 @@ import type {
   CanvasPoint,
   CanvasPositions,
   DomainLabel,
+  Handoff,
   SessionInfo,
   TouchedFile,
 } from "@baton/core";
@@ -66,9 +67,15 @@ export type CanvasLink = {
   level: LinkLevel;
   /** The two domains form a flow (see `DOMAIN_FLOWS`), from source to target. */
   directed: boolean;
+  santaro?: true;
 };
 
 export type CanvasModel = { groups: CanvasGroup[]; links: CanvasLink[] };
+
+type CanvasOptions = {
+  personal?: boolean;
+  handoffs?: readonly Pick<Handoff, "from" | "to" | "status">[];
+};
 
 export const cardKey = (sessionId: string) => `session:${sessionId}`;
 
@@ -80,6 +87,7 @@ export const cardKey = (sessionId: string) => `session:${sessionId}`;
 export function buildCanvas(
   sessions: readonly SessionInfo[],
   positions: CanvasPositions,
+  options: CanvasOptions = {},
 ): CanvasModel {
   const groups = new Map<string, { title: string; subtitle: string; cards: CanvasCard[] }>();
   for (const session of dedupe(sessions)) {
@@ -99,7 +107,9 @@ export function buildCanvas(
     g.cards.sort((a, b) => a.key.localeCompare(b.key));
     out.push({ key, title: g.title, subtitle: g.subtitle, cards: g.cards, ...groupBox(g.cards) });
   }
-  return { groups: out, links: out.flatMap((g) => linksIn(g.cards)) };
+  const links = out.flatMap((group) => linksIn(group.cards));
+  const runs = out.flatMap((group) => group.cards.filter((card) => isSantaro(card.session)));
+  return { groups: out, links: [...links, ...santaroLinks(runs, options)] };
 }
 
 /** The box around a group's cards, leaving room for the header. */
@@ -133,7 +143,10 @@ export function placeDrop(
   const others = model.groups.flatMap((g) => g.cards).filter((c) => c.key !== key);
   const siblings = others.filter((c) => c.groupKey === groupKey(session));
   const centred = { x: drop.x - CARD_W / 2, y: drop.y - CARD_H / 2 };
-  const [first, ...rest] = siblings;
+  const neighbours = siblings.length
+    ? siblings
+    : others.filter((card) => overlaps(card.position, centred));
+  const [first, ...rest] = neighbours;
   if (!first) return round(centred);
 
   const distance = (c: CanvasCard) =>
@@ -148,7 +161,9 @@ export function placeDrop(
     };
     if (!others.some((c) => overlaps(c.position, spot))) break;
   }
-  return round(spot);
+  if (!others.some((card) => overlaps(card.position, spot))) return round(spot);
+  const rightmost = Math.max(centred.x, ...others.map((card) => card.position.x));
+  return round({ x: rightmost + CARD_W + 48, y: anchor.position.y });
 }
 
 const round = (p: CanvasPoint): CanvasPoint => ({ x: Math.round(p.x), y: Math.round(p.y) });
@@ -167,13 +182,76 @@ export function dedupe(sessions: readonly SessionInfo[]): SessionInfo[] {
   return [...byId.values()];
 }
 
+function projectKey(s: SessionInfo): string {
+  return s.repo?.repoId ? `repo:${s.repo.repoId}` : `repo:dir:${s.projectPath}`;
+}
+
+export function isSantaro(s: SessionInfo): boolean {
+  return s.santaro !== undefined || s.sessionId.startsWith("santaro:");
+}
+
 export function groupKey(s: SessionInfo): string {
-  const id = s.repo?.repoId;
-  return id ? `repo:${id}` : `repo:dir:${s.projectPath}`;
+  const project = projectKey(s);
+  if (!isSantaro(s)) return project;
+  const suffix = s.santaro?.role === "orchestrator" ? "orchestrator" : `model:${s.agent}`;
+  return `${project}:santaro:${suffix}`;
+}
+
+const SANTARO_MODELS = { "claude-code": "Claude", codex: "Codex", agy: "agy", cursor: "Cursor" };
+
+export function groupTitle(s: SessionInfo): { title: string; subtitle: string } {
+  const project = projectTitle(s);
+  if (!isSantaro(s)) return project;
+  const label = s.santaro?.role === "orchestrator" ? "Orchestrator" : SANTARO_MODELS[s.agent];
+  return { title: `${project.title || "Santaro"} · ${label}`, subtitle: project.subtitle };
+}
+
+/** Staggered, deterministic placement leaves room for cards, labels, and links. */
+export function personalLayout(sessions: readonly SessionInfo[]): CanvasPositions {
+  const positions: CanvasPositions = {};
+  const groups = new Map<string, SessionInfo[]>();
+  for (const session of dedupe(sessions)) {
+    const key = groupKey(session);
+    const cards = groups.get(key) ?? [];
+    cards.push(session);
+    groups.set(key, cards);
+  }
+  const columns = [1, 0, 2] as const;
+  const nextY = [135, 75, 155];
+  const widths = [CARD_W, CARD_W, CARD_W];
+  const ordered = [...groups].sort(([left, a], [right, b]) => {
+    const isParent = (cards: readonly SessionInfo[]) => cards[0]?.santaro?.role === "orchestrator";
+    return Number(isParent(b)) - Number(isParent(a)) || left.localeCompare(right);
+  });
+  const clusters = ordered.map(([, cards], index) => ({
+    cards,
+    column: columns[index % columns.length] ?? 1,
+  }));
+  for (const { cards, column } of clusters) {
+    if (cards.length > 1) widths[column] = CARD_W * 2 + 72;
+  }
+  const nextX = [
+    72,
+    72 + (widths[0] ?? CARD_W) + 104,
+    280 + (widths[0] ?? CARD_W) + (widths[1] ?? CARD_W),
+  ];
+  for (const { cards, column } of clusters) {
+    const top = nextY[column] ?? 85;
+    cards.sort((a, b) => a.sessionId.localeCompare(b.sessionId));
+    for (const [index, session] of cards.entries()) {
+      const jitter = [...session.sessionId].reduce((sum, char) => sum + char.charCodeAt(0), 0) % 30;
+      positions[cardKey(session.sessionId)] = {
+        x: (nextX[column] ?? 72) + (index % 2) * (CARD_W + 72) + jitter,
+        y: top + Math.floor(index / 2) * (CARD_H + 72) + jitter,
+      };
+    }
+    nextY[column] = top + Math.ceil(cards.length / 2) * (CARD_H + 72) + 76;
+  }
+  return positions;
 }
 
 /** `github.com/org/app` → `app`; a root-commit id → the repo folder's name. */
-export function groupTitle(s: SessionInfo): { title: string; subtitle: string } {
+export function projectTitle(s: SessionInfo): { title: string; subtitle: string } {
   const id = s.repo?.repoId;
   if (!id) return { title: lastSegment(s.projectPath) || s.projectName, subtitle: s.projectPath };
   if (/^[0-9a-f]{7,64}$/.test(id)) {
@@ -209,10 +287,76 @@ function linksIn(cards: readonly CanvasCard[]): CanvasLink[] {
     for (let j = i + 1; j < cards.length; j++) {
       const a = cards[i];
       const b = cards[j];
-      if (a && b) links.push(link(a, b));
+      if (a && b && !(isSantaro(a.session) && isSantaro(b.session))) links.push(link(a, b));
     }
   }
   return links;
+}
+
+function santaroLinks(cards: readonly CanvasCard[], options: CanvasOptions): CanvasLink[] {
+  const byId = new Map(cards.map((card) => [card.session.sessionId, card]));
+  const links = new Map<string, CanvasLink>();
+  const add = (
+    source: CanvasCard,
+    target: CanvasCard,
+    label: string,
+    directed: boolean,
+    shared: string[] = [],
+  ) => {
+    if (source === target) return;
+    const key = [source.key, target.key].sort().join("|");
+    if (links.has(key)) return;
+    links.set(key, {
+      key,
+      source: source.key,
+      target: target.key,
+      label,
+      directed,
+      shared,
+      level: "none",
+      santaro: true,
+    });
+  };
+  for (const card of cards) {
+    const parent = byId.get(card.session.santaro?.parentSessionId ?? "");
+    if (parent) add(parent, card, "Delegated", true);
+    for (const id of card.session.santaro?.dependencies ?? []) {
+      const dependency = byId.get(id);
+      if (dependency) add(dependency, card, "Depends on", true);
+    }
+  }
+  for (const handoff of options.handoffs ?? []) {
+    if (handoff.status !== "accepted" || !handoff.from.sessionId || !handoff.to.sessionId) continue;
+    const from = byId.get(handoff.from.sessionId);
+    const to = byId.get(handoff.to.sessionId);
+    if (from && to) add(from, to, "Handoff", true);
+  }
+  const writers = new Map<string, CanvasCard[]>();
+  for (const card of cards) {
+    if (!card.session.files?.length) continue;
+    const project = projectKey(card.session);
+    const peers = writers.get(project) ?? [];
+    peers.push(card);
+    writers.set(project, peers);
+  }
+  for (const peers of writers.values()) {
+    for (const [index, a] of peers.entries()) {
+      for (const b of peers.slice(index + 1)) {
+        const { shared } = compareFiles(a.session.files ?? [], b.session.files ?? []);
+        if (shared.length)
+          add(a, b, `${shared.length} shared file${shared.length === 1 ? "" : "s"}`, false, shared);
+      }
+    }
+  }
+  if (!options.personal)
+    for (const [index, a] of cards.entries()) {
+      for (let j = index + 1; j < cards.length; j++) {
+        const b = cards[j];
+        if (!b) continue;
+        add(a, b, "Santaro", false);
+      }
+    }
+  return [...links.values()];
 }
 
 function link(x: CanvasCard, y: CanvasCard): CanvasLink {

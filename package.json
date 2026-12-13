@@ -8,6 +8,7 @@
   },
   "scripts": {
     "build": "pnpm -r build",
+    "build:mcp-app": "pnpm --filter @baton/web build:mcp-app",
     "test": "vitest run",
     "lint": "biome check .",
     "format": "biome check --write .",

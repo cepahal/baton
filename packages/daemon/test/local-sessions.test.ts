@@ -74,3 +74,78 @@ describe("local session publication", () => {
     }
   });
 });
+
+describe("Baton MCP App bridge", () => {
+  it("keeps personal notes and history local and resumes the team feed after its cursor", async () => {
+    const hub = new Hub({
+      log: new MemoryEventLog({ maxBytes: 1024 * 1024 }),
+      activeWindowMs: 100_000,
+      logger: silent,
+    });
+    const catalog = new LocalSessions(silent, hub);
+    const app = await createServer(hub, silent, { localSessions: catalog });
+    const headers = { host: "127.0.0.1", "x-baton-mcp-app": "1" };
+    const id = "santaro:00000000-0000-4000-8000-000000000001";
+    const event: BatonEvent = {
+      id: `${id}:1`,
+      agent: "codex",
+      sessionId: id,
+      projectPath: "/home/dev/project",
+      ts: new Date().toISOString(),
+      seq: 1,
+      kind: "reply",
+      text: "Partial stdout",
+      meta: { santaroKind: "stdout" },
+    };
+    const action = (payload: object) =>
+      app.inject({
+        url: "/mcp-app/action",
+        method: "POST",
+        headers,
+        payload,
+      });
+    const sync = (query = "") => app.inject({ url: `/mcp-app/state${query}`, headers });
+    try {
+      await catalog.publish([event]);
+      const initial = (await sync()).json();
+      expect(initial.localSessions[0].sessionId).toBe(id);
+      expect(initial.sessions).toEqual([]);
+      expect((await action({ action: "history", id })).json().output[0].text).toBe(event.text);
+      expect(
+        (
+          await app.inject({
+            url: "/mcp-app/state",
+            headers: { ...headers, "x-forwarded-for": "203.0.113.10" },
+          })
+        ).statusCode,
+      ).toBe(404);
+
+      expect(
+        (
+          await action({
+            action: "add_note",
+            personal: true,
+            body: { x: 0, y: 0, color: "yellow", sessionId: id, text: "Personal" },
+          })
+        ).statusCode,
+      ).toBe(201);
+      expect((await action({ action: "publish", id, body: { x: 50, y: 75 } })).statusCode).toBe(
+        204,
+      );
+      const published = (await sync()).json();
+      expect(published.positions[`session:${id}`]).toEqual({ x: 50, y: 75 });
+      expect(published.personalNotes[0].text).toBe("Personal");
+      expect(published.notes).toEqual([]);
+      expect(published.events[0].event.text).toBe(event.text);
+
+      await catalog.publish([{ ...event, id: `${id}:2`, seq: 2, text: "More stdout" }]);
+      const since = (await sync(`?epoch=${published.epoch}&after=${published.lastSeq}`)).json();
+      expect(since.events.map((entry: { event: BatonEvent }) => entry.event.text)).toEqual([
+        "More stdout",
+      ]);
+    } finally {
+      await app.close();
+      await catalog.close();
+    }
+  });
+});

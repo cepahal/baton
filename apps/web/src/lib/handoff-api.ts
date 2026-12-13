@@ -10,6 +10,7 @@ import {
   MeResponse,
 } from "@baton/core";
 import { z } from "zod";
+import { batonFetch } from "./mcp-app.js";
 
 async function failure(res: Response, what: string): Promise<Error> {
   const body: unknown = await res.json().catch(() => undefined);
@@ -22,7 +23,7 @@ export async function draftHandoff(
   request: HandoffDraftRequest,
   signal?: AbortSignal,
 ): Promise<HandoffDraft> {
-  const res = await fetch("/handoffs/draft", {
+  const res = await batonFetch("/handoffs/draft", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(request),
@@ -34,7 +35,7 @@ export async function draftHandoff(
 
 /** `POST /handoffs`: send it. */
 export async function sendHandoff(body: z.input<typeof HandoffCreate>): Promise<Handoff> {
-  const res = await fetch("/handoffs", {
+  const res = await batonFetch("/handoffs", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -44,14 +45,14 @@ export async function sendHandoff(body: z.input<typeof HandoffCreate>): Promise<
 }
 
 export async function fetchHandoffs(signal?: AbortSignal): Promise<Handoff[]> {
-  const res = await fetch("/handoffs", signal ? { signal } : {});
+  const res = await batonFetch("/handoffs", signal ? { signal } : {});
   if (!res.ok) throw await failure(res, "Loading handoffs");
   return HandoffsResponse.parse(await res.json()).handoffs;
 }
 
 /** `GET /handoffs/:id`: the handoff and whether this browser may answer it. */
 export async function fetchHandoffView(id: string, signal?: AbortSignal): Promise<HandoffView> {
-  const res = await fetch(`/handoffs/${encodeURIComponent(id)}`, {
+  const res = await batonFetch(`/handoffs/${encodeURIComponent(id)}`, {
     headers: { accept: "application/json" },
     ...(signal ? { signal } : {}),
   });
@@ -68,7 +69,7 @@ export type AcceptResult =
  * `folder` (or its session's folder). That is all accepting does.
  */
 export async function acceptHandoff(id: string, folder?: string): Promise<AcceptResult> {
-  const res = await fetch(`/handoffs/${encodeURIComponent(id)}/accept`, {
+  const res = await batonFetch(`/handoffs/${encodeURIComponent(id)}/accept`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(folder ? { folder } : {}),
@@ -85,7 +86,7 @@ export async function acceptHandoff(id: string, folder?: string): Promise<Accept
 
 /** `POST /handoffs/:id/decline`, with an optional note for the sender. */
 export async function declineHandoff(id: string, note?: string): Promise<Handoff> {
-  const res = await fetch(`/handoffs/${encodeURIComponent(id)}/decline`, {
+  const res = await batonFetch(`/handoffs/${encodeURIComponent(id)}/decline`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(note ? { note } : {}),
@@ -96,14 +97,14 @@ export async function declineHandoff(id: string, note?: string): Promise<Handoff
 
 /** `GET /me`: which machine, if any, this browser answers handoffs for. */
 export async function fetchMe(signal?: AbortSignal): Promise<MeResponse> {
-  const res = await fetch("/me", signal ? { signal } : {});
+  const res = await batonFetch("/me", signal ? { signal } : {});
   if (!res.ok) throw await failure(res, "Loading who you are");
   return MeResponse.parse(await res.json());
 }
 
 /** `POST /pair/claim`: pairs this browser with the machine that made the code. */
 export async function claimPairing(code: string): Promise<MeResponse> {
-  const res = await fetch("/pair/claim", {
+  const res = await batonFetch("/pair/claim", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ code }),
@@ -113,7 +114,7 @@ export async function claimPairing(code: string): Promise<MeResponse> {
 }
 
 /** Whether this browser answers for the machine a handoff is addressed to. */
-export function isForMe(handoff: Handoff, me: MeResponse | undefined): boolean {
+export function isForMe(handoff: Pick<Handoff, "to">, me: MeResponse | undefined): boolean {
   if (!me) return false;
   if (me.local) return true;
   return me.pairing !== null && handoff.to.daemon === me.pairing.name;

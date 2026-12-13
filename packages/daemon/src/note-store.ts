@@ -79,6 +79,7 @@ export class NoteStore {
       color: body.color,
       text: body.text ?? "",
       files: [],
+      ...(body.sessionId === undefined ? {} : { sessionId: body.sessionId }),
       ...(body.author === undefined ? {} : { author: body.author }),
       createdAt: at,
       updatedAt: at,

@@ -10,6 +10,7 @@ import {
   PROTOCOL_VERSION,
   projectName,
   type RepoInfo,
+  SantaroSession,
   type ServerMessage,
   type SessionInfo,
   type Subscription,
@@ -75,6 +76,7 @@ export type Client = {
 };
 
 type SessionState = {
+  santaro?: SantaroSession;
   agent: AgentId;
   projectPath: string;
   /** Latest event `ts`, as written in the transcript. */
@@ -287,14 +289,27 @@ export class Hub implements EventSink {
       sessionId,
       agent: s.agent,
       projectPath: s.projectPath,
-      projectName: projectName(s.projectPath),
+      projectName: s.santaro?.title ?? projectName(s.projectPath),
+      ...(s.santaro ? { santaro: s.santaro } : {}),
       lastActivity: s.lastActivity,
       events: s.events,
       ...(s.source === undefined ? {} : { source: s.source }),
       ...this.#sessionRepo(s),
-      domain: this.#domains.domain(sessionId, s.projectPath),
+      domain: this.#domain(sessionId, s),
       ...((s.source ?? this.options.user) ? { user: s.source ?? this.options.user } : {}),
       ...this.#filesField(sessionId, s.projectPath),
+    };
+  }
+
+  #domain(sessionId: string, session: SessionState): NonNullable<SessionInfo["domain"]> {
+    const domain = this.#domains.domain(sessionId, session.projectPath);
+    const delegated = session.santaro?.domain;
+    if (!delegated || domain.source === "override") return domain;
+    return {
+      label: delegated,
+      confidence: 1,
+      reasons: ["Declared when the task was delegated"],
+      source: "rules",
     };
   }
 
@@ -473,6 +488,7 @@ export class Hub implements EventSink {
     const ms = Date.parse(event.ts);
     const seenMs = this.#now();
     const s = this.#sessions.get(event.sessionId);
+    const santaro = SantaroSession.safeParse(event.meta?.santaro);
     if (!s) {
       this.#sessions.set(event.sessionId, {
         agent: event.agent,
@@ -481,12 +497,14 @@ export class Hub implements EventSink {
         lastMs: ms,
         seenMs,
         events: 1,
+        ...(santaro.success ? { santaro: santaro.data } : {}),
         ...(source === undefined ? {} : { source }),
       });
       this.#evict();
       return;
     }
     s.events++;
+    if (santaro.success) s.santaro = santaro.data;
     if (event.meta?.santaroKind === "attempt") s.agent = event.agent;
     if (source !== undefined) s.source = source;
     s.seenMs = seenMs;

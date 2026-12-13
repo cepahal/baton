@@ -181,6 +181,8 @@ export {
   projectName,
   RepoInfo,
   RequestId,
+  SantaroSession,
+  SantaroUsage,
   ServerMessage,
   SessionDomain,
   SessionInfo,

@@ -1,5 +1,5 @@
 import type { SessionInfo } from "@baton/core";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useSessionEvents } from "../../hooks/useStore.js";
 import type { EventStore } from "../../lib/event-store.js";
 import { AgentIcon } from "../AgentIcon.js";
@@ -13,12 +13,13 @@ type Props = {
   info: SessionInfo | undefined;
   live: boolean;
   onClose(): void;
+  actions?: ReactNode;
   /** Removes the session from the hub for everyone. */
   onDelete?(): Promise<void>;
 };
 
 /** One session's header and feed. */
-export function FeedColumn({ store, sessionId, info, live, onClose, onDelete }: Props) {
+export function FeedColumn({ store, sessionId, info, live, onClose, onDelete, actions }: Props) {
   const events = useSessionEvents(store, sessionId);
   const name = info?.projectName ?? events[0]?.projectPath ?? sessionId;
   const agent = info?.agent ?? events[0]?.agent ?? "claude-code";
@@ -73,6 +74,7 @@ export function FeedColumn({ store, sessionId, info, live, onClose, onDelete }: 
           {deleteError}
         </p>
       )}
+      {actions}
       <Feed events={events} />
       <footer className="column-foot">
         <ChatHandoffBubble sessionId={sessionId} events={events.length} />
