@@ -1,0 +1,112 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { BatonEvent } from "@baton/core";
+import { afterEach, describe, expect, it } from "vitest";
+import { watchSantaro } from "../src/santaro.js";
+import { silent } from "./helpers.js";
+
+const TASK = "00000000-0000-4000-8000-000000000042";
+const TOKEN = "a".repeat(64);
+const hex = (text: string) => Buffer.from(text, "utf8").toString("hex").toUpperCase();
+const row = (id: number, fields: Record<string, unknown>) => ({
+  id,
+  task_id: TASK,
+  attempt_id: 7,
+  model: "claude",
+  status: null,
+  reason: null,
+  exit_code: null,
+  output: "",
+  at: 1_800_000_000,
+  category: "boilerplate_or_feature",
+  working_dir: "/work/url-shortener",
+  baton_context: JSON.stringify({ title: "Build the shortener", depends_on: [] }),
+  ...fields,
+});
+
+const stream = [
+  JSON.stringify({
+    type: "assistant",
+    uuid: "u1",
+    message: {
+      content: [
+        { type: "text", text: "Starting Postgres." },
+        { type: "tool_use", id: "t1", name: "Bash", input: { command: "docker compose up -d" } },
+      ],
+    },
+  }),
+  JSON.stringify({
+    type: "user",
+    uuid: "u2",
+    message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "Started" }] },
+  }),
+].join("\n");
+
+let server: Server | undefined;
+let dir: string | undefined;
+afterEach(async () => {
+  await new Promise((resolve) => server?.close(resolve) ?? resolve(undefined));
+  if (dir) await rm(dir, { recursive: true, force: true });
+});
+
+describe("Santaro feed", () => {
+  it("turns a delegated run's stream into the same events as a session log", async () => {
+    // Split one JSON line across two chunks, as checkpoints do.
+    const cut = 40;
+    const rows = [
+      row(1, { kind: "task", attempt_id: null, model: null, status: "running" }),
+      row(2, { kind: "attempt", status: "running" }),
+      row(3, { kind: "prompt", output: hex("Build a URL shortener with Postgres.") }),
+      row(4, { kind: "stdout", output: hex(stream.slice(0, cut)) }),
+      row(5, { kind: "stdout", output: hex(`${stream.slice(cut)}\n`) }),
+      row(6, { kind: "attempt", status: "completed", exit_code: 0 }),
+    ];
+    dir = await mkdtemp(join(tmpdir(), "santaro-feed-"));
+    await writeFile(join(dir, "state.db"), "");
+    server = createServer((req, res) => {
+      const after = Number(new URL(req.url ?? "/", "http://x").searchParams.get("after") ?? 0);
+      const ok = req.headers.authorization === `Bearer ${TOKEN}`;
+      res.writeHead(ok ? 200 : 401, { "content-type": "application/json" });
+      res.end(ok ? JSON.stringify(rows.filter((r) => r.id > after)) : "");
+    });
+    await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    await writeFile(join(dir, "runtime.json"), JSON.stringify({ version: 1, port, token: TOKEN }));
+
+    const events: BatonEvent[] = [];
+    const stop = watchSantaro(
+      {
+        publish: async (batch) => {
+          events.push(...batch);
+        },
+      },
+      silent,
+      dir,
+    );
+    const deadline = Date.now() + 10_000;
+    while (!events.some((e) => e.meta?.status === "completed") && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    await stop();
+
+    const run = events.filter((e) => e.sessionId === `santaro:${TASK}`);
+    expect(run.map((e) => e.kind)).toEqual([
+      "system",
+      "system",
+      "prompt",
+      "reply",
+      "tool_call",
+      "tool_result",
+      "system",
+    ]);
+    expect(run.every((e) => e.agent === "claude-code")).toBe(true);
+    expect(run[2]?.text).toBe("Build a URL shortener with Postgres.");
+    expect(run[4]?.text).toContain("docker compose up -d");
+    const seqs = run.map((e) => e.seq);
+    expect([...seqs].sort((a, b) => a - b)).toEqual(seqs);
+    expect(new Set(run.map((e) => e.id)).size).toBe(run.length);
+  });
+});

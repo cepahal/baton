@@ -1,4 +1,4 @@
-import { type BatonEvent, BlobId, NOTE_FILE_MAX_BYTES, NoteCreate, NotePatch } from "@baton/core";
+import { BlobId, NOTE_FILE_MAX_BYTES, NoteCreate, NotePatch } from "@baton/core";
 import { z } from "zod";
 import { isDirectLoopback } from "./auth.js";
 import type { BatonApp } from "./handoff-routes.js";
@@ -273,21 +273,12 @@ function registerPersonalNotes(app: BatonApp, catalog: LocalSessions): void {
 export function localHistory(catalog: LocalSessions, id: string) {
   const events = catalog.history(id);
   if (!id.startsWith("santaro:") && !id.startsWith("santaro-orchestrator:")) {
-    return { history: [], output: events.slice(-80) };
+    return { history: [], output: events.slice(-400) };
   }
-  const history: BatonEvent[] = [];
-  const output: BatonEvent[] = [];
-  for (const event of events) {
-    switch (event.meta?.santaroKind) {
-      case "task":
-      case "attempt":
-        history.push(event);
-        break;
-      case "stdout":
-      case "stderr":
-        output.push(event);
-        break;
-    }
-  }
-  return { history, output: output.slice(-80) };
+  // Status rows for the header; every event (prompt, replies, tools, status) for the feed,
+  // the same shape Team Sessions renders.
+  const history = events.filter(
+    (event) => event.meta?.santaroKind === "task" || event.meta?.santaroKind === "attempt",
+  );
+  return { history, output: events.slice(-400) };
 }

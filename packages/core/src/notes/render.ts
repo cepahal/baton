@@ -5,6 +5,7 @@ const AGENT_NAMES = {
   codex: "Codex",
   cursor: "Cursor",
   agy: "Antigravity",
+  local: "Local model",
 } as const;
 
 export type NoteHeader = {

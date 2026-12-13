@@ -5,7 +5,14 @@ import { isSantaro } from "../lib/canvas-model.js";
 import { metaString } from "../lib/meta.js";
 import { AgentIcon } from "./AgentIcon.js";
 import { Feed } from "./feed/Feed.js";
+import { LiveDot } from "./LiveDot.js";
 
+const LIVE_MS = 2 * 60 * 1000;
+
+/**
+ * A local session's header and feed. Laid out like Team Sessions' FeedColumn,
+ * so a delegated Santaro run reads the same before and after it is shared.
+ */
 export function MySessionDetails({
   session,
   actions,
@@ -16,59 +23,41 @@ export function MySessionDetails({
   onClose(): void;
 }) {
   const feed = useLocalHistory(session.sessionId);
+  const events = feed?.output ?? [];
   const latest = feed?.history.at(-1);
   const model = latest ? metaString(latest, "model") : undefined;
   const status = latest ? metaString(latest, "status") : undefined;
   const category = latest ? metaString(latest, "category") : undefined;
-  const orchestration = session.santaro?.role === "orchestrator";
+  const santaro = isSantaro(session);
+  const live = santaro
+    ? status === "running" || status === "queued"
+    : Date.now() - Date.parse(session.lastActivity) < LIVE_MS;
+  const title = session.santaro?.title ?? session.projectName ?? "Session";
   return (
     <section className="column" aria-label={`Session ${session.projectName}`}>
       <header className="column-head">
+        <LiveDot live={live} />
         <AgentIcon agent={session.agent} />
         <div className="column-title">
-          <h2>{session.projectName || "Session"}</h2>
+          <h2>{title || "Session"}</h2>
+          <span className="column-sub" title={session.sessionId}>
+            {[
+              session.sessionId.replace(/^santaro(-orchestrator)?:/, "").slice(0, 8),
+              `${events.length} events`,
+              model,
+              category?.replaceAll("_", " "),
+              status?.replaceAll("_", " "),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
         </div>
         <button type="button" className="icon-btn" aria-label="Close panel" onClick={onClose}>
           ✕
         </button>
       </header>
       {actions}
-      {isSantaro(session) ? (
-        <article className="my-session-detail">
-          {(model || category || status) && (
-            <p>
-              {[model, category?.replaceAll("_", " "), status?.replaceAll("_", " ")]
-                .filter(Boolean)
-                .join(" · ")}
-            </p>
-          )}
-          <h3>{orchestration ? "Delegated activity" : "Attempt history"}</h3>
-          <ul>
-            {feed?.history.map((event) => (
-              <li key={event.id}>{event.text}</li>
-            ))}
-          </ul>
-          {!orchestration && (
-            <>
-              <h3>Latest output</h3>
-              <pre>
-                {feed?.output.map((event) => (
-                  <span
-                    key={event.id}
-                    className={
-                      metaString(event, "santaroKind") === "stderr" ? "session-stderr" : undefined
-                    }
-                  >
-                    {event.text}
-                  </span>
-                ))}
-              </pre>
-            </>
-          )}
-        </article>
-      ) : (
-        <Feed events={feed?.output ?? []} />
-      )}
+      <Feed events={events} />
     </section>
   );
 }

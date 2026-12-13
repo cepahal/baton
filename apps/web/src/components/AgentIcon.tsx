@@ -5,6 +5,7 @@ const LABELS: Record<AgentId, string> = {
   codex: "Codex",
   cursor: "Cursor",
   agy: "Antigravity",
+  local: "Local model",
 };
 
 /** Display name of a coding agent. */
@@ -43,13 +44,37 @@ function CursorMark() {
   return <path fill="currentColor" d="M4 2.5v15l4.2-4 2.7 5 2.5-1.4-2.7-5h5.8z" />;
 }
 
+/** Local model: a terminal window. */
+function Terminal() {
+  return (
+    <g
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinejoin="round"
+      strokeLinecap="round"
+    >
+      <rect x="2.5" y="3.5" width="15" height="13" rx="2" />
+      <path d="M6 8l2.5 2L6 12M10.5 12.5h3.5" />
+    </g>
+  );
+}
+
 /** Small badge showing which coding agent a session runs in. */
 export function AgentIcon({ agent }: { agent: AgentId }) {
   const label = agentLabel(agent);
   return (
     <span className={`agent-icon agent-${agent}`} role="img" aria-label={label} title={label}>
       <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true">
-        {agent === "codex" ? <Prompt /> : agent === "cursor" ? <CursorMark /> : <Spark />}
+        {agent === "codex" ? (
+          <Prompt />
+        ) : agent === "cursor" ? (
+          <CursorMark />
+        ) : agent === "local" ? (
+          <Terminal />
+        ) : (
+          <Spark />
+        )}
       </svg>
     </span>
   );

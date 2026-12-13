@@ -197,7 +197,13 @@ export function groupKey(s: SessionInfo): string {
   return `${project}:santaro:${suffix}`;
 }
 
-const SANTARO_MODELS = { "claude-code": "Claude", codex: "Codex", agy: "agy", cursor: "Cursor" };
+const SANTARO_MODELS = {
+  "claude-code": "Claude",
+  codex: "Codex",
+  agy: "agy",
+  cursor: "Cursor",
+  local: "Local model",
+};
 
 export function groupTitle(s: SessionInfo): { title: string; subtitle: string } {
   const project = projectTitle(s);

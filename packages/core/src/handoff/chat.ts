@@ -10,6 +10,7 @@ const AGENT_NAMES = {
   codex: "Codex",
   cursor: "Cursor",
   agy: "Antigravity",
+  local: "Local model",
 } as const;
 
 /** One compacted event as markdown, or undefined for events a reader doesn't need. */

@@ -21,6 +21,7 @@ const AGENT_NAMES = {
   codex: "Codex",
   cursor: "Cursor",
   agy: "Antigravity",
+  local: "Local model",
 } as const;
 
 /** What the summarizer must answer: the template minus `filesTouched`. */

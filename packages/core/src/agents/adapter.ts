@@ -63,6 +63,13 @@ const AGENTS: Record<AgentId, AgentInfo> = {
     defaultRoots: () => [],
     detect: () => false,
   },
+  /** Santaro's local command runner: only seen through the Santaro feed. */
+  local: {
+    id: "local",
+    source: "jsonl-tail",
+    defaultRoots: () => [],
+    detect: () => false,
+  },
   cursor: {
     id: "cursor",
     source: "jsonl-tail",

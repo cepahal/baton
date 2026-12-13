@@ -207,21 +207,49 @@ export const SantaroSession = z.object({
 });
 export type SantaroSession = z.infer<typeof SantaroSession>;
 
+const SantaroUsageModel = z.enum(["codex", "claude", "agy", "local"]);
+const Source = z.enum(["observed", "estimated"]).catch("estimated");
+
 export const SantaroUsage = z.object({
   enabled: z.boolean(),
+  /** Weekly percentage at which Santaro asks before using a backend. */
+  threshold_pct: z.number().optional(),
   models: z.array(
     z.object({
       model: z.enum(["codex", "claude", "agy"]),
       five_hour_pct: z.number(),
       weekly_pct: z.number(),
+      /** `observed`: anchored to the backend's own report; `estimated`: Santaro's guess. */
+      five_hour_source: Source.default("estimated"),
+      weekly_source: Source.default("estimated"),
+      five_hour_reset_at_unix: z.number().int().nullish(),
+      weekly_reset_at_unix: z.number().int().nullish(),
+      cooldown_until_unix: z.number().int().nullish(),
+      observed_at_unix: z.number().int().nullish(),
+      attempts: z.number().int().nonnegative().optional(),
+      completed: z.number().int().nonnegative().optional(),
     }),
   ),
   history: z
     .array(
       z.object({
-        model: z.enum(["codex", "claude", "agy"]),
+        model: SantaroUsageModel,
         at: z.number().int(),
         tokens: z.number().int().nonnegative(),
+      }),
+    )
+    .default([]),
+  /** Token totals per delegated task and model over the past week, newest first. */
+  sessions: z
+    .array(
+      z.object({
+        task_id: z.string(),
+        model: SantaroUsageModel,
+        tokens: z.number().int().nonnegative(),
+        at: z.number().int(),
+        category: z.string(),
+        status: z.string(),
+        title: z.string().nullish(),
       }),
     )
     .default([]),

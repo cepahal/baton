@@ -50,6 +50,7 @@ export {
 } from "./domain/classify.js";
 export { DOMAIN_RULES, type DomainRule } from "./domain/rules.js";
 export { DOMAIN_LABELS, DomainClassification, DomainLabel } from "./domain/schema.js";
+export { type Draft, systemDraft } from "./draft.js";
 export {
   AGENT_IDS,
   AgentId,
@@ -205,6 +206,12 @@ export {
   type ReductionReport,
 } from "./reduction.js";
 export { normalizeRemoteUrl, repoRelativePath } from "./repo/remote-url.js";
+export {
+  createSantaroStreamParser,
+  SANTARO_MODELS,
+  SantaroModel,
+  type SantaroStreamParser,
+} from "./santaro/stream.js";
 export {
   createTranscriptParser,
   type ParseResult,
