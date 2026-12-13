@@ -14,6 +14,8 @@ import { errnoCode, type PartOptions, TranscriptTail } from "./tail.js";
 export type WatcherOptions = {
   /** Where each agent's session logs live; one per adapter in the core registry. */
   sources: readonly LogSource[];
+  /** Allow a Santaro-only machine and discover new transcript roots later. */
+  watchMissingRoots?: boolean;
   sink: EventSink;
   state: StateStore;
   logger: Logger;
@@ -105,7 +107,7 @@ export class TranscriptWatcher {
       else
         this.#log.info({ agent: source.agent, dir: source.dir }, "no session logs here; skipping");
     }
-    if (this.#sources.length === 0) {
+    if (this.#sources.length === 0 && !this.options.watchMissingRoots) {
       const dirs = this.options.sources.map((s) => s.dir).join(", ");
       throw new Error(
         `no session log directory found: ${dirs} (run Claude Code, Codex or Cursor once, or pass --projects-dir / --codex-dir / --cursor-dir)`,
@@ -141,24 +143,23 @@ export class TranscriptWatcher {
       "read existing transcripts",
     );
 
-    await new Promise<void>((resolve) => {
-      this.#watcher = watch(
-        this.#sources.map((s) => s.dir),
-        {
-          ignoreInitial: true,
-          // Directories must pass so their contents are watched.
-          ignored: (path, stats) => stats?.isFile() === true && !this.#sourceOf(path),
-          usePolling: this.options.poll ?? false,
-          interval: this.options.pollIntervalMs ?? 500,
-        },
-      )
-        .on("add", (path) => this.#schedule(path))
-        .on("change", (path) => this.#schedule(path))
-        // The tail notices the file is gone (or was compressed) on its next read.
-        .on("unlink", (path) => this.#schedule(path))
-        .on("error", (err) => this.#log.error({ err }, "file watcher error"))
-        .on("ready", resolve);
-    });
+    this.#watcher = watch(
+      this.#sources.map((source) => source.dir),
+      {
+        ignoreInitial: true,
+        // Directories must pass so their contents are watched.
+        ignored: (path, stats) => stats?.isFile() === true && !this.#sourceOf(path),
+        usePolling: this.options.poll ?? false,
+        interval: this.options.pollIntervalMs ?? 500,
+      },
+    )
+      .on("add", (path) => this.#schedule(path))
+      .on("change", (path) => this.#schedule(path))
+      .on("unlink", (path) => this.#schedule(path))
+      .on("error", (err) => this.#log.error({ err }, "file watcher error"));
+    if (this.#sources.length > 0) {
+      await new Promise<void>((resolve) => this.#watcher?.once("ready", resolve));
+    }
     // Catch anything written between the initial read and the watcher being
     // ready, including files created in that window: with ignoreInitial,
     // chokidar never reports those as added, and if their directory appeared
@@ -197,6 +198,17 @@ export class TranscriptWatcher {
    * leaves the file's mtime unchanged, so chokidar drops the change events.
    */
   async #sweepSizes(): Promise<void> {
+    if (this.options.watchMissingRoots) {
+      for (const source of this.options.sources) {
+        if (this.#sources.includes(source)) continue;
+        const directory = await stat(source.dir).catch(() => undefined);
+        if (this.#closed) return;
+        if (!directory?.isDirectory() || this.#sources.includes(source)) continue;
+        this.#sources.push(source);
+        this.#watcher?.add(source.dir);
+        for (const path of await listLogs(source).catch(() => [])) this.#schedule(path);
+      }
+    }
     const parts = [...this.#tails.values()]
       .flatMap((tail) => tail.parts.map((part) => ({ tail, part })))
       .filter(({ part }) => !part.sealed);

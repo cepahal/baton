@@ -29,7 +29,7 @@ type Props = {
   /** Cards moved, by canvas key, at their new top-left corners. */
   onMove(moved: CanvasPositions): void;
   /** A session dragged in from the sidebar, dropped at `point` (canvas coordinates). */
-  onDropSession(sessionId: string, point: CanvasPoint): void;
+  onDropSession(sessionId: string, point: CanvasPoint, target?: string): void;
   /** A handoff (card grip or feed event) dropped on the card of `toSessionId`. */
   onHandoff(drag: HandoffDrag, toSessionId: string): void;
   /** The canvas's sticky notes, shared with everyone. */
@@ -189,7 +189,13 @@ function CanvasFlow(props: Props) {
         const id = e.dataTransfer.getData(SESSION_DRAG_TYPE);
         if (id) {
           e.preventDefault();
-          onDropSession(id, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
+          const point = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+          const target =
+            e.target instanceof Element
+              ? e.target.closest<HTMLElement>("[data-baton-session]")?.dataset.batonSession
+              : undefined;
+          if (target) onDropSession(id, point, target);
+          else onDropSession(id, point);
           return;
         }
         if (!onNoteCreate) return;

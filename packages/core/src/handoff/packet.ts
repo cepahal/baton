@@ -16,7 +16,12 @@ export const HANDOFF_SNIPPET_MAX_BYTES = 16 * 1024;
 export const SUMMARIZER_INPUT_MAX_BYTES = 150 * 1024;
 const LIST_MAX = 5;
 
-const AGENT_NAMES = { "claude-code": "Claude Code", codex: "Codex", cursor: "Cursor" } as const;
+const AGENT_NAMES = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+  cursor: "Cursor",
+  agy: "Antigravity",
+} as const;
 
 /** What the summarizer must answer: the template minus `filesTouched`. */
 export const SummarizerReply = z.object({

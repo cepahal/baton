@@ -70,7 +70,10 @@ export function Sidebar(props: Props) {
                     <LiveDot live={isLive(s.lastActivity, now)} />
                     <AgentIcon agent={s.agent} />
                     <span className="session-text">
-                      <span className="session-name">{s.projectName}</span>
+                      <span className="session-name">
+                        {s.projectName ||
+                          (s.sessionId.startsWith("santaro:") ? "Santaro run" : "Session")}
+                      </span>
                       <span className="session-meta">
                         {formatAgo(last, now)} · {s.events} events · {s.sessionId.slice(0, 6)}
                       </span>

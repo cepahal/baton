@@ -47,6 +47,10 @@ export class CanvasStore {
     return Object.fromEntries(this.#positions);
   }
 
+  has(key: string): boolean {
+    return this.#positions.has(key);
+  }
+
   get size(): number {
     return this.#positions.size;
   }

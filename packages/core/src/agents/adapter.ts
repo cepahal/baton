@@ -57,6 +57,12 @@ const AGENTS: Record<AgentId, AgentInfo> = {
     defaultRoots: () => ["~/.codex/sessions"],
     detect: isCodexRollout,
   },
+  agy: {
+    id: "agy",
+    source: "jsonl-tail",
+    defaultRoots: () => [],
+    detect: () => false,
+  },
   cursor: {
     id: "cursor",
     source: "jsonl-tail",
@@ -66,7 +72,9 @@ const AGENTS: Record<AgentId, AgentInfo> = {
 };
 
 /** Every agent Baton can follow; the daemon starts one source per entry. */
-export const AGENT_REGISTRY: readonly AgentInfo[] = AGENT_IDS.map((id) => AGENTS[id]);
+export const AGENT_REGISTRY: readonly AgentInfo[] = AGENT_IDS.map((id) => AGENTS[id]).filter(
+  (agent) => agent.defaultRoots().length > 0,
+);
 
 /** A fresh adapter (and parser state) for one session of agent `id`. */
 export function createAdapter(id: AgentId, options: AdapterOptions = {}): AgentAdapter {

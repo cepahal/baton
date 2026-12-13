@@ -11,8 +11,8 @@ Teammates use [setup-teammate.md](setup-teammate.md).
 - **The team token is a password.** Never write it into a repo, a commit, an
   issue, or a chat message. Show it to your human once, in step 4, so they
   can pass it to teammates privately.
-- **Never expose port 7777 to the internet.** Not on the router, not with a
-  tunnel, not with `tailscale funnel`. Only the tailnet should reach it.
+- Keep the Baton origin on loopback for Quick Tunnels. For Tailscale, bind to
+  the tailnet address and share that address with teammates.
 - **Ask before changing system settings** (installing software, firewall
   rules, shell profile). Say what you're about to change and why.
 - Commands are given for **macOS (zsh)** and **Windows (PowerShell)**. Use the
@@ -29,7 +29,14 @@ If Node is missing or older, ask your human to install the LTS from
 <https://nodejs.org>. If git is missing: macOS `xcode-select --install`;
 Windows `winget install --id Git.Git -e`.
 
-## 2. Tailscale
+## 2. Choose a transport
+
+For the default Cloudflare Quick Tunnel, install [cloudflared](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
+and make sure `cloudflared --version` runs in the same shell as Baton. Continue to
+step 3. Quick Tunnels have temporary addresses, so teammates need the latest URL
+after a restart. BATON_TOKEN still controls access to the canvas and daemons.
+
+### Tailscale option
 
 Install it (ask first):
 
@@ -103,17 +110,27 @@ export BATON_TOKEN='<the token>'          # macOS
 $env:BATON_TOKEN = '<the token>'          # Windows
 ```
 
-## 5. Start the server, on the tailnet only
+## 5. Start the server
+
+For a Quick Tunnel, run `baton serve` with BATON_TOKEN set. Baton listens on
+`127.0.0.1:7777` and prints an HTTPS `*.trycloudflare.com` address after the tunnel
+starts. Open that address in a browser and sign in with the team token.
+On the host laptop, use `http://127.0.0.1:7777` to see the private **My Sessions**
+view and publish a local run by dragging it from the sidebar onto **Team Sessions**.
+Stopping Baton also stops its tunnel. If cloudflared is unavailable, the
+loopback viewer is still available.
+
+### Start on Tailscale
 
 Bind to the Tailscale address, so nothing outside the tailnet can reach it
 even if a firewall is open:
 
 ```sh
-baton serve --host "$(tailscale ip -4)"                 # macOS
+baton serve --transport tailscale --host "$(tailscale ip -4)"                 # macOS
 ```
 
 ```powershell
-baton serve --host (tailscale ip -4)                    # Windows
+baton serve --transport tailscale --host (tailscale ip -4)                    # Windows
 ```
 
 Leave this terminal running. It logs `baton team server is running on port 7777`.
@@ -140,19 +157,20 @@ curl http://<tailscale-ip>:7777/health          # Windows: curl.exe, not curl
 the tailnet) and sign in with the token. They should see the Baton canvas,
 empty for now.
 
-With the token set in that second terminal, `baton doctor --server ws://<tailscale-ip>:7777`
+With the token set in that second terminal, run `baton doctor --server https://<tunnel-host>`
+for Quick Tunnels, or `baton doctor --server ws://<tailscale-ip>:7777`
 should show ✓ for the server, the token and the version.
 
 ## 7. Give teammates what they need
 
 Your human sends each teammate, **privately**:
 
-1. The server address: `ws://<machine-name>:7777` (or `ws://<tailscale-ip>:7777`).
+1. The HTTPS Quick Tunnel URL, or the Tailscale server address `ws://<machine-name>:7777` (or `ws://<tailscale-ip>:7777`).
 2. The viewer address: `http://<machine-name>:7777/`.
 3. The token.
 4. The file [setup-teammate.md](setup-teammate.md), to give to their own agent.
 
-Teammates must be in the same tailnet. Invite them from the Tailscale admin
+For Tailscale, teammates must be in the same tailnet. Invite them from the Tailscale admin
 console (<https://login.tailscale.com/admin/users>) if they aren't.
 
 ## 8. Optional: share this machine's own sessions too
@@ -167,7 +185,7 @@ server. Their "Report issue" page is then `http://127.0.0.1:7778/report`.
 
 - The server stops when its terminal closes or the machine sleeps. For the
   beta, keep the machine awake and the terminal open. On macOS,
-  `caffeinate -i node ~/baton/packages/daemon/dist/index.js serve --host "$(tailscale ip -4)"`
+  `caffeinate -i node ~/baton/packages/daemon/dist/index.js serve --transport tailscale --host "$(tailscale ip -4)"`
   keeps it from sleeping while the server runs. (The `baton` alias doesn't work
   after `caffeinate`.) On Windows, set the power plan not to sleep while plugged in.
 - After a restart, start it again with step 5. Notes, handoffs and canvas

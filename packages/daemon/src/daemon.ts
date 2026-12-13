@@ -8,6 +8,7 @@ import { type DaemonConfig, HOST } from "./config.js";
 import { MemoryEventLog } from "./event-log.js";
 import { type HandoffDeps, localHandoffs } from "./handoff-kit.js";
 import { Hub } from "./hub.js";
+import { LocalSessions } from "./local-sessions.js";
 import { logFilePath } from "./logging.js";
 import { modelsFor } from "./models.js";
 import { NoteStore } from "./note-store.js";
@@ -86,7 +87,13 @@ export async function startDaemon(
   });
   const serverLogger = logger.child({ component: "server" });
   const webDir = await viewerDir(config.webDir, serverLogger);
+  const localSessions = new LocalSessions(
+    hubLogger,
+    hub,
+    join(dirname(config.stateFile), "published-sessions.json"),
+  );
   const server = await createServer(hub, serverLogger, {
+    localSessions,
     ...(webDir === undefined ? {} : { webDir }),
     handoffs: handoffs.service,
     notes: { blobs, blobsInUse: () => handoffs.service.attachmentsInUse() },
@@ -101,6 +108,7 @@ export async function startDaemon(
   port = typeof address === "object" && address ? address.port : config.port;
 
   const watcher = new TranscriptWatcher({
+    watchMissingRoots: true,
     sources: logSources({
       "claude-code": config.projectsDir,
       codex: config.codexDir,
@@ -116,6 +124,7 @@ export async function startDaemon(
   });
   try {
     await watcher.start();
+    await localSessions.start(hubLogger);
   } catch (err) {
     await server.close();
     throw err;
@@ -124,6 +133,7 @@ export async function startDaemon(
   let closing: Promise<void> | undefined;
   const close = () => {
     closing ??= (async () => {
+      await localSessions.close();
       await watcher.close();
       // Stop taking requests first, so writes they make are in the flush.
       await server.close();

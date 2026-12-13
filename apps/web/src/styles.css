@@ -2380,3 +2380,64 @@ button.scard-grip {
     align-items: stretch;
   }
 }
+
+/* Session views */
+.app {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.app > .sidebar {
+  grid-row: 1 / -1;
+}
+.workspace-tabs {
+  grid-column: 2 / -1;
+  display: flex;
+  gap: 8px;
+}
+.workspace-tabs button,
+.my-session-list button {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: 7px 14px;
+  color: inherit;
+  background: var(--clay-2);
+  cursor: pointer;
+}
+.workspace-tabs button[aria-pressed="true"],
+.my-session-list button[aria-pressed="true"] {
+  box-shadow: var(--clay-pressed);
+  font-weight: 700;
+}
+.my-sessions {
+  overflow: auto;
+  min-height: 0;
+  padding: 18px;
+  border-radius: var(--radius-lg);
+  background: var(--clay-2);
+}
+.my-session-list {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.my-session-detail pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.session-stderr {
+  text-decoration: underline dotted;
+}
+@media (max-width: 900px) {
+  .app,
+  .app.has-panel {
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+  .app > .sidebar {
+    grid-row: 1;
+  }
+  .workspace-tabs {
+    grid-column: 1;
+  }
+}

@@ -26,7 +26,9 @@ import type { Summarizer } from "./summarizer.js";
  * whose only browser is this machine's. Otherwise the browser's pairing (see
  * docs/handoff.md), or null when it isn't paired.
  */
-export type Asker = { local: true } | { local: false; pairing: Pairing | null };
+export type Asker =
+  | { local: true }
+  | { local: false; pairing: Pairing | null; hostLocal?: boolean };
 
 export type HandoffServiceOptions = {
   hub: Hub;
@@ -369,7 +371,10 @@ export class HandoffService {
   #mayAnswer(record: HandoffRecord, asker: Asker): { ok: true } | { ok: false; why: string } {
     if (asker.local) return { ok: true };
     const to = record.toDaemon;
-    if (to === undefined) return { ok: false, why: "This handoff has no receiving machine." };
+    if (to === undefined)
+      return asker.hostLocal
+        ? { ok: true }
+        : { ok: false, why: "Open Baton on the server laptop to answer this handoff." };
     return this.#pairedWith(asker.pairing, to, record.toMachine, "receiving");
   }
 
@@ -378,7 +383,7 @@ export class HandoffService {
     if (!this.options.blobs) return false;
     if (asker.local) return true;
     const daemon = this.options.hub.sessionSource(sessionId);
-    if (daemon === undefined) return false;
+    if (daemon === undefined) return asker.hostLocal === true;
     return this.#pairedWith(asker.pairing, daemon, undefined, "sending").ok;
   }
 

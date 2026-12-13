@@ -7,7 +7,11 @@ disk into one stream of **`BatonEvent`s**. Three agents are supported:
 | ------------- | ---------------------------------------------------------------------------------------- |
 | `claude-code` | `~/.claude/projects/<project-slug>/<sessionId>.jsonl`, one JSON record per line          |
 | `codex`       | `~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<threadId>.jsonl`, one JSON record per line |
-| `cursor`      | `~/.cursor/projects/<workspace>/agent-transcripts/<conversation>/<conversation>.jsonl`  |
+| `cursor`      | `~/.cursor/projects/<workspace>/agent-transcripts/<conversation>/<conversation>.jsonl`   |
+
+Santaro runs come from an authenticated local HTTP feed, with a read-only
+SQLite fallback. They can carry `codex`, `claude-code`, or `agy` as their agent.
+Baton keeps these runs in the host's private catalog until they are published.
 
 Each agent has an **adapter** in core (`@baton/core`) that converts its records
 to events as a pure function, and a **source** in the daemon that finds the
@@ -104,7 +108,7 @@ only if none exist. The watcher still only talks to an `EventSink`.
 | -------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `jsonl-tail`   | `claude-code` | Watch the roots for `*.jsonl` and tail each file from a saved byte offset. A line is passed to `parse` only once it ends with `\n`. See [daemon.md](daemon.md).                                                                                     |
 | `rollout-tail` | `codex`       | `jsonl-tail` over `~/.codex/sessions/**/rollout-*.jsonl` (the date folders are nested), with all files of one thread fed to one adapter instance, plus `rollout-*.jsonl.zst` read whole when needed. Described under [Codex](#codex-adapter-codex). |
-| `jsonl-tail`   | `cursor`      | Watch `~/.cursor/projects/**/agent-transcripts/**/*.jsonl`; the conversation id comes from the file path. See [Cursor](#cursor-adapter-cursor). |
+| `jsonl-tail`   | `cursor`      | Watch `~/.cursor/projects/**/agent-transcripts/**/*.jsonl`; the conversation id comes from the file path. See [Cursor](#cursor-adapter-cursor).                                                                                                     |
 
 #### Why Codex is tailed from the rollout
 
@@ -467,11 +471,11 @@ workspace folder into an absolute `projectPath` (`C:\…` on Windows,
 that path when available. This lets the existing repo sharing filter keep
 working for Cursor sessions.
 
-| Cursor transcript content | Baton event |
-| ------------------------- | ----------- |
-| `role: "user"`, string or `text` block | `prompt`; removes Cursor's `<timestamp>` wrapper and extracts `<user_query>` when present |
-| `role: "assistant"`, string or `text` block | `reply` |
-| `role: "assistant"`, `tool_use` block | `tool_call`; generated id is based on session, line and block position |
+| Cursor transcript content                   | Baton event                                                                               |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `role: "user"`, string or `text` block      | `prompt`; removes Cursor's `<timestamp>` wrapper and extracts `<user_query>` when present |
+| `role: "assistant"`, string or `text` block | `reply`                                                                                   |
+| `role: "assistant"`, `tool_use` block       | `tool_call`; generated id is based on session, line and block position                    |
 
 Cursor transcript rows may omit tool results and reasoning. Baton emits only
 the content present in the JSONL file; it does not synthesize missing results.

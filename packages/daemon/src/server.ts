@@ -1,6 +1,7 @@
 import {
   BATON_VERSION,
   CanvasMoveBody,
+  CanvasPoint,
   type CanvasResponse,
   DomainOverrideBody,
   EventsQuery,
@@ -37,6 +38,7 @@ import type { HandoffRoute, IngestRoute } from "./handoff-route.js";
 import { registerHandoffRoutes, wantsPage } from "./handoff-routes.js";
 import type { Asker, HandoffService } from "./handoff-service.js";
 import type { Hub } from "./hub.js";
+import type { LocalSessions } from "./local-sessions.js";
 import { LOGIN_PAGE } from "./login-page.js";
 import { type NoteRouteOptions, registerNoteRoutes } from "./note-routes.js";
 import { pairingOf, registerLocalMe, registerPairingRoutes } from "./pairing-routes.js";
@@ -75,6 +77,20 @@ export function isLocalRequest(headers: FastifyRequest["headers"]): boolean {
   return origin === undefined || LOCAL_HOSTNAMES.has(hostnameOf(origin, true) ?? "");
 }
 
+/** Restrict machine-local data and writes even when the team server has a tunnel. */
+export function isDirectLoopback(req: FastifyRequest): boolean {
+  const peer = req.raw.socket.remoteAddress;
+  return (
+    (peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1") &&
+    isLocalRequest(req.headers) &&
+    !(
+      "forwarded" in req.headers ||
+      "x-forwarded-for" in req.headers ||
+      "cf-connecting-ip" in req.headers
+    )
+  );
+}
+
 /**
  * Who may connect. `local` (`baton start`): this machine only, no auth.
  * `team` (`baton serve`): anyone with the team token, which daemons send as a
@@ -85,6 +101,7 @@ export type Access = { kind: "local" } | { kind: "team"; token: string };
 export type ServerOptions = {
   /** Directory of the built viewer, served at `/`. Without it `/` explains how to build it. */
   webDir?: string;
+  localSessions?: LocalSessions;
   /** Default `local`. */
   access?: Access;
   /** Drafting, storing and routing handoffs (`/handoffs`). */
@@ -116,7 +133,7 @@ const API_PATHS = new Set([
   "/me",
 ]);
 /** Prefixes whose subpaths also answer with data. */
-const API_PREFIXES = ["/notes/", "/blobs/", "/handoffs/", "/canvas/", "/sessions/"];
+const API_PREFIXES = ["/notes/", "/blobs/", "/handoffs/", "/canvas/", "/sessions/", "/local/"];
 
 function isApiPath(pathname: string): boolean {
   return API_PATHS.has(pathname) || API_PREFIXES.some((p) => pathname.startsWith(p));
@@ -285,6 +302,46 @@ export async function createServer(hub: Hub, logger: Logger, options: ServerOpti
     return reply.code(204).send();
   });
 
+  const catalog = options.localSessions;
+  if (catalog) {
+    app.get("/local/sessions", async (req, reply) => {
+      if (!isDirectLoopback(req)) return reply.code(404).send();
+      return reply.header("cache-control", "no-store").send({ sessions: catalog.list() });
+    });
+    app.get<{ Params: { id: string } }>("/local/sessions/:id", async (req, reply) => {
+      if (!isDirectLoopback(req)) return reply.code(404).send();
+      const events = catalog.history(req.params.id);
+      // A bounded live tail and the task/attempt transitions for retry history.
+      const history = events.filter(
+        (event) => event.meta?.santaroKind === "task" || event.meta?.santaroKind === "attempt",
+      );
+      const output = events
+        .filter(
+          (event) => event.meta?.santaroKind === "stderr" || event.meta?.santaroKind === "stdout",
+        )
+        .slice(-80);
+      return reply.header("cache-control", "no-store").send({ history, output });
+    });
+    app.post<{ Params: { id: string } }>("/local/sessions/:id/publish", async (req, reply) => {
+      if (!isDirectLoopback(req)) return reply.code(404).send();
+      const point = CanvasPoint.safeParse(req.body);
+      if (!point.success) return reply.code(400).send({ error: "invalid canvas position" });
+      const id = req.params.id;
+      try {
+        if (!(await catalog.share(id, point.data)))
+          return reply.code(404).send({ error: "unknown session" });
+      } catch (error) {
+        logger.debug({ error }, "local session publication failed");
+        return reply.code(409).send({
+          error:
+            "Could not publish the session. Check that sharing is enabled and the team server is reachable.",
+        });
+      }
+      hub.moveCanvasNodes({ [`session:${id}`]: point.data });
+      return reply.code(204).send();
+    });
+  }
+
   app.get("/events", async (req, reply): Promise<EventsResponse | undefined> => {
     const query = EventsQuery.safeParse(req.query);
     if (!query.success) {
@@ -302,7 +359,13 @@ export async function createServer(hub: Hub, logger: Logger, options: ServerOpti
     webDir === undefined ? undefined : (reply: FastifyReply) => reply.sendFile("index.html");
   const pairings = options.pairings;
   const asker = (req: FastifyRequest): Asker =>
-    team ? { local: false, pairing: pairings ? pairingOf(req, pairings) : null } : { local: true };
+    team
+      ? {
+          local: false,
+          pairing: pairings ? pairingOf(req, pairings) : null,
+          hostLocal: catalog !== undefined && isDirectLoopback(req),
+        }
+      : { local: true };
   if (options.handoffs) {
     registerHandoffRoutes(app, options.handoffs, { asker, ...(page ? { page } : {}) });
   }

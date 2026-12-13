@@ -3,8 +3,8 @@
 Hand this file to your coding agent. It sets you up to **view** the team's
 Baton canvas (part A), and optionally to **share your own sessions** (part B).
 Whoever runs the team server follows [setup-server.md](setup-server.md) and
-gives you three things privately: the **server name** (e.g. `baton-host`), the
-**team token**, and an invite to the team's **Tailscale** network.
+gives you the **team token** and the server URL. For Tailscale, they also send
+an invite to the team's tailnet.
 
 ## Rules for the agent
 
@@ -24,7 +24,14 @@ gives you three things privately: the **server name** (e.g. `baton-host`), the
 
 ## Part A: view the canvas (everyone)
 
-### A1. Tailscale
+### A1. Connect to the server
+
+For a Cloudflare Quick Tunnel, open the current HTTPS `*.trycloudflare.com`
+address from the host and sign in with BATON_TOKEN. For the commands in Part B,
+use that same HTTPS URL for `--server`. Ask the host for the new URL after a
+server restart.
+
+### Tailscale alternative
 
 Install it (ask first):
 
@@ -152,6 +159,11 @@ baton start --server ws://<server-name>:7777 --name "<your name>"
 
 `--name` is what teammates see; it defaults to the OS username. Leave this
 terminal running while you want to share. Ctrl+C stops it.
+
+The forwarding daemon logs a loopback viewer URL. Open it to select a local
+Santaro run or outside session and drag it onto **Team Sessions** to publish
+that session. Open the team URL to interact on the shared canvas. `baton pause`
+also pauses individually published sessions.
 
 **Check:** it logs `connected to team server`. Start a Claude Code, Codex or Cursor
 session in a shared repo and send one message. Within a few seconds it appears

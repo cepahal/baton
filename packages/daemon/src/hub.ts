@@ -487,6 +487,7 @@ export class Hub implements EventSink {
       return;
     }
     s.events++;
+    if (event.meta?.santaroKind === "attempt") s.agent = event.agent;
     if (source !== undefined) s.source = source;
     s.seenMs = seenMs;
     if (event.projectPath) {

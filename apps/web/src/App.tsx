@@ -5,17 +5,19 @@ import { NotePreview } from "./components/canvas/NotePreview.js";
 import { FeedColumn } from "./components/feed/FeedColumn.js";
 import { HandoffDialog } from "./components/handoff/HandoffDialog.js";
 import { HandoffTray } from "./components/handoff/HandoffTray.js";
+import { MySessions } from "./components/MySessions.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { useCanvasPositions } from "./hooks/useCanvasPositions.js";
 import { useConnection } from "./hooks/useConnection.js";
 import { useHandoffs } from "./hooks/useHandoffs.js";
+import { publishLocalSession, useLocalSessions } from "./hooks/useLocalSessions.js";
 import { useNotes } from "./hooks/useNotes.js";
 import { useNow } from "./hooks/useNow.js";
 import { useSessions } from "./hooks/useSessions.js";
 import { useStoreSessionIds } from "./hooks/useStore.js";
 import { saveDomain } from "./lib/canvas-api.js";
 import { buildCanvas, cardKey, dedupe, placeDrop } from "./lib/canvas-model.js";
-import type { HandoffDrag } from "./lib/drag.js";
+import { type HandoffDrag, SESSION_DRAG_TYPE } from "./lib/drag.js";
 import { EventStore } from "./lib/event-store.js";
 import { loadSender } from "./lib/handoff-api.js";
 import { randomNoteColor } from "./lib/notes-api.js";
@@ -44,7 +46,15 @@ export function App({ me }: { me: MeResponse | undefined }) {
   );
   const [openId, setOpenId] = useState<string | undefined>(undefined);
 
-  const byId = useMemo(() => new Map(sessions.map((s) => [s.sessionId, s])), [sessions]);
+  const local = useLocalSessions();
+  const sidebar = useMemo(() => dedupe([...sessions, ...local]), [sessions, local]);
+  const byId = useMemo(() => new Map(sidebar.map((s) => [s.sessionId, s])), [sidebar]);
+  const mine = local.filter((session) => session.sessionId.startsWith("santaro:"));
+  const [view, setView] = useState<"team" | "mine">("team");
+  const [mySession, selectMySession] = useState<string>();
+  const [publishError, setPublishError] = useState<string>();
+  const [composing, setComposing] = useState<{ drag: HandoffDrag; to: string }>();
+
   // The canvas is shared: a session is on it when the team has placed it.
   const model = useMemo(
     () => buildCanvas(sessions, canvas.positions),
@@ -57,11 +67,29 @@ export function App({ me }: { me: MeResponse | undefined }) {
 
   const { move, remove } = canvas;
   const drop = useCallback(
-    (id: string, point: CanvasPoint) => {
+    (id: string, point: CanvasPoint, target?: string) => {
       const session = byId.get(id);
-      if (session) move({ [cardKey(id)]: placeDrop(session, point, model) });
+      if (!session) return;
+      const p = placeDrop(session, point, model);
+      const handoff = () => {
+        if (target && target !== id)
+          setComposing({ drag: { kind: "full", sessionId: id }, to: target });
+      };
+      if (sessions.some((item) => item.sessionId === id)) {
+        move({ [cardKey(id)]: p });
+        handoff();
+      } else {
+        void publishLocalSession(id, p).then(
+          () => {
+            setPublishError(undefined);
+            setRefresh((value) => value + 1);
+            handoff();
+          },
+          (error: Error) => setPublishError(error.message),
+        );
+      }
     },
-    [byId, model, move],
+    [byId, model, move, sessions],
   );
   const open = useCallback((id: string) => setOpenId((cur) => (cur === id ? undefined : id)), []);
   const removeCard = useCallback(
@@ -82,9 +110,6 @@ export function App({ me }: { me: MeResponse | undefined }) {
     );
   }, []);
 
-  const [composing, setComposing] = useState<{ drag: HandoffDrag; to: string } | undefined>(
-    undefined,
-  );
   const startHandoff = useCallback(
     (drag: HandoffDrag, to: string) => setComposing({ drag, to }),
     [],
@@ -121,14 +146,15 @@ export function App({ me }: { me: MeResponse | undefined }) {
   );
 
   // A card taken off the canvas closes its panel.
-  const shownId = openId !== undefined && onCanvas.includes(openId) ? openId : undefined;
+  const shownId =
+    view === "team" && openId !== undefined && onCanvas.includes(openId) ? openId : undefined;
   const openInfo = shownId === undefined ? undefined : byId.get(shownId);
-  const problem = canvas.error ?? domainError ?? notes.error;
+  const problem = publishError ?? canvas.error ?? domainError ?? notes.error;
 
   return (
     <div className={`app${shownId ? " has-panel" : ""}`}>
       <Sidebar
-        sessions={sessions}
+        sessions={sidebar}
         error={error}
         loaded={loaded}
         onCanvas={onCanvas}
@@ -136,23 +162,54 @@ export function App({ me }: { me: MeResponse | undefined }) {
         connection={connection.state}
         onRetry={connection.retryNow}
       />
-      <Canvas
-        model={model}
-        now={now}
-        openId={shownId}
-        onOpen={open}
-        onRemove={removeCard}
-        onDomain={setDomain}
-        onMove={move}
-        onDropSession={drop}
-        onHandoff={startHandoff}
-        notes={notes.notes}
-        onNoteCreate={noteCreate}
-        onNoteMove={noteMove}
-        onNoteText={noteText}
-        onNoteFiles={noteFiles}
-        onNotePreview={setPreviewId}
-      />
+      <nav className="workspace-tabs" aria-label="Session views">
+        <button type="button" aria-pressed={view === "mine"} onClick={() => setView("mine")}>
+          My Sessions
+        </button>
+        <button
+          type="button"
+          aria-pressed={view === "team"}
+          onClick={() => setView("team")}
+          onDragOver={(event) => {
+            if (Array.from(event.dataTransfer.types).includes(SESSION_DRAG_TYPE))
+              event.preventDefault();
+          }}
+          onDrop={(event) => {
+            const id = event.dataTransfer.getData(SESSION_DRAG_TYPE);
+            if (!id) return;
+            event.preventDefault();
+            setView("team");
+            drop(id, { x: 100, y: 100 });
+          }}
+        >
+          Team Sessions
+        </button>
+      </nav>
+      {view === "mine" ? (
+        <MySessions
+          sessions={mine}
+          selected={mine.find((session) => session.sessionId === mySession) ?? mine[0]}
+          onSelect={selectMySession}
+        />
+      ) : (
+        <Canvas
+          model={model}
+          now={now}
+          openId={shownId}
+          onOpen={open}
+          onRemove={removeCard}
+          onDomain={setDomain}
+          onMove={move}
+          onDropSession={drop}
+          onHandoff={startHandoff}
+          notes={notes.notes}
+          onNoteCreate={noteCreate}
+          onNoteMove={noteMove}
+          onNoteText={noteText}
+          onNoteFiles={noteFiles}
+          onNotePreview={setPreviewId}
+        />
+      )}
       {previewing && (
         <NotePreview
           key={previewing.id}

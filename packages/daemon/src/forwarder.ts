@@ -1,14 +1,18 @@
+import { createHash } from "node:crypto";
 import { access, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import Fastify, { LogController } from "fastify";
 import type { Logger } from "pino";
 import { codeReply } from "./code-bundle.js";
 import { type DaemonConfig, HOST, type RemoteConfig } from "./config.js";
+import { viewerDir } from "./daemon.js";
 import { DiskQueue } from "./disk-queue.js";
+import { MemoryEventLog } from "./event-log.js";
 import { type HandoffDeps, inboxOptions } from "./handoff-kit.js";
 import { codeMessage, writtenReply } from "./handoff-replies.js";
 import { registerInboxRedirect } from "./handoff-routes.js";
+import { Hub } from "./hub.js";
 import { Inbox } from "./inbox.js";
+import { LocalSessions } from "./local-sessions.js";
 import { logFilePath } from "./logging.js";
 import { loadMachineId } from "./machine-id.js";
 import { openUrl } from "./open-url.js";
@@ -17,8 +21,7 @@ import { httpBase, remoteBlobFetcher } from "./remote-blobs.js";
 import { RemoteSink } from "./remote-sink.js";
 import { RepoResolver } from "./repo-info.js";
 import { RepoTaggingSink } from "./repo-sink.js";
-import { registerReportRoute } from "./report-page.js";
-import { isLocalRequest } from "./server.js";
+import { createServer } from "./server.js";
 import { SessionDirs } from "./session-dirs.js";
 import { SharingPolicy, SharingSink } from "./sharing.js";
 import { logSources } from "./sources.js";
@@ -39,7 +42,7 @@ export type Forwarder = {
 /**
  * `baton start --server …`: the same watcher as the local daemon, delivering to
  * a team server through a RemoteSink instead of a local hub. Its local server,
- * on 127.0.0.1, has only the report page (and redirects old confirm links).
+ * on 127.0.0.1, also provides private browsing and explicit session publication.
  *
  * Handoffs: the inbox notifies about offers for this machine's sessions; when a
  * paired browser accepts one, the server asks this daemon to write it, and the
@@ -96,6 +99,7 @@ export async function startForwarder(
     logger: logger.child({ component: "sharing" }),
   });
   let dirs: SessionDirs | undefined;
+  let catalog: LocalSessions;
   const inbox = new Inbox({
     fetchBlob: remoteBlobFetcher(remote.server, remote.token),
     sessionDir: (sessionId) => dirs?.get(sessionId),
@@ -106,35 +110,20 @@ export async function startForwarder(
   /** A shared session's changes; never a session outside `baton share`d repos. */
   const sharedCode = async (sessionId: string) => {
     const dir = dirs?.get(sessionId);
-    if (dir === undefined || !(await sharing.shared(dir))) {
+    if (
+      dir === undefined ||
+      (await sharing.current()).paused ||
+      !(catalog.isPublished(sessionId) || (await sharing.shared(dir)))
+    ) {
       return {
         code: {
           state: "unavailable" as const,
-          reason: "That session isn't in a shared repo on the sending machine.",
+          reason: "That session is not currently shared by the sending machine.",
         },
       };
     }
     return bundle(dir);
   };
-  const local = Fastify({
-    loggerInstance: inboxLogger,
-    logController: new LogController({ disableRequestLogging: true }),
-  });
-  local.addHook("onRequest", async (req, reply) => {
-    if (!isLocalRequest(req.headers)) {
-      return reply.code(403).send({ error: "Baton only accepts requests from this machine" });
-    }
-  });
-  registerInboxRedirect(local, () => hubOrigin);
-  registerReportRoute(local, {
-    logFile: logFilePath(stateDir, "daemon"),
-    secrets: [remote.token],
-    facts: { mode: "team daemon", server: remote.server, name: remote.name },
-  });
-  await local.listen({ host: HOST, port: config.port });
-  const address = local.server.address();
-  localPort = typeof address === "object" && address ? address.port : config.port;
-
   let paired = false;
   const showPairLink =
     deps.onPairLink ??
@@ -186,6 +175,50 @@ Pair your browser with this machine to accept handoffs (link works once, for 10 
     machine,
     ...(deps.onRefused ? { onRefused: deps.onRefused } : {}),
   });
+  dirs = new SessionDirs(new RepoTaggingSink(sink, resolver));
+  const sharedDirs = dirs;
+  const hub = new Hub({
+    logger: inboxLogger,
+    activeWindowMs: config.activeMinutes * 60_000,
+    log: new MemoryEventLog({ maxBytes: config.bufferMb * 1024 * 1024 }),
+  });
+  const teamKey = createHash("sha256").update(hubOrigin).digest("hex").slice(0, 16);
+  catalog = new LocalSessions(
+    inboxLogger,
+    {
+      publish: async (events, options) => {
+        if ((await sharing.current()).paused) return;
+        await sharedDirs.publish(events, options);
+        hub.publish(events, options);
+      },
+    },
+    join(stateDir, `published-${teamKey}.json`),
+    async (id, point) => {
+      if ((await sharing.current()).paused) throw new Error("Run baton resume before publishing.");
+      const result = await fetch(`${hubOrigin}/canvas/positions`, {
+        method: "PUT",
+        redirect: "error",
+        headers: { authorization: `Bearer ${remote.token}`, "content-type": "application/json" },
+        body: JSON.stringify({ positions: { [`session:${id}`]: point } }),
+        signal: AbortSignal.timeout(3000),
+      });
+      if (!result.ok) throw new Error("The team server could not place this session.");
+    },
+  );
+  const webDir = await viewerDir(config.webDir, inboxLogger);
+  const local = await createServer(hub, inboxLogger, {
+    ...(webDir ? { webDir } : {}),
+    localSessions: catalog,
+    report: {
+      logFile: logFilePath(stateDir, "daemon"),
+      secrets: [remote.token],
+      facts: { mode: "team daemon", server: remote.server, name: remote.name },
+    },
+  });
+  registerInboxRedirect(local, () => hubOrigin);
+  await local.listen({ host: HOST, port: config.port });
+  const address = local.server.address();
+  localPort = typeof address === "object" && address ? address.port : config.port;
   sink.start();
 
   const shared = await sharing.current();
@@ -195,14 +228,23 @@ Pair your browser with this machine to accept handoffs (link works once, for 10 
       "no repos are shared yet, so nothing is sent: run `baton share` in a repo to share it",
     );
   }
-  dirs = new SessionDirs(new RepoTaggingSink(sink, resolver));
+  const repoSharing = new SharingSink(sharedDirs, sharing, logger.child({ component: "sharing" }));
   const watcher = new TranscriptWatcher({
+    watchMissingRoots: true,
     sources: logSources({
       "claude-code": config.projectsDir,
       codex: config.codexDir,
       cursor: config.cursorDir,
     }),
-    sink: new SharingSink(dirs, sharing, logger.child({ component: "sharing" })),
+    sink: {
+      publish: async (events, options) => {
+        await catalog.publish(events, options);
+        await repoSharing.publish(
+          events.filter((event) => !catalog.isPublished(event.sessionId)),
+          options,
+        );
+      },
+    },
     state,
     logger: logger.child({ component: "watcher" }),
     backlogPerSession: config.backlog === "all" ? Number.POSITIVE_INFINITY : config.backlog,
@@ -211,8 +253,11 @@ Pair your browser with this machine to accept handoffs (link works once, for 10 
     poll: config.poll,
   });
   try {
+    await catalog.start(inboxLogger);
     await watcher.start();
   } catch (err) {
+    await queue.close();
+    await catalog.close();
     await sink.close();
     await local.close();
     throw err;
@@ -224,6 +269,7 @@ Pair your browser with this machine to accept handoffs (link works once, for 10 
       // The queue stops waiting for space first, so a full queue can't hang shutdown.
       await queue.close();
       await watcher.close();
+      await catalog.close();
       await state.flush();
       await sink.close();
       await local.close();

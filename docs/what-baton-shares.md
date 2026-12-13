@@ -3,10 +3,10 @@
 Read this before you run `baton start --server`. It describes what leaves your
 machine, who can see it, and how to stop it.
 
-## Nothing, until you share a repo
+## Sharing starts with your action
 
-A daemon connected to a team server sends **nothing** until you run
-`baton share` in a repo (or, outside git, a folder):
+A team daemon sends session data when you run `baton share` for a repo or
+folder, or when you publish a session by dragging it to **Team Sessions**.
 
 - **A git repo** is identified by its remote (`origin`, normalized: e.g.
   `github.com/acme/shop`). Sharing it shares sessions in **every checkout** of
@@ -14,7 +14,8 @@ A daemon connected to a team server sends **nothing** until you run
 - **A folder outside git** shares sessions whose working directory is that
   folder or inside it.
 - Sessions anywhere else are read by the daemon (it has to, to know where they
-  ran) but **never sent**. The daemon logs each unshared folder once, locally.
+  ran) and stay local until individually published. The daemon logs each
+  unshared folder once, locally.
 - **The session is the unit.** Once a session has been seen working in a shared
   repo, the rest of that session is sent, even if the agent then works in
   another folder. (Logs spell one folder several ways, e.g. `C:\…` and `/c/…`
@@ -117,7 +118,7 @@ only** and are gone when it restarts, apart from what daemons send again.
 - **Code with a handoff**, only if you tick _Attach my uncommitted changes_
   when sending, from a browser paired with your machine. Your daemon then
   sends a diff of the session's checkout against `HEAD` (tracked and untracked
-  files, in a shared repo only), with secret-looking files (`.env`, keys,
+  files, in a shared workspace), with secret-looking files (`.env`, keys,
   credentials) skipped and credential-shaped lines masked. Nothing is attached
   by default.
 - **Nothing goes anywhere else.** No telemetry, no analytics. The "Report issue"
@@ -148,3 +149,14 @@ applying a patch (`baton handoff apply <id>`) are commands you type on your
 own machine; no button on the website does either. Pairing links work once,
 expire after 10 minutes, and aren't written to any log; the server stores only
 a hash of them and of the browser's pairing cookie.
+
+## Publish one session
+
+On the local viewer, drag a session from the sidebar onto **Team Sessions**.
+This publishes buffered history and future events from that session. The
+team-host viewer also accepts a drop on a teammate's card to start a handoff.
+Santaro history includes routed models, stdout, stderr, and failure details.
+The host's private catalog is available through the loopback viewer.
+
+A team forwarder still honors `baton pause` for individually published sessions.
+The team can inspect the published data on its existing canvas.

@@ -1,6 +1,11 @@
 import type { Note } from "./schema.js";
 
-const AGENT_NAMES = { "claude-code": "Claude Code", codex: "Codex", cursor: "Cursor" } as const;
+const AGENT_NAMES = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+  cursor: "Cursor",
+  agy: "Antigravity",
+} as const;
 
 export type NoteHeader = {
   sender: string;

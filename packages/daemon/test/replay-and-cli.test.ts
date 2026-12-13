@@ -223,9 +223,20 @@ describe("parseCli team commands", () => {
     });
   });
 
-  it("serves on 0.0.0.0 by default", () => {
+  it("defaults to a loopback tunnel and supports explicit Tailscale", () => {
     const r = parseCli(["serve", "--port", "8080"], env);
-    expect(r).toMatchObject({ command: "serve", config: { host: "0.0.0.0", port: 8080 } });
+    expect(r).toMatchObject({
+      command: "serve",
+      transport: "tunnel",
+      config: { host: "127.0.0.1", port: 8080 },
+    });
+    expect(
+      parseCli(["serve", "--transport", "tailscale"], { BATON_TOKEN: "secret-team-token" }),
+    ).toMatchObject({
+      command: "serve",
+      transport: "tailscale",
+      config: { host: "0.0.0.0" },
+    });
     expect(parseCli(["serve", "--projects-dir", "x"], env).command).toBe("error");
   });
 

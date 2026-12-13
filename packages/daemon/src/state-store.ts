@@ -23,7 +23,7 @@ export class StateStore {
   #saving: Promise<void> = Promise.resolve();
 
   private constructor(
-    readonly path: string,
+    readonly path: string | undefined,
     files: Map<string, FileState>,
     readonly saveDelayMs: number,
     readonly logger: Logger,
@@ -44,6 +44,10 @@ export class StateStore {
       }
     }
     return new StateStore(path, files, saveDelayMs, logger);
+  }
+
+  static memory(logger: Logger): StateStore {
+    return new StateStore(undefined, new Map(), 0, logger);
   }
 
   get(key: string): FileState | undefined {
@@ -76,7 +80,7 @@ export class StateStore {
   }
 
   #scheduleSave(): void {
-    if (this.#timer) return;
+    if (!this.path || this.#timer) return;
     this.#timer = setTimeout(() => {
       this.#timer = undefined;
       this.#saving = this.#saving.then(() => this.#write());
@@ -85,6 +89,7 @@ export class StateStore {
 
   /** Atomic: write a temp file, then rename over the old one. */
   async #write(): Promise<void> {
+    if (!this.path) return;
     const body: z.infer<typeof StateFile> = { version: 1, files: Object.fromEntries(this.#files) };
     const tmp = `${this.path}.${process.pid}.tmp`;
     try {

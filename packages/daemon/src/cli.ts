@@ -14,6 +14,7 @@ import {
   defaultDaemonName,
   defaultProjectsDir,
   defaultStateFile,
+  HOST,
   MIN_TOKEN_LENGTH,
   resolveConfig,
   resolveServeConfig,
@@ -24,6 +25,7 @@ import { sharingFilePath, startForwarder } from "./forwarder.js";
 import { type LocalAction, runLocal } from "./local-commands.js";
 import { createLogger, logFilePath } from "./logging.js";
 import { DEFAULT_OLLAMA_URL } from "./ollama.js";
+import { startQuickTunnel } from "./quick-tunnel.js";
 import { type ReplayOptions, runReplay } from "./replay.js";
 import { type Close, runService } from "./run-service.js";
 import { startTeamServer } from "./team-server.js";
@@ -46,7 +48,7 @@ export const USAGE = `Usage:
   baton handoff start <id>        Start Claude Code, Codex or Cursor here with the handoff's prompt
   baton --version
 
-Nothing is sent to a team server until you \`baton share\` a repo. See
+Use \`baton share\` for a repo or drag a local session onto Team Sessions to publish it. See
 docs/what-baton-shares.md.
 
 baton start: watches Claude Code, Codex and Cursor sessions and serves them on
@@ -68,9 +70,10 @@ http://127.0.0.1:<port>, or with --server sends them to a team server.
   --queue-dir <dir>     On-disk queue for events not yet sent (default next to the state file)
   --queue-mb <n>        Disk budget for that queue (default ${DEFAULT_QUEUE_MB})
 
-baton serve: listens on 0.0.0.0. Daemons and browsers need the team token in
+baton serve: uses a Cloudflare Quick Tunnel by default. Daemons and browsers need
 BATON_TOKEN (at least ${MIN_TOKEN_LENGTH} characters).
-  --host <addr>         Address to bind (default 0.0.0.0)
+  --transport <mode>   tunnel (default) or tailscale
+  --host <addr>         Address to bind in tailscale mode (default 0.0.0.0)
   --port <n>            Port (default ${DEFAULT_PORT})
   --buffer-mb, --buffer-size, --web-dir   As for start
   --active-minutes <n>  How recently a session must have sent events to be listed (default 1440)
@@ -111,7 +114,7 @@ export type ReplayCommand = Omit<ReplayOptions, "logger" | "signal" | "now" | "s
 export type CliResult =
   | { command: "help" }
   | { command: "start"; config: DaemonConfig }
-  | { command: "serve"; config: ServeConfig }
+  | { command: "serve"; config: ServeConfig; transport: "tunnel" | "tailscale" }
   | { command: "replay"; options: ReplayCommand }
   | { command: "local"; action: LocalAction }
   | { command: "error"; message: string };
@@ -170,6 +173,8 @@ export function parseCli(
   try {
     switch (command) {
       case "start": {
+        if (values.transport !== undefined)
+          return { command: "error", message: "--transport is a serve option" };
         if (rest.length > 0) return unexpected(rest[0]);
         const misplaced = firstSet(values, ["host", "speed", "as", "cwd", "max-gap", "seed"]);
         if (misplaced) return { command: "error", message: `--${misplaced} isn't a start option` };
@@ -230,8 +235,16 @@ export function parseCli(
         if (token === undefined) {
           return { command: "error", message: "serve needs the team token in BATON_TOKEN" };
         }
+        // Existing explicit bind addresses continue to select direct transport.
+        const transport = values.transport ?? (values.host === undefined ? "tunnel" : "tailscale");
+        if (transport !== "tunnel" && transport !== "tailscale") {
+          return { command: "error", message: "--transport must be tunnel or tailscale" };
+        }
+        if (transport === "tunnel" && values.host !== undefined && values.host !== HOST) {
+          return { command: "error", message: "tunnel transport binds to 127.0.0.1" };
+        }
         const config = resolveServeConfig({
-          host: values.host,
+          host: transport === "tunnel" ? HOST : values.host,
           port: values.port,
           token,
           bufferMb: values["buffer-mb"],
@@ -241,7 +254,7 @@ export function parseCli(
           webDir: values["web-dir"],
           ...summarizer,
         });
-        return { command: "serve", config };
+        return { command: "serve", config, transport };
       }
       case "share":
       case "unshare":
@@ -341,6 +354,7 @@ function parse(argv: readonly string[]) {
       "log-level": { type: "string" },
       "web-dir": { type: "string" },
       server: { type: "string" },
+      transport: { type: "string" },
       name: { type: "string" },
       "queue-dir": { type: "string" },
       "queue-mb": { type: "string" },
@@ -569,6 +583,7 @@ async function startCommand(
   if (result.command === "serve") {
     const server = await startTeamServer(result.config, logger, {
       canvasFile: join(dirname(defaultStateFile()), "team-canvas.json"),
+      localSessionsFile: join(dirname(defaultStateFile()), "team-published-sessions.json"),
       handoffsFile: join(dirname(defaultStateFile()), "team-handoffs.json"),
       pairingsFile: join(dirname(defaultStateFile()), "team-pairings.json"),
       notesFile: join(dirname(defaultStateFile()), "team-notes.json"),
@@ -580,13 +595,18 @@ async function startCommand(
       { host: result.config.host, port: server.port },
       `baton team server is running on port ${server.port}`,
     );
-    return server.close;
+    const stopTunnel =
+      result.transport === "tunnel" ? startQuickTunnel(server.port, logger) : undefined;
+    return async () => {
+      await stopTunnel?.();
+      await server.close();
+    };
   }
   const { config } = result;
   if (config.remote) {
     const forwarder = await startForwarder(config, config.remote, logger, { onRefused });
     logger.info(
-      { server: config.remote.server, name: config.remote.name },
+      { server: config.remote.server, name: config.remote.name, viewer: forwarder.localUrl },
       "baton is streaming to the team server",
     );
     return forwarder.close;

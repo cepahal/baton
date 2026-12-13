@@ -4,6 +4,7 @@ const LABELS: Record<AgentId, string> = {
   "claude-code": "Claude Code",
   codex: "Codex",
   cursor: "Cursor",
+  agy: "Antigravity",
 };
 
 /** Display name of a coding agent. */

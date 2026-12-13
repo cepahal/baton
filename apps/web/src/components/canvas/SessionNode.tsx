@@ -39,6 +39,7 @@ export function SessionNode({ data }: NodeProps<SessionNodeType>) {
   return (
     <article
       className={`scard${open ? " is-open" : ""}${target ? " is-drop-target" : ""}`}
+      data-baton-session={s.sessionId}
       aria-label={`Session ${s.projectName}`}
       title={s.projectPath}
       onDragOver={(e) => {
