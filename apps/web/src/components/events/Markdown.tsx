@@ -1,6 +1,7 @@
 import { memo } from "react";
 import ReactMarkdown, { type Components, defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { renderChildrenWithPaths } from "./PathText.js";
 
 const plugins = [remarkGfm];
 
@@ -42,6 +43,14 @@ const components: Components = {
         [image{alt ? `: ${alt}` : ""}]
       </span>
     ),
+  p: ({ children }) => <p>{renderChildrenWithPaths(children)}</p>,
+  li: ({ children }) => <li>{renderChildrenWithPaths(children)}</li>,
+  td: ({ children }) => <td>{renderChildrenWithPaths(children)}</td>,
+  th: ({ children }) => <th>{renderChildrenWithPaths(children)}</th>,
+  blockquote: ({ children }) => <blockquote>{renderChildrenWithPaths(children)}</blockquote>,
+  code: ({ children, className }) => (
+    <code className={className}>{renderChildrenWithPaths(children)}</code>
+  ),
 };
 
 /**

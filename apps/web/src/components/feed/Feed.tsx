@@ -107,21 +107,26 @@ export function Feed({ events }: Props) {
 
 function Row({ row }: { row: FeedRow }) {
   return row.type === "event" ? (
-    // Drag any event onto a session card to hand it over as a snippet.
-    // biome-ignore lint/a11y/noStaticElementInteractions: drag is a pointer extra; nothing here needs a key.
-    <div
-      className="feed-drag"
-      draggable
-      title="Drag onto a session card to hand this over"
-      onDragStart={(e) =>
-        setHandoffDrag(e.dataTransfer, {
-          kind: "snippet",
-          sessionId: row.event.sessionId,
-          eventId: row.event.id,
-        })
-      }
-    >
+    // The text stays selectable; only the grip drags the event onto a session card.
+    <div className="feed-drag">
       <EventCard event={row.event} />
+      <span
+        className="feed-grip"
+        draggable
+        title="Drag onto a session card to hand this over"
+        aria-hidden
+        onDragStart={(e) => {
+          const card = e.currentTarget.parentElement;
+          if (card) e.dataTransfer.setDragImage(card, 16, 16);
+          setHandoffDrag(e.dataTransfer, {
+            kind: "snippet",
+            sessionId: row.event.sessionId,
+            eventId: row.event.id,
+          });
+        }}
+      >
+        ⠿
+      </span>
     </div>
   ) : (
     <SidechainGroup agentId={row.agentId} events={row.events} />

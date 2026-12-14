@@ -99,18 +99,18 @@ export function NotePreview({
             ))}
           </fieldset>
           <span className="note-preview-meta">
-            {note.author ? `${note.author} Â· ` : ""}
+            {note.author ? `${note.author} · ` : ""}
             {new Date(note.updatedAt).toLocaleString()}
           </span>
           <button type="button" className="handoff-close" aria-label="Close" onClick={close}>
-            Ã—
+            ×
           </button>
         </header>
         <textarea
           className="note-preview-text"
           value={text}
           maxLength={NOTE_TEXT_MAX}
-          placeholder="Write somethingâ€¦"
+          placeholder="Write something…"
           aria-label="Note text"
           onChange={(e) => {
             typing.current = true;
@@ -132,7 +132,7 @@ export function NotePreview({
                     aria-label={`Remove ${f.name}`}
                     onClick={() => onRemoveFile(f)}
                   >
-                    Ã—
+                    ×
                   </button>
                 </div>
               </li>
@@ -238,12 +238,12 @@ function TextPreview({ file }: { file: NoteFile }) {
     batonFetch(blobUrl(file, true), { signal: abort.signal })
       .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then(
-        (t) => setText(t.length > TEXT_PREVIEW_MAX ? `${t.slice(0, TEXT_PREVIEW_MAX)}\nâ€¦` : t),
+        (t) => setText(t.length > TEXT_PREVIEW_MAX ? `${t.slice(0, TEXT_PREVIEW_MAX)}\n…` : t),
         () => {
           if (!abort.signal.aborted) setText("(couldn't load this file)");
         },
       );
     return () => abort.abort();
   }, [file]);
-  return <pre className="note-preview-pre">{text ?? "Loadingâ€¦"}</pre>;
+  return <pre className="note-preview-pre">{text ?? "Loading…"}</pre>;
 }

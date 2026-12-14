@@ -36,6 +36,7 @@ import {
   secretsMatch,
   sessionCookieHeader,
 } from "./auth.js";
+import { registerDelegation } from "./delegation.js";
 import type { HandoffRoute, IngestRoute } from "./handoff-route.js";
 import { registerHandoffRoutes, wantsPage } from "./handoff-routes.js";
 import type { Asker, HandoffService } from "./handoff-service.js";
@@ -162,7 +163,7 @@ export async function createServer(hub: Hub, logger: Logger, options: ServerOpti
         return reply.code(403).send({ error: "cross-origin requests are not allowed" });
       }
       if (PUBLIC_PATHS.has(url.pathname)) return;
-      // `/?token=â€¦` signs a browser in, so a link can be shared.
+      // `/?token=…` signs a browser in, so a link can be shared.
       const linkToken = url.searchParams.get("token");
       if (req.method === "GET" && url.pathname === "/" && linkToken !== null) {
         if (!secretsMatch(linkToken, team.token)) return reply.redirect("/login");
@@ -279,6 +280,7 @@ export async function createServer(hub: Hub, logger: Logger, options: ServerOpti
 
   const catalog = options.localSessions;
   if (catalog) {
+    registerDelegation(app, catalog);
     app.get("/local/santaro/usage", async (req, reply) => {
       if (!isDirectLoopback(req)) return reply.code(404).send();
       const usage = await readSantaroUsage();

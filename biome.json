@@ -26,6 +26,14 @@
   "assist": { "actions": { "source": { "organizeImports": "on" } } },
   "overrides": [
     {
+      "includes": ["apps/web/src/**"],
+      "linter": {
+        "rules": {
+          "correctness": { "useHookAtTopLevel": "error" }
+        }
+      }
+    },
+    {
       "includes": ["packages/core/src/**"],
       "linter": {
         "rules": {

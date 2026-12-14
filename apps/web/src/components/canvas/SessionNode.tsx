@@ -11,6 +11,7 @@ import {
 } from "../../lib/drag.js";
 import { formatAgo, isLive } from "../../lib/time.js";
 import { AgentIcon, agentLabel } from "../AgentIcon.js";
+import { useConversation } from "../Composer.js";
 import { LiveDot } from "../LiveDot.js";
 import { ContractCaution } from "./ContractCaution.js";
 import { DomainChip } from "./DomainChip.js";
@@ -42,12 +43,13 @@ export type SessionNodeType = Node<SessionNodeData, "session">;
 export function SessionNode({ data }: NodeProps<SessionNodeType>) {
   const { card, now, open } = data;
   const s = card.session;
+  const run = useConversation(s.sessionId);
   const live = isLive(s.lastActivity, now);
   const user = s.user ?? s.source ?? "local";
   const [target, setTarget] = useState(false);
   return (
     <article
-      className={`scard${open ? " is-open" : ""}${target ? " is-drop-target" : ""}`}
+      className={`scard${run?.state === "waiting" ? " needs-input" : ""}${open ? " is-open" : ""}${target ? " is-drop-target" : ""}`}
       data-baton-session={s.sessionId}
       aria-label={`Session ${s.projectName}`}
       title={s.projectPath}
@@ -139,9 +141,10 @@ export function SessionNode({ data }: NodeProps<SessionNodeType>) {
           {s.repo?.relativeCwd ? <span className="scard-cwd"> · {s.repo.relativeCwd}</span> : null}
         </div>
       )}
+      {run && <div className="scard-work">{run.title}</div>}
       <ContractCaution issues={s.contractIssues} />
       <footer className="scard-foot">
-        {live ? "active " : "last active "}
+        {run?.state === "waiting" ? "↳ Awaiting your reply · " : live ? "active " : "last active "}
         {formatAgo(Date.parse(s.lastActivity), now)}
         {s.files && s.files.length > 0
           ? ` · ${s.files.length} file${s.files.length === 1 ? "" : "s"}`

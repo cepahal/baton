@@ -176,6 +176,7 @@ export {
   IngestHelloMessage,
   IngestQuery,
   IngestServerMessage,
+  LocalVaultStatus,
   NotesMessage,
   PROTOCOL_VERSION,
   PublishMessage,

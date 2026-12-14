@@ -253,7 +253,7 @@ function CanvasFlow(props: Props) {
         defaultViewport={{ x: 0, y: 0, zoom: 1 }}
         proOptions={{ hideAttribution: true }}
       >
-        <Background variant={BackgroundVariant.Lines} gap={32} color="rgba(255, 138, 43, 0.14)" />
+        <Background variant={BackgroundVariant.Lines} gap={24} lineWidth={0.5} color="#3a302f" />
         <Controls showInteractive={false} />
       </ReactFlow>
       {onNoteCreate && (
@@ -269,7 +269,7 @@ function CanvasFlow(props: Props) {
           }}
         />
       )}
-      {model.groups.length === 0 && notes.length === 0 && (
+      {props.emptyMessage !== "" && model.groups.length === 0 && notes.length === 0 && (
         <p className="canvas-empty">
           {props.emptyMessage ?? "Drag sessions from the sidebar onto the canvas."}
         </p>

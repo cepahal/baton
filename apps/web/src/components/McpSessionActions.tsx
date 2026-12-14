@@ -1,9 +1,10 @@
 import type { Note, SessionInfo } from "@baton/core";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { SESSION_DRAG_TYPE } from "../lib/drag.js";
 import { batonFetch } from "../lib/mcp-app.js";
 import { randomNoteColor } from "../lib/notes-api.js";
 import { isLive } from "../lib/time.js";
+import { Conversations } from "./Composer.js";
 import { LiveDot } from "./LiveDot.js";
 
 export function TeamSessionList({
@@ -17,6 +18,8 @@ export function TeamSessionList({
   onOpen(id: string): void;
   onHandoff(from: string, to: string): void;
 }) {
+  const conversations = useContext(Conversations);
+  const runs = new Map(conversations.map((run) => [`santaro-orchestrator:${run.id}`, run]));
   return (
     <ul className="mcp-team-list" aria-label="Team sessions">
       {sessions.map((session) => (
@@ -40,8 +43,12 @@ export function TeamSessionList({
             onClick={() => onOpen(session.sessionId)}
           >
             <LiveDot live={isLive(session.lastActivity, now)} />
-            <span>{session.projectName || "Session"}</span>
-            <small>{session.user ?? session.source ?? session.agent}</small>
+            <span>{runs.get(session.sessionId)?.title || session.projectName || "Session"}</span>
+            <small>
+              {runs.get(session.sessionId)?.state === "waiting"
+                ? "Awaiting your reply"
+                : (session.user ?? session.source ?? session.agent)}
+            </small>
           </button>
         </li>
       ))}

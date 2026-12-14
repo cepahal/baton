@@ -18,6 +18,19 @@ export const embedded = typeof window !== "undefined" && window.parent !== windo
 const Snapshot = EventsResponse.extend({
   sessions: z.array(SessionInfo),
   localSessions: z.array(SessionInfo),
+  delegation: z
+    .object({
+      runs: z.array(
+        z.object({
+          id: z.string(),
+          title: z.string(),
+          model: z.string(),
+          effort: z.string(),
+          state: z.enum(["running", "ready", "waiting", "failed"]),
+        }),
+      ),
+    })
+    .optional(),
   positions: CanvasPositions,
   notes: z.array(Note),
   personalNotes: z.array(Note),
@@ -297,7 +310,9 @@ export async function batonFetch(path: string, init?: RequestInit): Promise<Resp
   const [area, encoded, suffix] = path.split("?")[0]?.slice(1).split("/") ?? [];
   const id = encoded === undefined ? undefined : decodeURIComponent(encoded);
   let result: z.infer<typeof Envelope>;
-  if (area === "local" && encoded === "sessions" && suffix !== undefined) {
+  if (path === "/local/delegation" && method === "POST") {
+    result = await tool("baton_sync_state", { action: "delegate", body }, signal);
+  } else if (area === "local" && encoded === "sessions" && suffix !== undefined) {
     const session = decodeURIComponent(suffix);
     result =
       method === "POST"

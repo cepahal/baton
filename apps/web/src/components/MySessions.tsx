@@ -2,8 +2,10 @@ import type { SessionInfo } from "@baton/core";
 import type { ReactNode } from "react";
 import { useLocalHistory } from "../hooks/useLocalSessions.js";
 import { isSantaro } from "../lib/canvas-model.js";
+import { embedded } from "../lib/mcp-app.js";
 import { metaString } from "../lib/meta.js";
 import { AgentIcon } from "./AgentIcon.js";
+import { Composer, useConversation } from "./Composer.js";
 import { Feed } from "./feed/Feed.js";
 import { LiveDot } from "./LiveDot.js";
 
@@ -22,6 +24,7 @@ export function MySessionDetails({
   actions: ReactNode;
   onClose(): void;
 }) {
+  const run = useConversation(session.sessionId);
   const feed = useLocalHistory(session.sessionId);
   const events = feed?.output ?? [];
   const latest = feed?.history.at(-1);
@@ -39,7 +42,7 @@ export function MySessionDetails({
         <LiveDot live={live} />
         <AgentIcon agent={session.agent} />
         <div className="column-title">
-          <h2>{title || "Session"}</h2>
+          <h2>{run?.title || title || "Session"}</h2>
           <span className="column-sub" title={session.sessionId}>
             {[
               session.sessionId.replace(/^santaro(-orchestrator)?:/, "").slice(0, 8),
@@ -58,6 +61,7 @@ export function MySessionDetails({
       </header>
       {actions}
       <Feed events={events} />
+      {!embedded && run && <Composer run={run} />}
     </section>
   );
 }

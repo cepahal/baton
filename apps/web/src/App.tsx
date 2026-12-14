@@ -1,5 +1,7 @@
-import type { CanvasPoint, CanvasPositions, DomainLabel, MeResponse } from "@baton/core";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { type CanvasPoint, CanvasPositions, type DomainLabel, type MeResponse } from "@baton/core";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { z } from "zod";
+import { Composer, type Conversation, Conversations } from "./components/Composer.js";
 import { ConnectionBadge } from "./components/ConnectionBadge.js";
 import { Canvas } from "./components/canvas/Canvas.js";
 import { NotePreview } from "./components/canvas/NotePreview.js";
@@ -8,14 +10,23 @@ import { HandoffDialog } from "./components/handoff/HandoffDialog.js";
 import { HandoffTray } from "./components/handoff/HandoffTray.js";
 import { SessionActions, TeamSessionList } from "./components/McpSessionActions.js";
 import { MySessionDetails } from "./components/MySessions.js";
+import { Opening } from "./components/Opening.js";
+import { PanelBoundary } from "./components/PanelBoundary.js";
 import { SantaroUsage } from "./components/SantaroUsage.js";
 import { Sidebar } from "./components/Sidebar.js";
+import { VaultBadge } from "./components/VaultBadge.js";
 import { useCanvasPositions } from "./hooks/useCanvasPositions.js";
 import { useConnection } from "./hooks/useConnection.js";
 import { useHandoffs } from "./hooks/useHandoffs.js";
-import { publishLocalSession, useLocalSessions, useLocalUsage } from "./hooks/useLocalSessions.js";
+import {
+  publishLocalSession,
+  useLocalPoll,
+  useLocalSessions,
+  useLocalUsage,
+} from "./hooks/useLocalSessions.js";
 import { useNotes } from "./hooks/useNotes.js";
 import { useNow } from "./hooks/useNow.js";
+import { usePresence } from "./hooks/usePresence.js";
 import { useSessions } from "./hooks/useSessions.js";
 import { useStoreSessionIds } from "./hooks/useStore.js";
 import { saveDomain } from "./lib/canvas-api.js";
@@ -43,6 +54,9 @@ import { randomNoteColor } from "./lib/notes-api.js";
 import { deleteSession } from "./lib/sessions.js";
 import { isLive } from "./lib/time.js";
 import { HandoffPage } from "./pages/HandoffPage.js";
+
+/** How long the session panel takes to slide out; matches .panel.is-leaving in styles.css. */
+const PANEL_EXIT_MS = 200;
 
 export function App({ me }: { me: MeResponse | undefined }) {
   // Batch store notifications: a replay of thousands of events renders once per frame.
@@ -79,25 +93,77 @@ export function App({ me }: { me: MeResponse | undefined }) {
   );
   const [openId, setOpenId] = useState<string | undefined>(undefined);
 
+  const loopback =
+    typeof location !== "undefined" &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  const desktopDelegation = useLocalPoll<{ runs: Conversation[] }>(
+    loopback && !embedded ? "/local/delegation" : undefined,
+    1000,
+  );
+  const delegation = embedded ? snapshot?.delegation : desktopDelegation;
+  const [opening, setOpening] = useState(
+    () =>
+      !embedded &&
+      typeof location !== "undefined" &&
+      new URLSearchParams(location.search).has("launch") &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  const closeOpening = useCallback(() => setOpening(false), []);
   const localPoll = useLocalSessions();
   const local = snapshot?.localSessions ?? localPoll;
   const sidebar = useMemo(() => dedupe([...sessions, ...local]), [sessions, local]);
   const byId = useMemo(() => new Map(sidebar.map((s) => [s.sessionId, s])), [sidebar]);
-  const [view, setView] = useState<"team" | "mine">(embedded ? "mine" : "team");
+  const [view, setView] = useState<"team" | "mine">(embedded || loopback ? "mine" : "team");
   const personal = view === "mine";
-  const [positions, setPositions] = useState<CanvasPositions>({});
-  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
-  const [placed, setPlaced] = useState<ReadonlySet<string>>(() => new Set());
+  const [savedLayout] = useState(() => {
+    try {
+      return PersonalLayout.parse(
+        JSON.parse(browserStorage()?.getItem("baton.personal-layout") ?? "{}"),
+      );
+    } catch {
+      return PersonalLayout.parse({});
+    }
+  });
+  const [positions, setPositions] = useState<CanvasPositions>(savedLayout.positions);
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set(savedLayout.hidden));
+  const [placed, setPlaced] = useState<ReadonlySet<string>>(() => new Set(savedLayout.placed));
   const localUsage = useLocalUsage(personal && !embedded);
   const notes = personal ? personalNotes : teamNotes;
   const canvasHandoffs = snapshot?.handoffs ?? handoffs.handoffs;
+  const [canvasRun, setCanvasRun] = useState(savedLayout.conversation);
+  useEffect(() => {
+    try {
+      browserStorage()?.setItem(
+        "baton.personal-layout",
+        JSON.stringify({
+          positions,
+          hidden: [...hidden],
+          placed: [...placed],
+          conversation: canvasRun,
+        }),
+      );
+    } catch {
+      /* Some MCP hosts provide ephemeral viewer storage. */
+    }
+  }, [positions, hidden, placed, canvasRun]);
+  const focusRun = (id: string) => {
+    setOpenId(undefined);
+    setCanvasRun(id);
+  };
+  const runFilter = delegation ? canvasRun : "all";
+  const selectedRun = delegation?.runs.find((run) => run.id === canvasRun);
   const personalSessions = useMemo(
     () =>
       local.filter(
         (session) =>
-          !hidden.has(session.sessionId) && (isSantaro(session) || placed.has(session.sessionId)),
+          !hidden.has(session.sessionId) &&
+          (placed.has(session.sessionId) ||
+            (isSantaro(session) &&
+              (runFilter === "all" ||
+                session.sessionId === `santaro-orchestrator:${runFilter}` ||
+                session.santaro?.parentSessionId === `santaro-orchestrator:${runFilter}`))),
       ),
-    [hidden, local, placed],
+    [hidden, local, placed, runFilter],
   );
   const [publishError, setPublishError] = useState<string>();
   const [composing, setComposing] = useState<{ drag: HandoffDrag; to: string }>();
@@ -147,6 +213,23 @@ export function App({ me }: { me: MeResponse | undefined }) {
   }, []);
 
   const { move, remove } = canvas;
+  const [armedClear, setArmedClear] = useState(false);
+  /** Takes every card off the canvas in view, so a new project starts on a blank one. */
+  const clearCanvas = useCallback(() => {
+    if (personal) {
+      const ids = personalModel.groups.flatMap((g) => g.cards.map((c) => c.session.sessionId));
+      setHidden((current) => new Set([...current, ...ids]));
+      setPlaced((current) => new Set([...current].filter((id) => !ids.includes(id))));
+      setPositions((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(([key]) => !ids.some((id) => cardKey(id) === key)),
+        ),
+      );
+    } else {
+      remove(model.groups.flatMap((g) => g.cards.map((c) => c.key)));
+    }
+    setOpenId(undefined);
+  }, [personal, personalModel, model, remove]);
   const drop = useCallback(
     (id: string, point: CanvasPoint, target?: string) => {
       const session = byId.get(id);
@@ -306,12 +389,14 @@ export function App({ me }: { me: MeResponse | undefined }) {
     (personal ? localIds.has(openId) : embedded ? teamContains(openId) : onCanvas.includes(openId))
       ? openId
       : undefined;
+  // A closing panel stays mounted for its slide-out.
+  const { value: panelId, leaving: panelLeaving } = usePresence(shownId, PANEL_EXIT_MS);
   const openInfo =
-    shownId === undefined
+    panelId === undefined
       ? undefined
       : personal
-        ? local.find((session) => session.sessionId === shownId)
-        : byId.get(shownId);
+        ? local.find((session) => session.sessionId === panelId)
+        : byId.get(panelId);
   const problem =
     publishError ??
     canvas.error ??
@@ -323,197 +408,287 @@ export function App({ me }: { me: MeResponse | undefined }) {
 
   const compactCanvas = narrow && canvasExpanded;
   const exitFullscreen = !narrow && displayMode === "fullscreen";
+  const mineTabRef = useRef<HTMLButtonElement>(null);
+  const teamTabRef = useRef<HTMLButtonElement>(null);
+
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const next = view === "mine" ? "team" : "mine";
+    setView(next);
+    (next === "mine" ? mineTabRef : teamTabRef).current?.focus();
+  };
+
   return (
-    <div
-      className={`app${shownId ? " has-panel" : ""}${embedded ? " mcp-app" : ""}${compactCanvas ? " mcp-canvas-expanded" : ""}`}
-    >
-      {embedded && (
-        <header className="mcp-header">
-          <strong>Baton</strong>
-          <ConnectionBadge state={connection.state} now={now} onRetry={connection.retryNow} />
-          <HandoffTray
-            handoffs={snapshot?.handoffs ?? []}
-            me={snapshot?.me}
-            daemonName={snapshot?.daemonName}
-            now={now}
-            onReview={setReviewId}
-          />
-          <button
-            type="button"
-            onClick={() => {
-              setDisplayError(undefined);
-              if (compactCanvas) {
-                setCanvasExpanded(false);
-                return;
-              }
-              if (!exitFullscreen) setCanvasExpanded(true);
-              void expandBaton(exitFullscreen ? "inline" : "fullscreen").catch((error: unknown) => {
-                if (!narrow)
-                  setDisplayError(
-                    error instanceof Error ? error.message : "Unable to expand Baton.",
-                  );
-              });
-            }}
-          >
-            {compactCanvas ? "Session list" : exitFullscreen ? "Exit fullscreen" : "Expand"}
-          </button>
-        </header>
-      )}
-      <Sidebar
-        sessions={sidebar}
-        error={error}
-        loaded={loaded}
-        onCanvas={onCanvas}
-        now={now}
-        connection={connection.state}
-        onRetry={connection.retryNow}
-      />
-      <nav className="workspace-tabs" aria-label="Session views">
-        <button type="button" aria-pressed={view === "mine"} onClick={() => setView("mine")}>
-          My Sessions
-        </button>
-        <button
-          type="button"
-          aria-pressed={view === "team"}
-          onClick={() => setView("team")}
-          onDragOver={(event) => {
-            if (Array.from(event.dataTransfer.types).includes(SESSION_DRAG_TYPE))
-              event.preventDefault();
-          }}
-          onDrop={(event) => {
-            const id = event.dataTransfer.getData(SESSION_DRAG_TYPE);
-            if (!id) return;
-            event.preventDefault();
-            setView("team");
-            drop(id, { x: 100, y: 100 });
-          }}
-        >
-          Team Sessions
-        </button>
-      </nav>
-      <section
-        className="workspace-surface"
-        aria-label={personal ? "My Sessions" : "Team Sessions"}
+    <Conversations.Provider value={delegation?.runs ?? []}>
+      {opening && <Opening close={closeOpening} />}
+      <div
+        inert={opening}
+        className={`app${panelId ? " has-panel" : ""}${embedded ? " mcp-app" : ""}${compactCanvas ? " mcp-canvas-expanded" : ""}`}
       >
         {embedded && (
-          <details className="mcp-team">
-            <summary>{personal ? "Local sessions" : "Shared sessions"}</summary>
-            {!personal && snapshot?.teammates.length ? (
-              <p>Online · {snapshot.teammates.join(", ")}</p>
-            ) : null}
-            <TeamSessionList
-              sessions={personal ? local : sessions}
+          <header className="mcp-header">
+            <strong>Baton</strong>
+            <ConnectionBadge state={connection.state} now={now} onRetry={connection.retryNow} />
+            <HandoffTray
+              handoffs={snapshot?.handoffs ?? []}
+              me={snapshot?.me}
+              daemonName={snapshot?.daemonName}
               now={now}
-              onOpen={open}
-              onHandoff={(from, to) => requestHandoff({ kind: "full", sessionId: from }, to)}
+              onReview={setReviewId}
             />
-          </details>
-        )}
-        <Canvas
-          key={view}
-          model={personal ? personalModel : model}
-          fitOnPopulate
-          shareable={personal}
-          now={now}
-          openId={shownId}
-          onOpen={open}
-          onRemove={personal ? removePersonal : removeCard}
-          onDomain={setDomain}
-          onMove={personal ? movePersonal : move}
-          onDropSession={personal ? dropPersonal : drop}
-          onHandoff={requestHandoff}
-          notes={notes.notes}
-          onNoteCreate={noteCreate}
-          onNoteMove={noteMove}
-          onNoteText={noteText}
-          {...(!personal ? { onNoteFiles: noteFiles } : {})}
-          onNotePreview={setPreviewId}
-          {...(personal
-            ? { emptyMessage: "Start a delegated Santaro run or drag a local session here." }
-            : {})}
-        />
-        {personal && <SantaroUsage usage={snapshot?.usage ?? localUsage} now={now} />}
-      </section>
-      {previewing && (
-        <NotePreview
-          key={previewing.id}
-          note={previewing}
-          onText={(text) => updateNote(previewing.id, { text })}
-          onColor={(color) => updateNote(previewing.id, { color })}
-          {...(!personal
-            ? { onFiles: (files: File[]) => void attachNote(previewing.id, files) }
-            : {})}
-          onRemoveFile={(f) =>
-            updateNote(previewing.id, {
-              files: previewing.files.filter((x) => !(x.sha256 === f.sha256 && x.name === f.name)),
-            })
-          }
-          onDelete={() => {
-            notes.remove(previewing.id);
-            setPreviewId(undefined);
-          }}
-          onClose={() => setPreviewId(undefined)}
-        />
-      )}
-      {!embedded && <HandoffTray handoffs={handoffs.handoffs} me={me} now={now} />}
-      {reviewId && (
-        <div className="mcp-review" role="dialog" aria-modal="true" aria-label="Review handoff">
-          <HandoffPage
-            key={reviewId}
-            id={reviewId}
-            me={snapshot?.me}
-            onClose={() => setReviewId(undefined)}
-          />
-        </div>
-      )}
-      {composing && (
-        <HandoffDialog
-          drag={composing.drag}
-          from={byId.get(composing.drag.sessionId)}
-          to={byId.get(composing.to)}
-          onSent={(h) => {
-            handoffs.added(h);
-            setComposing(undefined);
-          }}
-          onClose={() => setComposing(undefined)}
-        />
-      )}
-      {problem && (
-        <p className="canvas-error" role="alert">
-          {problem}
-        </p>
-      )}
-      {shownId !== undefined && (
-        <aside className="panel">
-          {personal && openInfo ? (
-            <MySessionDetails
-              key={shownId}
-              session={openInfo}
-              actions={actions(openInfo, true)}
-              onClose={() => setOpenId(undefined)}
-            />
-          ) : (
-            <FeedColumn
-              key={shownId}
-              store={store}
-              sessionId={shownId}
-              info={openInfo}
-              actions={embedded && openInfo ? actions(openInfo, false) : undefined}
-              live={openInfo ? isLive(openInfo.lastActivity, now) : false}
-              onClose={() => setOpenId(undefined)}
-              onDelete={async () => {
-                await deleteSession(shownId);
-                store.remove(shownId);
-                setOpenId(undefined);
-                setRefresh((r) => r + 1);
+            <button
+              type="button"
+              onClick={() => {
+                setDisplayError(undefined);
+                if (compactCanvas) {
+                  setCanvasExpanded(false);
+                  return;
+                }
+                if (!exitFullscreen) setCanvasExpanded(true);
+                void expandBaton(exitFullscreen ? "inline" : "fullscreen").catch(
+                  (error: unknown) => {
+                    if (!narrow)
+                      setDisplayError(
+                        error instanceof Error ? error.message : "Unable to expand Baton.",
+                      );
+                  },
+                );
               }}
-            />
+            >
+              {compactCanvas ? "Session list" : exitFullscreen ? "Exit fullscreen" : "Expand"}
+            </button>
+          </header>
+        )}
+        <Sidebar
+          sessions={sidebar}
+          error={error}
+          loaded={loaded}
+          onCanvas={onCanvas}
+          now={now}
+          connection={connection.state}
+          onRetry={connection.retryNow}
+        />
+        <nav className="workspace-tabs" aria-label="Session views">
+          <div
+            className="workspace-tablist"
+            role="tablist"
+            aria-label="Session views"
+            onKeyDown={handleTabKeyDown}
+          >
+            <button
+              ref={mineTabRef}
+              type="button"
+              role="tab"
+              aria-selected={view === "mine"}
+              tabIndex={view === "mine" ? 0 : -1}
+              onClick={() => setView("mine")}
+            >
+              My Sessions
+            </button>
+            <button
+              ref={teamTabRef}
+              type="button"
+              role="tab"
+              aria-selected={view === "team"}
+              tabIndex={view === "team" ? 0 : -1}
+              onClick={() => setView("team")}
+              onDragOver={(event) => {
+                if (Array.from(event.dataTransfer.types).includes(SESSION_DRAG_TYPE))
+                  event.preventDefault();
+              }}
+              onDrop={(event) => {
+                const id = event.dataTransfer.getData(SESSION_DRAG_TYPE);
+                if (!id) return;
+                event.preventDefault();
+                setView("team");
+                drop(id, { x: 100, y: 100 });
+              }}
+            >
+              Team Sessions
+            </button>
+          </div>
+          {personal && delegation && (
+            <select
+              className="canvas-filter"
+              aria-label="Canvas conversation"
+              value={canvasRun}
+              onChange={(e) => focusRun(e.target.value)}
+            >
+              <option value="new">New delegation</option>
+              <option value="all">All sessions</option>
+              {delegation.runs.map((run) => (
+                <option key={run.id} value={run.id}>
+                  {run.state === "waiting" ? "↳ " : ""}
+                  {run.title}
+                </option>
+              ))}
+            </select>
           )}
-        </aside>
-      )}
-    </div>
+          <button
+            type="button"
+            className="canvas-clear"
+            title="Take every session off this canvas"
+            aria-pressed={armedClear}
+            disabled={(personal ? personalModel : model).groups.length === 0}
+            onBlur={() => setArmedClear(false)}
+            onClick={() => {
+              if (!armedClear) return setArmedClear(true);
+              setArmedClear(false);
+              clearCanvas();
+            }}
+          >
+            {armedClear ? "Click again to clear" : "Clear canvas"}
+          </button>
+          {loopback && !embedded && <VaultBadge />}
+        </nav>
+        <section
+          className="workspace-surface"
+          aria-label={personal ? "My Sessions" : "Team Sessions"}
+        >
+          {embedded && (
+            <details className="mcp-team">
+              <summary>{personal ? "Local sessions" : "Shared sessions"}</summary>
+              {!personal && snapshot?.teammates.length ? (
+                <p>Online · {snapshot.teammates.join(", ")}</p>
+              ) : null}
+              <TeamSessionList
+                sessions={personal ? local : sessions}
+                now={now}
+                onOpen={open}
+                onHandoff={(from, to) => requestHandoff({ kind: "full", sessionId: from }, to)}
+              />
+            </details>
+          )}
+          <Canvas
+            key={`canvas-${personal ? runFilter : view}`}
+            model={personal ? personalModel : model}
+            fitOnPopulate
+            shareable={personal}
+            now={now}
+            openId={shownId}
+            onOpen={open}
+            onRemove={personal ? removePersonal : removeCard}
+            onDomain={setDomain}
+            onMove={personal ? movePersonal : move}
+            onDropSession={personal ? dropPersonal : drop}
+            onHandoff={requestHandoff}
+            notes={notes.notes}
+            onNoteCreate={noteCreate}
+            onNoteMove={noteMove}
+            onNoteText={noteText}
+            {...(!personal ? { onNoteFiles: noteFiles } : {})}
+            onNotePreview={setPreviewId}
+            {...(personal ? { emptyMessage: "" } : {})}
+          />
+          {!embedded &&
+            personal &&
+            delegation &&
+            !(selectedRun && shownId === `santaro-orchestrator:${selectedRun.id}`) &&
+            (selectedRun ? (
+              <Composer key={selectedRun.id} run={selectedRun} />
+            ) : (
+              <Composer key="new" onStarted={focusRun} />
+            ))}
+          {personal && (snapshot?.usage ?? localUsage) && (
+            <details className="usage-drawer">
+              <summary>Santaro usage</summary>
+              <SantaroUsage usage={snapshot?.usage ?? localUsage} now={now} />
+            </details>
+          )}
+        </section>
+        {previewing && (
+          <NotePreview
+            key={previewing.id}
+            note={previewing}
+            onText={(text) => updateNote(previewing.id, { text })}
+            onColor={(color) => updateNote(previewing.id, { color })}
+            {...(!personal
+              ? { onFiles: (files: File[]) => void attachNote(previewing.id, files) }
+              : {})}
+            onRemoveFile={(f) =>
+              updateNote(previewing.id, {
+                files: previewing.files.filter(
+                  (x) => !(x.sha256 === f.sha256 && x.name === f.name),
+                ),
+              })
+            }
+            onDelete={() => {
+              notes.remove(previewing.id);
+              setPreviewId(undefined);
+            }}
+            onClose={() => setPreviewId(undefined)}
+          />
+        )}
+        {!embedded && <HandoffTray handoffs={handoffs.handoffs} me={me} now={now} />}
+        {reviewId && (
+          <div className="mcp-review" role="dialog" aria-modal="true" aria-label="Review handoff">
+            <HandoffPage
+              key={reviewId}
+              id={reviewId}
+              me={snapshot?.me}
+              onClose={() => setReviewId(undefined)}
+            />
+          </div>
+        )}
+        {composing && (
+          <HandoffDialog
+            drag={composing.drag}
+            from={byId.get(composing.drag.sessionId)}
+            to={byId.get(composing.to)}
+            onSent={(h) => {
+              handoffs.added(h);
+              setComposing(undefined);
+            }}
+            onClose={() => setComposing(undefined)}
+          />
+        )}
+        {problem && (
+          <p className="canvas-error" role="alert">
+            {problem}
+          </p>
+        )}
+        {panelId !== undefined && (
+          <aside className={`panel${panelLeaving ? " is-leaving" : ""}`}>
+            <PanelBoundary key={panelId} onClose={() => setOpenId(undefined)}>
+              {personal && openInfo ? (
+                <MySessionDetails
+                  key={panelId}
+                  session={openInfo}
+                  actions={actions(openInfo, true)}
+                  onClose={() => setOpenId(undefined)}
+                />
+              ) : (
+                <FeedColumn
+                  key={panelId}
+                  store={store}
+                  sessionId={panelId}
+                  info={openInfo}
+                  actions={embedded && openInfo ? actions(openInfo, false) : undefined}
+                  live={openInfo ? isLive(openInfo.lastActivity, now) : false}
+                  onClose={() => setOpenId(undefined)}
+                  onDelete={async () => {
+                    await deleteSession(panelId);
+                    store.remove(panelId);
+                    setOpenId(undefined);
+                    setRefresh((r) => r + 1);
+                  }}
+                />
+              )}
+            </PanelBoundary>
+          </aside>
+        )}
+      </div>
+    </Conversations.Provider>
   );
 }
+
+const PersonalLayout = z.object({
+  positions: CanvasPositions.default({}),
+  hidden: z.array(z.string()).default([]),
+  placed: z.array(z.string()).default([]),
+  conversation: z.string().default("all"),
+});
 
 function browserStorage(): Storage | undefined {
   try {

@@ -325,11 +325,13 @@ function santaroLinks(cards: readonly CanvasCard[], options: CanvasOptions): Can
   };
   for (const card of cards) {
     const parent = byId.get(card.session.santaro?.parentSessionId ?? "");
-    if (parent) add(parent, card, "Delegated", true);
+    // The arrow already says the orchestrator handed the work down; a label would repeat it.
+    const verifying = card.session.agent === "local";
     for (const id of card.session.santaro?.dependencies ?? []) {
       const dependency = byId.get(id);
-      if (dependency) add(dependency, card, "Depends on", true);
+      if (dependency) add(dependency, card, verifying ? "Verifies" : "Depends on", true);
     }
+    if (parent) add(parent, card, "", true);
   }
   for (const handoff of options.handoffs ?? []) {
     if (handoff.status !== "accepted" || !handoff.from.sessionId || !handoff.to.sessionId) continue;
@@ -354,14 +356,7 @@ function santaroLinks(cards: readonly CanvasCard[], options: CanvasOptions): Can
       }
     }
   }
-  if (!options.personal)
-    for (const [index, a] of cards.entries()) {
-      for (let j = index + 1; j < cards.length; j++) {
-        const b = cards[j];
-        if (!b) continue;
-        add(a, b, "Santaro", false);
-      }
-    }
+  // No catch-all links between unrelated runs: only real relationships are drawn.
   return [...links.values()];
 }
 

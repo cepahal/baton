@@ -7,6 +7,7 @@ import {
 } from "@baton/core";
 import type { Logger } from "pino";
 import { CanvasStore } from "./canvas-store.js";
+import { ConversationStore } from "./conversation-store.js";
 import { MemoryEventLog } from "./event-log.js";
 import { Hub } from "./hub.js";
 import { NoteStore } from "./note-store.js";
@@ -16,6 +17,7 @@ import { watchSantaro } from "./santaro.js";
 import type { EventSink, PublishOptions } from "./sink.js";
 
 export class LocalSessions implements EventSink {
+  readonly conversations: ConversationStore;
   readonly notes: NoteStore;
   readonly #catalog: Hub;
   readonly #published: CanvasStore;
@@ -36,6 +38,8 @@ export class LocalSessions implements EventSink {
     });
     this.#published = new CanvasStore({ logger, ...(file ? { file } : {}) });
     this.#publisher = publisher;
+    this.conversations = new ConversationStore(file && `${file}.conversations`);
+    for (const saved of this.conversations.records.values()) this.observe(saved.events);
     this.notes = new NoteStore({ logger, ...(file ? { file: `${file}.notes.json` } : {}) });
   }
 
@@ -68,11 +72,34 @@ export class LocalSessions implements EventSink {
   }
 
   list(): SessionInfo[] {
-    return this.#catalog.sessions();
+    const sessions = this.#catalog.sessions();
+    const present = new Set(sessions.map((s) => s.sessionId));
+    for (const { run, events } of this.conversations.records.values()) {
+      const id = `santaro-orchestrator:${run.id}`;
+      if (present.has(id)) continue;
+      const latest = events.at(-1);
+      if (!latest) continue;
+      sessions.push(
+        this.#catalog.session(id) ?? {
+          sessionId: id,
+          agent: "claude-code",
+          projectPath: run.cwd,
+          projectName: run.title,
+          lastActivity: latest.ts,
+          events: events.length,
+          santaro: { role: "orchestrator", title: run.title },
+        },
+      );
+    }
+    return sessions;
   }
 
   history(id: string): BatonEvent[] {
-    return this.#catalog.sessionEvents(id);
+    const live = this.#catalog.sessionEvents(id);
+    const archived = this.conversations.records.get(id.replace(/^santaro-orchestrator:/, ""));
+    if (!id.startsWith("santaro-orchestrator:") || !archived) return live;
+    const combined = new Map([...archived.events, ...live].map((event) => [event.id, event]));
+    return [...combined.values()].sort((a, b) => a.ts.localeCompare(b.ts));
   }
 
   isPublished(id: string): boolean {

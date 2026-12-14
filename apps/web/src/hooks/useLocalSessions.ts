@@ -2,7 +2,7 @@ import type { BatonEvent, CanvasPoint, SantaroUsage, SessionInfo } from "@baton/
 import { useEffect, useState } from "react";
 import { batonFetch } from "../lib/mcp-app.js";
 
-function useLocalPoll<T>(path: string | undefined, delay: number): T | undefined {
+export function useLocalPoll<T>(path: string | undefined, delay: number): T | undefined {
   const [result, setResult] = useState<{ path: string; data: T }>();
   useEffect(() => {
     if (!path) return;

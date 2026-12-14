@@ -3,6 +3,7 @@ import { memo, type ReactNode, useState } from "react";
 import { metaBool, metaNumber, metaString } from "../../lib/meta.js";
 import { formatClock } from "../../lib/time.js";
 import { Markdown } from "./Markdown.js";
+import { PathText } from "./PathText.js";
 
 type Props = { event: BatonEvent };
 
@@ -102,7 +103,11 @@ export function ToolCallLine({ event }: Props) {
       >
         {event.text}
       </ToolRow>
-      {open && <pre className="ev-full">{JSON.stringify(input, null, 2)}</pre>}
+      {open && (
+        <pre className="ev-full">
+          <PathText text={JSON.stringify(input, null, 2)} />
+        </pre>
+      )}
     </div>
   );
 }
@@ -123,7 +128,11 @@ export function ToolResultLine({ event }: Props) {
       >
         {event.text}
       </ToolRow>
-      {open && full && <pre className="ev-full">{full}</pre>}
+      {open && full && (
+        <pre className="ev-full">
+          <PathText text={full} />
+        </pre>
+      )}
     </div>
   );
 }
@@ -144,7 +153,11 @@ export function SystemLine({ event }: Props) {
       >
         {event.text}
       </ToolRow>
-      {open && full && <pre className="ev-full">{full}</pre>}
+      {open && full && (
+        <pre className="ev-full">
+          <PathText text={full} />
+        </pre>
+      )}
     </div>
   );
 }

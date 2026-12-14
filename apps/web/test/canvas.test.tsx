@@ -174,12 +174,30 @@ describe("Santaro session graph", () => {
     expect(Object.values(layout).length).toBe(4);
     expect(new Set(Object.values(layout).map(({ x, y }) => `${x},${y}`)).size).toBe(4);
     expect(graph.links.map((link) => [link.source, link.target, link.label])).toEqual([
-      ["session:santaro-orchestrator:root", "session:santaro:codex", "Delegated"],
-      ["session:santaro-orchestrator:root", "session:santaro:agy", "Delegated"],
+      ["session:santaro-orchestrator:root", "session:santaro:codex", ""],
       ["session:santaro:codex", "session:santaro:agy", "Depends on"],
-      ["session:santaro-orchestrator:root", "session:santaro:claude", "Delegated"],
+      ["session:santaro-orchestrator:root", "session:santaro:agy", ""],
+      ["session:santaro-orchestrator:root", "session:santaro:claude", ""],
     ]);
     expect(personalLayout(runs.map((run) => ({ ...run, lastActivity: ago(0) })))).toEqual(layout);
+  });
+
+  it("labels a local model's check of a delegated run as verification", () => {
+    const local = session("santaro:local", {
+      agent: "local",
+      santaro: {
+        role: "subagent",
+        parentSessionId: orchestrator.sessionId,
+        dependencies: [codex.sessionId],
+      },
+    });
+    const runs = [orchestrator, codex, local];
+    const graph = buildCanvas(runs, personalLayout(runs), { personal: true });
+    expect(graph.links.map((link) => [link.source, link.target, link.label])).toContainEqual([
+      "session:santaro:codex",
+      "session:santaro:local",
+      "Verifies",
+    ]);
   });
 
   it("links two shared models in bright orange without grouping or overlapping them", () => {
@@ -194,6 +212,14 @@ describe("Santaro session graph", () => {
     expect(graph.links).toHaveLength(1);
     const [link] = graph.links;
     expect(link && toEdge(link).style).toMatchObject({ stroke: "#ff7900", strokeWidth: 3 });
+  });
+
+  it("does not link unrelated runs to each other", () => {
+    const other = session("santaro:other", {
+      santaro: { role: "subagent", parentSessionId: "santaro-orchestrator:elsewhere" },
+    });
+    const graph = buildCanvas([codex, claude, other], personalLayout([codex, claude, other]));
+    expect(graph.links).toEqual([]);
   });
 
   it("links shared written files without relying on an explicit dependency", () => {

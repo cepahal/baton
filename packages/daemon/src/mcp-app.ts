@@ -14,6 +14,7 @@ const Action = z
   .object({
     action: z.enum([
       "history",
+      "delegate",
       "publish",
       "move",
       "domain",
@@ -75,6 +76,8 @@ function hubState(hub: Hub, options: ServerOptions, cursor: z.infer<typeof Curso
 function route(action: z.infer<typeof Action>) {
   const id = action.id && ![".", ".."].includes(action.id) ? encodeURIComponent(action.id) : "";
   switch (action.action) {
+    case "delegate":
+      return ["POST", "/local/delegation"] as const;
     case "history":
       return id ? (["GET", `/local/sessions/${id}`] as const) : undefined;
     case "publish":
@@ -158,6 +161,7 @@ export function registerMcpAppRoutes(app: BatonApp, hub: Hub, options: ServerOpt
       ...shared,
       teamError,
       localSessions: catalog.list(),
+      delegation: { runs: catalog.conversations.list() },
       personalNotes: catalog.notes.all(),
       me: team ? { local: false, pairing: null } : { local: true, pairing: null },
       ...(team ? { daemonName: team.name } : {}),

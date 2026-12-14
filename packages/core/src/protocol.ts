@@ -457,3 +457,15 @@ export function projectName(projectPath: string): string {
   const parts = projectPath.split(/[\\/]+/).filter((p) => p !== "");
   return parts.at(-1) ?? projectPath;
 }
+
+/** `GET /local/vault`: the Obsidian vault the orchestrator reads project notes from. */
+export const LocalVaultStatus = z.object({
+  version: z.literal(1),
+  connected: z.boolean(),
+  vault: z.string().optional(),
+  source: z.enum(["chosen", "keegan", "none"]),
+  /** Whether the Keegan graph server can search the vault. */
+  graph: z.boolean(),
+  projects: z.number().int().nonnegative(),
+});
+export type LocalVaultStatus = z.infer<typeof LocalVaultStatus>;
