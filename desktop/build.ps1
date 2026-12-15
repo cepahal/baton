@@ -1,5 +1,5 @@
-# Build from the repository root with Node, pnpm, a built Santaro router and Windows .NET Framework 4.8.
-param([string]$Router = (Join-Path $PSScriptRoot "../../Santaro/target/release/santaro-router.exe"))
+# Build from the repository root with Node, pnpm and Windows .NET Framework 4.8.
+# Santaro and Keegan are separate downloads: they find Baton through the agentlink registry.
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Push-Location $root
@@ -16,7 +16,6 @@ try {
     Copy-Item packages/daemon/package.json "$out/packages/daemon/"
     Copy-Item apps/web/dist,apps/web/dist-mcp -Recurse "$out/apps/web/"
     Copy-Item (Get-Command node.exe).Source "$out/runtime/node.exe"
-    Copy-Item $Router "$out/runtime/santaro-router.exe"
     Copy-Item desktop/README.md "$out/README.md"
     node desktop/copy-dependencies.mjs $out
     if ($LASTEXITCODE) { throw "Could not stage daemon dependencies." }

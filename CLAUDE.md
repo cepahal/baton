@@ -59,6 +59,10 @@ described in [docs/team.md](docs/team.md).
   `SharingSink` drops sessions outside `baton share`d repos and masks
   credentials; don't add a path from the watcher to a remote sink that skips
   it. User-facing rules are in [docs/what-baton-shares.md](docs/what-baton-shares.md).
+- **Santaro and Keegan are separate repos.** Find them only through the
+  agentlink registry (`packages/daemon/src/agentlink.ts`, spec in
+  [docs/agentlink.md](docs/agentlink.md)) or explicit env overrides: never a
+  sibling path, and never read Santaro's database (use its HTTP feed).
 - **Saved files are versioned.** Use `loadVersioned`/`saveVersioned`
   (`packages/daemon/src/versioned-file.ts`); changing a file's shape means
   bumping its version and adding a migration, never starting empty.

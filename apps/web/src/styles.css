@@ -3193,10 +3193,19 @@ body {
   transition: opacity 0.9s ease;
 }
 .opening.complete {
-  /* The logo glitches in for 1.1 s inside the tree, holds, then the whole intro fades. */
-  animation: opening-out 0.9s ease 2s forwards;
+  /* The tree reports complete once loading is done and the logo has settled; then fade. */
+  animation: opening-out 0.9s ease 0.2s forwards;
 }
 
+.opening-error {
+  display: grid;
+  place-content: center;
+  min-height: 100vh;
+  color: wheat;
+  background: #171516;
+  font: 14px var(--mono, monospace);
+  text-align: center;
+}
 @keyframes opening-out {
   to {
     opacity: 0;

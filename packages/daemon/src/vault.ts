@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { z } from "zod";
+import { type AgentCommand, agentlinkHome, readService } from "./agentlink.js";
 import { loadVersioned, saveVersioned, type VersionedSpec } from "./versioned-file.js";
 
 /**
@@ -10,15 +10,11 @@ import { loadVersioned, saveVersioned, type VersionedSpec } from "./versioned-fi
  * notes instead of reading code.
  */
 
-const McpServer = z.object({
-  command: z.string().min(1),
-  args: z.array(z.string()).default([]),
-  env: z.record(z.string(), z.string()).default({}),
-});
-export type McpServer = z.infer<typeof McpServer>;
+export type McpServer = AgentCommand;
 
-const ClaudeConfig = z.object({
-  mcpServers: z.record(z.string(), z.unknown()).optional(),
+const KeeganInfo = z.object({
+  vault: z.string().nullish(),
+  projects: z.array(z.object({ name: z.string().min(1) })).default([]),
 });
 
 const Saved = z.object({ path: z.string().min(1) });
@@ -33,7 +29,9 @@ const SPEC: VersionedSpec<z.infer<typeof Saved>> = {
 };
 
 export const KEEGAN_SERVER = "keegan";
-export const KEEGAN_TOOLS = ["search_project"].map((name) => `mcp__${KEEGAN_SERVER}__${name}`);
+export const KEEGAN_TOOLS = ["search_project", "list_projects", "santaro_activity"].map(
+  (name) => `mcp__${KEEGAN_SERVER}__${name}`,
+);
 
 export type Reference = {
   /** The vault folder, when known. */
@@ -46,45 +44,20 @@ export type Reference = {
   projects: string[];
 };
 
-/** Finds the keegan-graphify server in ~/.claude.json, if the user has one. */
-export function findGraphServer(home = homedir()): McpServer | undefined {
-  try {
-    const config = ClaudeConfig.parse(JSON.parse(readFileSync(join(home, ".claude.json"), "utf8")));
-    for (const [name, value] of Object.entries(config.mcpServers ?? {})) {
-      if (!/keegan|graphify/i.test(name)) continue;
-      const server = McpServer.safeParse(value);
-      if (server.success) return server.data;
-    }
-  } catch {
-    /* No Claude config, or one we can't read: no graph server. */
-  }
-  return undefined;
-}
-
-/** Keegan keeps its vault path in skill/vault.txt beside the server's folder. */
-export function graphVault(server: McpServer | undefined): string | undefined {
-  const script = server?.args.find((arg) => arg.endsWith(".py"));
-  if (!script) return undefined;
-  try {
-    const path = readFileSync(join(dirname(dirname(script)), "skill", "vault.txt"), "utf8").trim();
-    return isDirectory(path) ? path : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** Keegan's own index: projects.json beside its server, keyed by the names search_project takes. */
-export function graphProjects(server: McpServer | undefined): string[] {
-  const script = server?.args.find((arg) => arg.endsWith(".py"));
-  if (!script) return [];
-  try {
-    const index = z
-      .record(z.string(), z.unknown())
-      .parse(JSON.parse(readFileSync(join(dirname(script), "projects.json"), "utf8")));
-    return Object.keys(index).slice(0, 80);
-  } catch {
-    return [];
-  }
+/** Keegan as it registered itself in the agentlink registry: its MCP server, vault and projects. */
+export function findKeegan(
+  home = agentlinkHome(),
+): { graph?: McpServer; vault?: string; projects: string[] } | undefined {
+  const service = readService("keegan", home);
+  if (!service) return undefined;
+  const info = KeeganInfo.safeParse(service.info);
+  const vault =
+    info.success && info.data.vault && isDirectory(info.data.vault) ? info.data.vault : undefined;
+  return {
+    ...(service.mcp ? { graph: service.mcp } : {}),
+    ...(vault ? { vault } : {}),
+    projects: info.success ? info.data.projects.map((p) => p.name).slice(0, 80) : [],
+  };
 }
 
 /** The `[[links]]` in a Projects Home note, when Keegan's own index can't be read. */
@@ -111,7 +84,7 @@ export class ReferenceVault {
   readonly #ready: Promise<void>;
   constructor(
     readonly file?: string,
-    readonly home = homedir(),
+    readonly registry = agentlinkHome(),
   ) {
     this.#ready = file
       ? loadVersioned(file, SPEC).then(
@@ -125,11 +98,12 @@ export class ReferenceVault {
 
   async current(): Promise<Reference> {
     await this.#ready;
-    const graph = findGraphServer(this.home);
-    const found = graphVault(graph);
+    const keegan = findKeegan(this.registry);
+    const graph = keegan?.graph;
+    const found = keegan?.vault;
     const vault = this.#chosen ?? found;
     const source = this.#chosen ? "chosen" : found ? "keegan" : "none";
-    let projects = graphProjects(graph);
+    let projects = keegan?.projects ?? [];
     if (vault && projects.length === 0) {
       const home = join(vault, "Keegan", "Projects", "Projects Home.md");
       if (existsSync(home)) {

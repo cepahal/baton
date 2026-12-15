@@ -1,0 +1,18 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "web-dev",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "@baton/web", "exec", "vite", "--port", "5199", "--strictPort"],
+      "port": 5199
+    },
+    {
+      "name": "web-dev-offline",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "@baton/web", "exec", "vite", "--port", "5198", "--strictPort"],
+      "env": { "BATON_PORT": "9" },
+      "port": 5198
+    }
+  ]
+}

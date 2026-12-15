@@ -1,9 +1,10 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BatonEvent } from "@baton/core";
 import { afterEach, describe, expect, it } from "vitest";
+import { writeService } from "../src/agentlink.js";
 import { watchSantaro } from "../src/santaro.js";
 import { silent } from "./helpers.js";
 
@@ -64,7 +65,6 @@ describe("Santaro feed", () => {
       row(6, { kind: "attempt", status: "completed", exit_code: 0 }),
     ];
     dir = await mkdtemp(join(tmpdir(), "santaro-feed-"));
-    await writeFile(join(dir, "state.db"), "");
     server = createServer((req, res) => {
       const after = Number(new URL(req.url ?? "/", "http://x").searchParams.get("after") ?? 0);
       const ok = req.headers.authorization === `Bearer ${TOKEN}`;
@@ -74,7 +74,14 @@ describe("Santaro feed", () => {
     await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
     const address = server.address();
     const port = typeof address === "object" && address ? address.port : 0;
-    await writeFile(join(dir, "runtime.json"), JSON.stringify({ version: 1, port, token: TOKEN }));
+    writeService(
+      {
+        name: "santaro",
+        http: { url: `http://127.0.0.1:${port}`, token: TOKEN },
+        info: { stateDir: "/state" },
+      },
+      dir,
+    );
 
     const events: BatonEvent[] = [];
     const stop = watchSantaro(

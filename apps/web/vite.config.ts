@@ -8,7 +8,11 @@ const port = z.coerce.number().int().min(1).max(65535).default(7777).parse(proce
 
 export default defineConfig(({ mode }) => ({
   plugins: [react(), ...(mode === "mcp-app" ? [viteSingleFile()] : [])],
-  ...(mode === "mcp-app" ? { build: { outDir: "dist-mcp" } } : {}),
+  // The desktop shell shows opening.html while it starts the daemon.
+  build:
+    mode === "mcp-app"
+      ? { outDir: "dist-mcp" }
+      : { rollupOptions: { input: { main: "index.html", opening: "opening.html" } } },
   resolve: {
     // Resolve workspace packages to their TypeScript source (the "source" export condition).
     conditions: ["source", ...defaultClientConditions],

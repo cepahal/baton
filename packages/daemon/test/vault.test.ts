@@ -2,21 +2,15 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { writeService } from "../src/agentlink.js";
 import { orchestratorInstructions } from "../src/delegation.js";
-import {
-  findGraphServer,
-  graphProjects,
-  graphVault,
-  projectNames,
-  ReferenceVault,
-  vaultInstructions,
-} from "../src/vault.js";
+import { findKeegan, projectNames, ReferenceVault, vaultInstructions } from "../src/vault.js";
 
 function home() {
   return mkdtempSync(join(tmpdir(), "baton-vault-"));
 }
 
-/** A Keegan install: server script, its vault.txt, and a vault with Projects Home. */
+/** A registered Keegan install and a vault with Projects Home. */
 function keegan(dir: string) {
   const vault = join(dir, "vault");
   mkdirSync(join(vault, "Keegan", "Projects"), { recursive: true });
@@ -24,17 +18,13 @@ function keegan(dir: string) {
     join(vault, "Keegan", "Projects", "Projects Home.md"),
     "# Projects\n- [[Baton Home|Baton]]\n- [[SkyNest]]\n- [[Projects Home]]\n",
   );
-  const plugin = join(dir, "keegan");
-  mkdirSync(join(plugin, "skill"), { recursive: true });
-  mkdirSync(join(plugin, "projects"), { recursive: true });
-  writeFileSync(join(plugin, "skill", "vault.txt"), `${vault}\n`);
-  const script = join(plugin, "projects", "server.py");
-  writeFileSync(join(plugin, "projects", "projects.json"), JSON.stringify({ baton: "C:/repo" }));
-  writeFileSync(
-    join(dir, ".claude.json"),
-    JSON.stringify({
-      mcpServers: { "keegan-graphify": { type: "stdio", command: "python", args: [script] } },
-    }),
+  writeService(
+    {
+      name: "keegan",
+      mcp: { command: "python", args: ["-m", "keegan", "serve"], env: {} },
+      info: { vault, projects: [{ name: "baton", root: "C:/repo" }] },
+    },
+    dir,
   );
   return vault;
 }
@@ -43,9 +33,9 @@ describe("reference vault", () => {
   it("finds the Keegan graph server and the vault it indexes", async () => {
     const dir = home();
     const vault = keegan(dir);
-    const server = findGraphServer(dir);
-    expect(server?.command).toBe("python");
-    expect(graphVault(server)).toBe(vault);
+    const found = findKeegan(dir);
+    expect(found?.graph?.command).toBe("python");
+    expect(found?.vault).toBe(vault);
     const reference = await new ReferenceVault(undefined, dir).current();
     // Keegan's own index names the projects search_project accepts.
     expect(reference).toMatchObject({ vault, source: "keegan", projects: ["baton"] });
@@ -70,7 +60,7 @@ describe("reference vault", () => {
   });
 
   it("falls back to wikilinks only without a Keegan index", () => {
-    expect(graphProjects(undefined)).toEqual([]);
+    expect(findKeegan(home())).toBeUndefined();
     expect(projectNames("[[A Home]] [[B#x]] [[A Home]] [[Projects Home]]")).toEqual(["A", "B"]);
   });
 });

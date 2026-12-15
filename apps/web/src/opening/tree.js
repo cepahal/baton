@@ -1,4 +1,12 @@
 const OPENING = document.documentElement.hasAttribute("data-opening");
+// While Baton loads, the opening holds on the logo: it bobs and petals keep falling.
+// `doneAt` is the logo-clock second the parent said loading finished.
+const NOT_YET = 1e9;
+const LOAD = { ready: !OPENING, doneAt: NOT_YET };
+if (OPENING)
+  window.addEventListener("message", (e) => {
+    if (e.source === parent && e.data === "baton:loaded") LOAD.ready = true;
+  });
 // The opening fills the screen: the grid widens to its aspect, so the tree's
 // outer branches (cut off by the square demo) come back into view.
 const WIDE = OPENING ? Math.max(1, innerWidth / Math.max(1, innerHeight)) : 1;
@@ -836,6 +844,25 @@ function paintGrid(t, spin = t) {
         rain * (0.38 + 0.6 * n) * Math.sin(Math.PI * fall),
       );
     }
+  if (OPENING && spin > OPENING_END) {
+    // The loading rain: the same petals, falling across the whole screen until Baton is ready.
+    const wall = (spin - OPENING_END) / SPEED,
+      pour =
+        ease(LOGO_REVEAL * 0.5, LOGO_REVEAL + 0.8, wall) *
+        (1 - ease(LOAD.doneAt, LOAD.doneAt + 0.9, wall));
+    if (pour > 0)
+      for (const [u, v, n, w, h] of petals) {
+        if (h > pour * 0.55) continue;
+        const fall = (v + wall * (0.1 + 0.08 * n)) % 1;
+        cell(
+          u * 0.99 + 0.025 * Math.sin(fall * 6 + w * 12 + wall),
+          0.43 + fall * 0.61,
+          w * 0.9 - 0.45,
+          petal,
+          pour * (0.38 + 0.6 * n) * Math.sin(Math.PI * fall),
+        );
+      }
+  }
   LOGO.shown = false;
   if (OPENING && spin > OPENING_END) paintLogo((spin - OPENING_END) / SPEED);
   gc.putImageData(pixels, 0, 0);
@@ -930,7 +957,11 @@ function logoMask(image, r) {
   };
   image.src = source;
 })();
+// Fine rows the settled logo floats up or down while Baton loads.
+let bob = 0;
+const BOB_ROWS = 5;
 function put(col, row, c, light) {
+  row += bob;
   if (col < 0 || col >= FINE_COLS || row < 0 || row >= FINE_ROWS) return;
   const k = (row * FINE_COLS + col) * 4;
   logoData[k] = Math.min(255, c[0] * light);
@@ -940,6 +971,7 @@ function put(col, row, c, light) {
 }
 // The letters stand in front of the tree: clear the tree glyph a settled logo glyph covers.
 function occlude(col, row) {
+  row += bob;
   const k = (Math.floor(row / LOGO_DENSITY) * COLS + Math.floor(col / LOGO_DENSITY)) * 4;
   data[k] = data[k + 1] = data[k + 2] = 0;
 }
@@ -952,6 +984,10 @@ function paintLogo(wall) {
   logoData.fill(0);
   LOGO.shown = LOGO.ready;
   if (!LOGO.ready) return;
+  // A slow sine bob once the glitch has settled, easing back to rest when loading is done.
+  const float =
+    ease(LOGO_REVEAL, LOGO_REVEAL + 0.8, wall) * (1 - ease(LOAD.doneAt, LOAD.doneAt + 0.6, wall));
+  bob = Math.round(Math.sin((wall - LOGO_REVEAL) * 2.6) * BOB_ROWS * float);
   const p = clamp(wall / LOGO_REVEAL),
     // The tears jump every 55 ms, like a bad signal.
     beat = Math.floor(wall / 0.055);
@@ -1096,21 +1132,24 @@ let running = false,
   origin = 0,
   request = 0,
   draw;
-// Turntable seconds the opening keeps spinning under the logo; Baton fades out before this ends.
-const LOGO_HOLD = 6;
+// Logo-clock seconds the logo rests after loading before Baton is told the opening is complete.
+const SETTLE = 0.9;
 let announced = false;
 function frame(now) {
   const elapsed = ((now - origin) * SPEED) / 1000;
-  if (params.has("opening") && elapsed >= OPENING_END) {
-    // The timeline holds at the back view; only the turntable and the logo move on.
+  if (OPENING && elapsed >= OPENING_END) {
+    // The timeline holds at the back view; the turntable, logo and loading rain move on
+    // for as long as Baton is still loading.
     time = OPENING_END;
+    const wall = (elapsed - OPENING_END) / SPEED;
+    // Loading can finish early; the logo still glitches in fully before it settles.
+    if (LOAD.ready && LOAD.doneAt === NOT_YET) LOAD.doneAt = Math.max(wall, LOGO_REVEAL + 0.4);
     draw(time, elapsed);
-    if (!announced) {
+    if (!announced && wall >= LOAD.doneAt + SETTLE) {
       announced = true;
       parent.postMessage("baton:tree-complete", parent.location.origin);
     }
-    if (elapsed < OPENING_END + LOGO_HOLD) request = requestAnimationFrame(frame);
-    else running = false;
+    request = requestAnimationFrame(frame);
     return;
   }
   time = wrap(((now - origin) * SPEED) / 1000);

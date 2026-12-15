@@ -7,3 +7,4 @@ coverage/
 .DS_Store
 .e2e-results
 e2e/test-results/
+debug.log

@@ -421,7 +421,7 @@ export function App({ me }: { me: MeResponse | undefined }) {
 
   return (
     <Conversations.Provider value={delegation?.runs ?? []}>
-      {opening && <Opening close={closeOpening} />}
+      {opening && <Opening close={closeOpening} ready={socketOpen} />}
       <div
         inert={opening}
         className={`app${panelId ? " has-panel" : ""}${embedded ? " mcp-app" : ""}${compactCanvas ? " mcp-canvas-expanded" : ""}`}

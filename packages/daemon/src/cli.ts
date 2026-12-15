@@ -2,6 +2,7 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { type Logger, pino } from "pino";
 import { z } from "zod";
+import { registerBaton } from "./baton-service.js";
 import {
   type DaemonConfig,
   DEFAULT_BUFFER_MB,
@@ -609,9 +610,14 @@ async function startCommand(
       { server: config.remote.server, name: config.remote.name, viewer: forwarder.localUrl },
       "baton is streaming to the team server",
     );
-    return forwarder.close;
+    const unregister = register(forwarder.localUrl, logger);
+    return async () => {
+      unregister();
+      await forwarder.close();
+    };
   }
   const daemon = await startDaemon(config, logger);
+  const unregister = register(daemon.url, logger);
   logger.info(
     {
       viewer: `${daemon.url}/`,
@@ -620,5 +626,18 @@ async function startCommand(
     },
     `baton is running: open ${daemon.url}/`,
   );
-  return daemon.close;
+  return async () => {
+    unregister();
+    await daemon.close();
+  };
+}
+
+/** Registration is best effort: Baton runs without the agentlink registry. */
+function register(url: string, logger: Logger): () => void {
+  try {
+    return registerBaton(url.replace(/\/+$/, ""));
+  } catch (err) {
+    logger.warn({ err }, "baton could not write the agentlink registry");
+    return () => {};
+  }
 }

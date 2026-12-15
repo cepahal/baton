@@ -16,6 +16,10 @@ namespace BatonDesktop {
         readonly WebView2 view = new WebView2();
         readonly Label status = new Label();
         readonly Uri origin;
+        // The opening animation plays from the built web app while the daemon starts.
+        const string LoaderHost = "baton-app.local";
+        bool pageReady, daemonReady;
+        string failure;
 
         public Window() {
             int port;
@@ -46,36 +50,55 @@ namespace BatonDesktop {
               catch (TaskCanceledException) { return false; }
         }
 
-        async Task Open() {
-            try {
-                using (var client = new HttpClient(new HttpClientHandler { UseProxy = false })) {
-                    client.Timeout = TimeSpan.FromSeconds(2);
-                    if (!await Ready(client)) {
-                        var entry = Path.Combine(root, "packages", "daemon", "dist", "index.js");
-                        var info = new ProcessStartInfo(Path.Combine(root,"runtime","node.exe"),
-                            "\"" + entry + "\" start --port " + origin.Port);
-                        info.UseShellExecute = false;
-                        info.CreateNoWindow = true;
-                        info.WorkingDirectory = Environment.CurrentDirectory;
-                        using (var process = Process.Start(info)) {
-                            var timer = Stopwatch.StartNew();
-                            while (!await Ready(client)) {
-                                if (timer.Elapsed.TotalSeconds > 35 || process.HasExited)
-                                    throw new InvalidOperationException("Baton could not start its local service. See the logs in %LOCALAPPDATA%\\baton\\logs.");
-                                await Task.Delay(250);
-                            }
-                        }
+        async Task StartDaemon() {
+            using (var client = new HttpClient(new HttpClientHandler { UseProxy = false })) {
+                client.Timeout = TimeSpan.FromSeconds(2);
+                if (await Ready(client)) return;
+                var entry = Path.Combine(root, "packages", "daemon", "dist", "index.js");
+                var info = new ProcessStartInfo(Path.Combine(root,"runtime","node.exe"),
+                    "\"" + entry + "\" start --port " + origin.Port);
+                info.UseShellExecute = false;
+                info.CreateNoWindow = true;
+                info.WorkingDirectory = Environment.CurrentDirectory;
+                using (var process = Process.Start(info)) {
+                    var timer = Stopwatch.StartNew();
+                    while (!await Ready(client)) {
+                        if (timer.Elapsed.TotalSeconds > 35 || process.HasExited)
+                            throw new InvalidOperationException("Baton could not start its local service. See the logs in %LOCALAPPDATA%\\baton\\logs.");
+                        await Task.Delay(250);
                     }
                 }
+            }
+        }
+
+        void Post(object message) {
+            view.CoreWebView2.PostWebMessageAsString(new JavaScriptSerializer().Serialize(message));
+        }
+
+        /** Tells the opening page how loading went, once both it and the daemon are ready. */
+        void Announce() {
+            if (!pageReady) return;
+            if (failure != null) Post(new { type = "baton:error", message = failure });
+            else if (daemonReady) Post(new { type = "baton:loaded" });
+        }
+
+        async Task Open() {
+            try {
                 var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Baton","Desktop");
                 var env = await CoreWebView2Environment.CreateAsync(null,data);
-                view.DefaultBackgroundColor = BackColor;
+                view.DefaultBackgroundColor = Color.Black;
                 view.Dock = DockStyle.Fill;
                 Controls.Add(view);
                 await view.EnsureCoreWebView2Async(env);
+                var web = Path.Combine(root, "apps", "web", "dist");
+                var loader = File.Exists(Path.Combine(web, "opening.html"));
+                if (loader)
+                    view.CoreWebView2.SetVirtualHostNameToFolderMapping(LoaderHost, web, CoreWebView2HostResourceAccessKind.Allow);
                 view.CoreWebView2.NavigationStarting += (sender,e) => {
                     Uri next;
-                    if (!Uri.TryCreate(e.Uri,UriKind.Absolute,out next) || next.GetLeftPart(UriPartial.Authority) != origin.GetLeftPart(UriPartial.Authority)) e.Cancel = true;
+                    if (!Uri.TryCreate(e.Uri,UriKind.Absolute,out next)) { e.Cancel = true; return; }
+                    var authority = next.GetLeftPart(UriPartial.Authority);
+                    if (authority != origin.GetLeftPart(UriPartial.Authority) && authority != "https://" + LoaderHost) e.Cancel = true;
                 };
                 view.CoreWebView2.WebMessageReceived += (sender,e) => {
                     try {
@@ -86,6 +109,8 @@ namespace BatonDesktop {
                         var type = message.TryGetValue("type", out field) ? field as string : null;
                         // Echoed back so each picker in the page only takes its own answer.
                         var purpose = message.TryGetValue("purpose", out field) ? field as string : null;
+                        if (type == "opening-ready") { pageReady = true; Announce(); return; }
+                        if (type == "opening-done") { view.Source = origin; return; }
                         if (type == "pick-files") {
                             using (var dlg = new OpenFileDialog { Multiselect = true }) {
                                 if (dlg.ShowDialog(this) == DialogResult.OK && dlg.FileNames.Length > 0) {
@@ -118,8 +143,16 @@ namespace BatonDesktop {
                         // Ignore malformed or unopenable path messages.
                     }
                 };
-                view.Source = new Uri(origin,"?launch");
                 view.BringToFront();
+                if (!loader) {
+                    await StartDaemon();
+                    view.Source = new Uri(origin,"?launch");
+                    return;
+                }
+                view.Source = new Uri("https://" + LoaderHost + "/opening.html");
+                try { await StartDaemon(); daemonReady = true; }
+                catch (Exception e) { failure = e.Message; }
+                Announce();
             } catch (Exception e) {
                 status.BringToFront();
                 status.Text = "Baton could not open.\n\n" + e.Message;

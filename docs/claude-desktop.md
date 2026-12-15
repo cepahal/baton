@@ -19,49 +19,24 @@ Baton's standalone browser viewer and its WebSocket connection are also availabl
    interface, JavaScript, styles, and images. It can be built independently of
    the regular browser viewer.
 
-2. From the Santaro checkout, run:
-
-   ```powershell
-   cargo build --release
-   ```
-
-   Santaro reads the HTML bundle at launch. The default path assumes the Baton
-   checkout is named `baton` and sits next to Santaro. For another layout, point
-   `BATON_MCP_APP_HTML` at the built HTML file in the Claude Desktop MCP server
-   environment.
+2. Run `pnpm baton start` once. The daemon registers itself in the
+   [agentlink registry](agentlink.md) with its port, how to start it, and the
+   path of the MCP App bundle. Santaro, installed separately, reads that entry:
+   no sibling checkouts or paths to configure.
 
 3. Opening Baton starts the local daemon in the background if it is absent.
-   It reuses a daemon listening on the configured local port. A normal Claude
-   Desktop session uses the existing builds. Rebuild after changing the code.
+   It reuses a daemon listening on the registered port. Rebuild after changing
+   the code.
 
    To auto-start a team-connected daemon, set `BATON_AUTOSTART_ARGS` in the
    Santaro MCP server environment to a JSON array such as
    `["--server","wss://your-team.example","--name","your-daemon-name"]`, and
    supply your existing `BATON_TOKEN` through the MCP server environment.
-   Rebuild and restart the team hub so it can serve the MCP snapshot.
 
-4. Point the `santaro` entry in Claude Desktop's MCP configuration at the
-   rebuilt executable. With sibling checkouts on the default port, the
-   `env` entries below can be omitted. Use the same port in Santaro and Baton
-   if you run a daemon separately on a different port. Set `BATON_NODE` to an
-   absolute Node.js executable path if Claude cannot find Node.js on its PATH.
-   If the daemon entry is outside the sibling Baton checkout, set
-   `BATON_DAEMON_ENTRY` to its built `packages/daemon/dist/index.js`. Set
-   `BATON_AUTOSTART` to `0` to manage the daemon yourself.
-
-   ```json
-   {
-     "mcpServers": {
-       "santaro": {
-         "command": "C:\\path\\to\\Santaro\\target\\release\\santaro-router.exe",
-         "env": {
-           "BATON_MCP_APP_HTML": "C:\\path\\to\\baton\\apps\\web\\dist-mcp\\index.html",
-           "BATON_PORT": "7777"
-         }
-       }
-     }
-   }
-   ```
+4. Add Santaro to Claude Desktop as its own README describes. Overrides, all
+   optional: `BATON_PORT`, `BATON_MCP_APP_HTML` (the built HTML file),
+   `BATON_DAEMON_ENTRY` plus `BATON_NODE` (a daemon outside the registry), and
+   `BATON_AUTOSTART=0` to manage the daemon yourself.
 
 5. Restart Claude Desktop. In a chat, choose Santaro's **open_baton** prompt
    from the **+** menu and submit it. You can also ask Claude to call

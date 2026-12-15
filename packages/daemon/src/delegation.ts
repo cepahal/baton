@@ -1,10 +1,9 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { BatonEvent } from "@baton/core";
 import { z } from "zod";
+import { type AgentCommand, agentlinkHome, readService } from "./agentlink.js";
 import { isDirectLoopback } from "./auth.js";
 import type { Run } from "./conversation-store.js";
 import type { BatonApp } from "./handoff-routes.js";
@@ -25,6 +24,26 @@ const Turn = z.object({
   effort: z.enum(["low", "medium", "high"]).default("medium"),
 });
 
+/**
+ * How to launch Santaro's MCP server: SANTARO_BINARY (and SANTARO_CONFIG) when
+ * set, else the command Santaro registered in the agentlink registry.
+ */
+export function santaroServer(
+  env: NodeJS.ProcessEnv = process.env,
+  home = agentlinkHome(),
+): AgentCommand | undefined {
+  if (env.SANTARO_BINARY) {
+    if (!existsSync(env.SANTARO_BINARY)) return undefined;
+    return {
+      command: env.SANTARO_BINARY,
+      args: [],
+      env: env.SANTARO_CONFIG ? { SANTARO_CONFIG: env.SANTARO_CONFIG } : {},
+    };
+  }
+  const registered = readService("santaro", home)?.mcp;
+  return registered && existsSync(registered.command) ? registered : undefined;
+}
+
 export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
   const store = catalog.conversations;
   const controller = new AbortController();
@@ -33,22 +52,6 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
     controller.abort();
     await Promise.allSettled(active);
   });
-  const routerDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../Santaro");
-  const packagedRouter = resolve(
-    dirname(fileURLToPath(import.meta.url)),
-    "../../../runtime/santaro-router.exe",
-  );
-  const binary =
-    process.env.SANTARO_BINARY ??
-    (existsSync(packagedRouter)
-      ? packagedRouter
-      : join(
-          routerDir,
-          "target",
-          "release",
-          process.platform === "win32" ? "santaro-router.exe" : "santaro-router",
-        ));
-  const config = process.env.SANTARO_CONFIG ?? join(routerDir, "config.toml");
   const vault = new ReferenceVault(
     store.directory ? `${store.directory.replace(/\.conversations$/, "")}.vault.json` : undefined,
   );
@@ -86,9 +89,11 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
     ].map((name) => `mcp__santaro__${name}`);
     if (reference.graph) tools.push(...KEEGAN_TOOLS);
     const instructions = orchestratorInstructions(run, reference);
+    const router = santaroServer();
+    if (!router) throw new Error("Santaro is not installed or has not registered yet.");
     const mcp = {
       mcpServers: {
-        santaro: { command: binary, env: existsSync(config) ? { SANTARO_CONFIG: config } : {} },
+        santaro: { command: router.command, args: router.args, env: router.env },
         ...(reference.graph ? { [KEEGAN_SERVER]: reference.graph } : {}),
       },
     };
@@ -184,10 +189,11 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
     const body = Turn.safeParse(req.body);
     if (!body.success)
       return reply.code(400).send({ error: "Invalid delegation message or settings." });
-    if (!existsSync(binary))
-      return reply
-        .code(503)
-        .send({ error: "Santaro router is missing. Set SANTARO_BINARY to its executable." });
+    if (!santaroServer())
+      return reply.code(503).send({
+        error:
+          "Santaro router is missing. Install Santaro and start it once so it registers, or set SANTARO_BINARY.",
+      });
     const { session, message, model, effort } = body.data;
     const run: Run | undefined = session
       ? store.records.get(session)?.run

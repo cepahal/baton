@@ -195,3 +195,12 @@ pnpm test:e2e     # Docker + Playwright: the viewer end to end
 ## Claude Desktop
 
 Use Baton inside Claude Desktop through the [Santaro MCP App](docs/claude-desktop.md).
+
+## Santaro and Keegan
+
+Baton works on its own. [Santaro](https://github.com/cepahal/santaro) (a router
+that delegates tasks across Claude Code, Codex and others) and
+[Keegan](https://github.com/cepahal/keegan) (an Obsidian second brain with code
+graphs for coding agents) are separate downloads. Install either and Baton
+connects to it automatically through the [agentlink registry](docs/agentlink.md);
+no shared folders or paths to configure. Works on macOS, Windows and Linux.
