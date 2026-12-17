@@ -51,4 +51,41 @@ describe("orchestrator launch plans", () => {
       ),
     ).toEqual({ reply: "Recovered answer." });
   });
+
+  it("launches Antigravity with configured model effort and conversation", () => {
+    const choice = buildAgentChoices(["agy"])[0];
+    if (!choice) throw new Error("Antigravity should appear in this deterministic catalog.");
+    const plan = buildLaunchPlan({
+      run: {
+        id: "00000000-0000-4000-8000-000000000002",
+        title: "Proof review",
+        cwd: "C:/repo",
+        agent: "antigravity",
+        model: "default",
+        effort: "max",
+        selectedAgents: [choice.id],
+        externalSessionId: "agy-conversation",
+        state: "ready",
+        resumed: true,
+      },
+      choice,
+      router,
+      instructions: "Check the result by differentiation.",
+      message: "Solve y' = 2x.",
+      command: "agy",
+      files: { result: "unused.txt", config: "unused.json", prompt: "unused.md" },
+    });
+
+    expect(plan.args).toEqual([
+      "-p",
+      "--output-format",
+      "text",
+      "--effort",
+      "max",
+      "--conversation",
+      "agy-conversation",
+    ]);
+    expect(plan.input).toContain("Use the Santaro MCP server");
+    expect(plan.input).toContain("Solve y' = 2x.");
+  });
 });

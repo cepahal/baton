@@ -30,10 +30,16 @@ describe("agentlink registry", () => {
 
   it("registers Baton and clears its live endpoint on shutdown", () => {
     const dir = home();
-    const unregister = registerBaton("http://127.0.0.1:7777", dir);
+    const mcpApp = join(dir, "mcp-app.html");
+    writeFileSync(mcpApp, "<html />");
+    const unregister = registerBaton("http://127.0.0.1:7777", dir, {
+      BATON_MCP_APP_HTML: mcpApp,
+    });
     const entry = readService("baton", dir);
     expect(entry?.http?.url).toBe("http://127.0.0.1:7777");
     expect(entry?.launch?.args.at(-1)).toBe("start");
+    expect(entry?.info?.mcpAppHtml).toBe(mcpApp);
+    expect(entry?.info?.viewer).toBe("http://127.0.0.1:7777/");
     unregister();
     expect(readService("baton", dir)?.http).toBeNull();
     expect(readService("baton", dir)?.launch).toBeTruthy();

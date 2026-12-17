@@ -1,6 +1,11 @@
 import type { AgentChoiceData } from "@baton/core";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { hasDesktopBridge, postPickRequest, subscribePicked } from "../lib/picker.js";
+import {
+  insideSubmenuSafePolygon,
+  type PointerPoint,
+  type PointerRect,
+} from "../lib/safe-polygon.js";
 import { AgentCheckboxes } from "./AgentSelection.js";
 
 /** A "+" button that adds files or a folder to the message, like Claude's composer. */
@@ -18,9 +23,73 @@ export function AttachButton({
   onToggleAgent?(id: string, checked: boolean): void;
 }) {
   const [open, setOpen] = useState(false);
+  const [agentsOpen, setAgentsOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const agentTrigger = useRef<HTMLButtonElement>(null);
+  const agentPanel = useRef<HTMLFieldSetElement>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const closeOrigin = useRef<PointerPoint | undefined>(undefined);
+  const lastPointer = useRef<PointerPoint | undefined>(undefined);
+  const graceTarget = useRef<"trigger" | "panel">("panel");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+
+  const clearAgentClose = useCallback(() => {
+    if (closeTimer.current !== undefined) clearTimeout(closeTimer.current);
+    closeTimer.current = undefined;
+  }, []);
+  const pointInRect = useCallback((point: PointerPoint, rect: PointerRect | undefined) => {
+    return (
+      !!rect &&
+      point.x >= rect.left &&
+      point.x <= rect.right &&
+      point.y >= rect.top &&
+      point.y <= rect.bottom
+    );
+  }, []);
+  const elementRect = useCallback((element: HTMLElement | null): PointerRect | undefined => {
+    if (!element) return undefined;
+    const rect = element.getBoundingClientRect();
+    return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+  }, []);
+  const shouldKeepAgentsOpen = useCallback(
+    (point: PointerPoint) => {
+      const triggerRect = elementRect(agentTrigger.current);
+      const panelRect = elementRect(agentPanel.current);
+      if (pointInRect(point, triggerRect) || pointInRect(point, panelRect)) return true;
+      const target = graceTarget.current === "panel" ? panelRect : triggerRect;
+      return (
+        !!target &&
+        !!closeOrigin.current &&
+        insideSubmenuSafePolygon(point, closeOrigin.current, target)
+      );
+    },
+    [elementRect, pointInRect],
+  );
+  const scheduleAgentClose = useCallback(
+    (point: PointerPoint, target: "trigger" | "panel") => {
+      closeOrigin.current = point;
+      lastPointer.current = point;
+      graceTarget.current = target;
+      clearAgentClose();
+      closeTimer.current = setTimeout(() => {
+        closeTimer.current = undefined;
+        const last = lastPointer.current;
+        if (!last || !shouldKeepAgentsOpen(last)) setAgentsOpen(false);
+      }, 250);
+    },
+    [clearAgentClose, shouldKeepAgentsOpen],
+  );
+  const enterAgentMenu = useCallback(
+    (point?: PointerPoint) => {
+      clearAgentClose();
+      closeOrigin.current = point;
+      graceTarget.current = "panel";
+      if (point) lastPointer.current = point;
+      setAgentsOpen(true);
+    },
+    [clearAgentClose],
+  );
 
   useEffect(
     () =>
@@ -30,7 +99,11 @@ export function AttachButton({
     [onAddPaths],
   );
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      clearAgentClose();
+      closeOrigin.current = undefined;
+      return;
+    }
     const close = (event: PointerEvent | KeyboardEvent) => {
       if (
         event instanceof KeyboardEvent
@@ -38,6 +111,7 @@ export function AttachButton({
           : !root.current?.contains(event.target as Node)
       ) {
         setOpen(false);
+        setAgentsOpen(false);
       }
     };
     document.addEventListener("pointerdown", close);
@@ -46,10 +120,38 @@ export function AttachButton({
       document.removeEventListener("pointerdown", close);
       document.removeEventListener("keydown", close);
     };
-  }, [open]);
+  }, [clearAgentClose, open]);
+
+  useEffect(() => {
+    if (!open || !agentsOpen) {
+      clearAgentClose();
+      closeOrigin.current = undefined;
+      return;
+    }
+    const move = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      const point = { x: event.clientX, y: event.clientY };
+      lastPointer.current = point;
+      if (shouldKeepAgentsOpen(point)) {
+        clearAgentClose();
+      } else if (closeTimer.current === undefined) {
+        closeTimer.current = setTimeout(() => {
+          closeTimer.current = undefined;
+          const last = lastPointer.current;
+          if (!last || !shouldKeepAgentsOpen(last)) setAgentsOpen(false);
+        }, 250);
+      }
+    };
+    document.addEventListener("pointermove", move);
+    return () => document.removeEventListener("pointermove", move);
+  }, [agentsOpen, clearAgentClose, open, shouldKeepAgentsOpen]);
+
+  useEffect(() => () => clearAgentClose(), [clearAgentClose]);
 
   function pick(kind: "files" | "folder") {
+    clearAgentClose();
     setOpen(false);
+    setAgentsOpen(false);
     if (hasDesktopBridge() && postPickRequest(kind)) return;
     (kind === "files" ? fileInputRef : folderInputRef).current?.click();
   }
@@ -64,7 +166,10 @@ export function AttachButton({
         aria-expanded={open}
         title="Add files or a folder"
         disabled={disabled}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          setOpen((value) => !value);
+          setAgentsOpen(false);
+        }}
       >
         <svg viewBox="0 0 16 16" aria-hidden="true">
           <path d="M8 3v10M3 8h10" />
@@ -73,11 +178,32 @@ export function AttachButton({
       {open && (
         <div className="attach-menu" role="menu">
           <div className="attach-submenu">
-            <button type="button" role="menuitem" aria-haspopup="menu">
+            <button
+              ref={agentTrigger}
+              type="button"
+              role="menuitem"
+              aria-haspopup="menu"
+              aria-expanded={agentsOpen}
+              onPointerEnter={(event) => enterAgentMenu({ x: event.clientX, y: event.clientY })}
+              onPointerLeave={(event) =>
+                scheduleAgentClose({ x: event.clientX, y: event.clientY }, "panel")
+              }
+              onFocus={() => enterAgentMenu()}
+              onClick={() => setAgentsOpen(true)}
+            >
               <span>Select agents</span>
               <span aria-hidden>›</span>
             </button>
-            <fieldset className="attach-agent-menu" aria-label="Select agents">
+            <fieldset
+              ref={agentPanel}
+              className="attach-agent-menu"
+              aria-label="Select agents"
+              data-open={agentsOpen}
+              onPointerEnter={(event) => enterAgentMenu({ x: event.clientX, y: event.clientY })}
+              onPointerLeave={(event) =>
+                scheduleAgentClose({ x: event.clientX, y: event.clientY }, "trigger")
+              }
+            >
               <AgentCheckboxes
                 choices={agentChoices}
                 selected={selectedAgents}

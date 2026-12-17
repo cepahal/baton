@@ -8,7 +8,9 @@ const Conversation = z.object({
   id: z.uuid(),
   title: z.string(),
   /** Defaults keep existing Sonnet/Opus conversation files readable. */
-  agent: z.enum(["claude-code", "codex", "cursor", "amp", "opencode"]).default("claude-code"),
+  agent: z
+    .enum(["claude-code", "codex", "cursor", "amp", "opencode", "antigravity"])
+    .default("claude-code"),
   model: z.string().default("sonnet"),
   effort: z.string().default("medium"),
   selectedAgents: z.array(z.string()).default([]),

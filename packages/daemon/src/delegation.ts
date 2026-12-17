@@ -29,7 +29,9 @@ import {
 const Turn = z.object({
   message: z.string().trim().min(1).max(32000),
   session: z.uuid().optional(),
-  agent: z.enum(["claude-code", "codex", "cursor", "amp", "opencode"]).default("claude-code"),
+  agent: z
+    .enum(["claude-code", "codex", "cursor", "amp", "opencode", "antigravity"])
+    .default("claude-code"),
   model: z.string().max(256).default("sonnet"),
   effort: z.string().max(32).default("medium"),
   selectedAgents: z.array(z.string().max(256)).max(64).optional(),
@@ -73,9 +75,9 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
         ? "codex"
         : run.agent === "cursor"
           ? "cursor"
-          : run.agent === "amp"
+          : run.agent === "antigravity"
             ? "agy"
-            : run.agent === "opencode"
+            : run.agent === "opencode" || run.agent === "amp"
               ? "local"
               : "claude-code";
     const event: BatonEvent = {
@@ -312,8 +314,9 @@ export function orchestratorInstructions(
       "claude-code": "claude",
       codex: "codex",
       cursor: "cursor",
-      amp: "agy",
+      amp: "amp",
       opencode: "opencode",
+      antigravity: "agy",
     }[choice.backend];
     return `- ${choice.label} (preferred_model="${preferredModel}"${choice.model ? `, model="${choice.model}"` : ""}; effort: ${choice.efforts.join(", ")})${choice.local ? " [local]" : ""}`;
   });

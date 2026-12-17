@@ -14,7 +14,8 @@ import type { App as McpApp } from "@modelcontextprotocol/ext-apps/app-with-deps
 import { z } from "zod";
 import type { SocketFactory } from "./connection.js";
 
-export const embedded = typeof window !== "undefined" && window.parent !== window;
+const mcpAppBuild = import.meta.env.MODE === "mcp-app";
+export const embedded = typeof window !== "undefined" && (window.parent !== window || mcpAppBuild);
 
 const Snapshot = EventsResponse.extend({
   sessions: z.array(SessionInfo),

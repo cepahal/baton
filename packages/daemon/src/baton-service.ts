@@ -10,8 +10,14 @@ const here = dirname(fileURLToPath(import.meta.url));
  * Baton sidebar and start the daemon when it is not running. Returns a function
  * that clears the live parts (pid, endpoint) again on shutdown.
  */
-export function registerBaton(url: string, home?: string): () => void {
-  const html = resolve(here, "../../../apps/web/dist-mcp/index.html");
+export function registerBaton(
+  url: string,
+  home?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): () => void {
+  const html = env.BATON_MCP_APP_HTML
+    ? resolve(env.BATON_MCP_APP_HTML)
+    : resolve(here, "../../../apps/web/dist-mcp/index.html");
   const entry = resolve(here, "index.js");
   writeService(
     {

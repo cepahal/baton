@@ -174,6 +174,20 @@ export function buildLaunchPlan(options: {
     };
   }
 
+  if (choice.backend === "antigravity") {
+    const args = ["-p", "--output-format", "text"];
+    if (choice.model) args.push("--model", choice.model);
+    if (run.effort !== "default") args.push("--effort", run.effort);
+    if (run.externalSessionId) args.push("--conversation", run.externalSessionId);
+    return {
+      command,
+      args,
+      env,
+      input: `${prompt}\n\nUse the Santaro MCP server configured for this Antigravity CLI.`,
+      files: [],
+    };
+  }
+
   const args = [
     "-p",
     "--output-format",

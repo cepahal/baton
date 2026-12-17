@@ -2,7 +2,12 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { AgentPreferenceStore, buildAgentChoices, commandOnPath } from "../src/agent-catalog.js";
+import {
+  AgentPreferenceStore,
+  agentCommand,
+  buildAgentChoices,
+  commandOnPath,
+} from "../src/agent-catalog.js";
 
 describe("installed agent catalog", () => {
   it("detects a CLI from PATH without invoking it", () => {
@@ -41,6 +46,17 @@ describe("installed agent catalog", () => {
     expect(choices.find((choice) => choice.id === "codex:default")?.efforts).toContain("xhigh");
     expect(choices.at(-1)).toMatchObject({ local: true, canOrchestrate: true });
     expect(buildAgentChoices(["codex"]).map((choice) => choice.id)).toEqual(["codex:default"]);
+    const antigravity = buildAgentChoices(["agy"])[0];
+    expect(antigravity).toMatchObject({
+      id: "antigravity:default",
+      backend: "antigravity",
+      canOrchestrate: true,
+    });
+    expect(antigravity?.efforts).toContain("xhigh");
+    expect(antigravity?.efforts).toContain("max");
+    expect(agentCommand("antigravity", { BATON_ANTIGRAVITY_BINARY: "custom-agy" })).toBe(
+      "custom-agy",
+    );
     expect(buildAgentChoices(["ollama"], ["qwen3.5:4b"])[0]).toMatchObject({
       id: "ollama:qwen3.5:4b",
       local: true,

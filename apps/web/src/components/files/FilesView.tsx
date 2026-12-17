@@ -115,10 +115,6 @@ export function FilesView({
             recently crawled
           </li>
           <li>
-            <i className="line is-spider" />
-            spider legs reach nearby files
-          </li>
-          <li>
             <i className="dot is-note" />
             Keegan note
           </li>

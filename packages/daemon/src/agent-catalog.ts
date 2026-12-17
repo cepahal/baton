@@ -21,6 +21,7 @@ const CLAUDE_EFFORTS: Record<string, string[]> = {
 };
 const CODEX_EFFORTS = ["minimal", "low", "medium", "high", "xhigh"];
 const OPENCODE_EFFORTS = ["default", "low", "medium", "high", "xhigh", "max"];
+const ANTIGRAVITY_EFFORTS = ["default", "low", "medium", "high", "xhigh", "max"];
 
 /**
  * Checks PATH without invoking a shell. The optional inputs make discovery
@@ -78,6 +79,16 @@ export function buildAgentChoices(
       local: false,
       canOrchestrate: true,
       efforts: CODEX_EFFORTS,
+    });
+  }
+  if (has("agy")) {
+    choices.push({
+      id: "antigravity:default",
+      backend: "antigravity",
+      label: "Antigravity · configured model",
+      local: false,
+      canOrchestrate: true,
+      efforts: ANTIGRAVITY_EFFORTS,
     });
   }
   if (has("agent") || has("cursor-agent")) {
@@ -145,9 +156,19 @@ function installedCommands(env: NodeJS.ProcessEnv): string[] {
     agent: env.BATON_CURSOR_BINARY,
     amp: env.BATON_AMP_BINARY,
     opencode: env.BATON_OPENCODE_BINARY,
+    agy: env.BATON_ANTIGRAVITY_BINARY,
     ollama: env.BATON_OLLAMA_BINARY,
   };
-  const candidates = ["claude", "codex", "agent", "cursor-agent", "amp", "opencode", "ollama"];
+  const candidates = [
+    "claude",
+    "codex",
+    "agy",
+    "agent",
+    "cursor-agent",
+    "amp",
+    "opencode",
+    "ollama",
+  ];
   return candidates.filter((command) => {
     const override = overrides[command];
     return (
@@ -189,6 +210,7 @@ export function availableAgentChoices(
     env.BATON_CURSOR_BINARY ?? "",
     env.BATON_AMP_BINARY ?? "",
     env.BATON_OPENCODE_BINARY ?? "",
+    env.BATON_ANTIGRAVITY_BINARY ?? "",
     env.BATON_OLLAMA_BINARY ?? "",
   ].join("\0");
   if (cached && cached.key === key && now - cached.at < 30_000) return cached.choices;
@@ -293,6 +315,8 @@ export function agentCommand(
       return env.BATON_AMP_BINARY ?? "amp";
     case "opencode":
       return env.BATON_OPENCODE_BINARY ?? "opencode";
+    case "antigravity":
+      return env.BATON_ANTIGRAVITY_BINARY ?? "agy";
   }
 }
 

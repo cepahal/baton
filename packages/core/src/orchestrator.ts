@@ -1,7 +1,14 @@
 import { z } from "zod";
 
 /** Coding agents Baton can run as an orchestrator or make available for delegation. */
-export const OrchestratorBackend = z.enum(["claude-code", "codex", "cursor", "amp", "opencode"]);
+export const OrchestratorBackend = z.enum([
+  "claude-code",
+  "codex",
+  "cursor",
+  "amp",
+  "opencode",
+  "antigravity",
+]);
 export type OrchestratorBackend = z.infer<typeof OrchestratorBackend>;
 
 export const AgentChoice = z.object({

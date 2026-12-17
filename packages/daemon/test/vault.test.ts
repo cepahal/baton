@@ -85,7 +85,7 @@ describe("orchestrator instructions", () => {
   });
 
   it("gives the local router a neutral roster, Haiku delegation, and exact reload checks", () => {
-    const choices = buildAgentChoices(["claude", "codex", "opencode"], ["qwen3.5:4b"]);
+    const choices = buildAgentChoices(["claude", "codex", "agy", "opencode"], ["qwen3.5:4b"]);
     const codex = choices.find((choice) => choice.id === "codex:default");
     if (!codex) throw new Error("Codex should appear in this deterministic catalog.");
     const text = orchestratorInstructions(
@@ -97,6 +97,8 @@ describe("orchestrator instructions", () => {
     expect(text).toContain('preferred_model="claude", model="haiku"');
     expect(text).toContain("Do not favor the current orchestrator or its provider");
     expect(text).toContain('preferred_model="opencode"');
+    expect(text).toContain('preferred_model="agy"');
+    expect(text).toContain("suggest the best selected agent");
     expect(text).toContain("exact substitution/differentiation");
     expect(text).toContain("arbitrary-precision integer arithmetic");
     expect(text).toContain("starting a fresh run_local task");
