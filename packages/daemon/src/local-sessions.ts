@@ -6,6 +6,7 @@ import {
   type SessionInfo,
 } from "@baton/core";
 import type { Logger } from "pino";
+import { AgentPreferenceStore } from "./agent-catalog.js";
 import { CanvasStore } from "./canvas-store.js";
 import { ConversationStore } from "./conversation-store.js";
 import { MemoryEventLog } from "./event-log.js";
@@ -18,6 +19,7 @@ import type { EventSink, PublishOptions } from "./sink.js";
 
 export class LocalSessions implements EventSink {
   readonly conversations: ConversationStore;
+  readonly agentPreferences: AgentPreferenceStore;
   readonly notes: NoteStore;
   readonly #catalog: Hub;
   readonly #published: CanvasStore;
@@ -39,6 +41,7 @@ export class LocalSessions implements EventSink {
     this.#published = new CanvasStore({ logger, ...(file ? { file } : {}) });
     this.#publisher = publisher;
     this.conversations = new ConversationStore(file && `${file}.conversations`);
+    this.agentPreferences = new AgentPreferenceStore(file && `${file}.agent-preferences.json`);
     for (const saved of this.conversations.records.values()) this.observe(saved.events);
     this.notes = new NoteStore({ logger, ...(file ? { file: `${file}.notes.json` } : {}) });
   }
@@ -82,7 +85,7 @@ export class LocalSessions implements EventSink {
       sessions.push(
         this.#catalog.session(id) ?? {
           sessionId: id,
-          agent: "claude-code",
+          agent: latest.agent,
           projectPath: run.cwd,
           projectName: run.title,
           lastActivity: latest.ts,

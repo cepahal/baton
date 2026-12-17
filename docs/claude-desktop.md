@@ -12,12 +12,10 @@ Baton's standalone browser viewer and its WebSocket connection are also availabl
    ```powershell
    pnpm install
    pnpm build
-   pnpm build:mcp-app
    ```
 
-   The MCP build produces `apps/web/dist-mcp/index.html`. The file includes the
-   interface, JavaScript, styles, and images. It can be built independently of
-   the regular browser viewer.
+   The regular build also produces `apps/web/dist-mcp/index.html` for MCP hosts.
+   The file includes the interface, JavaScript, styles, and images.
 
 2. Run `pnpm baton start` once. The daemon registers itself in the
    [agentlink registry](agentlink.md) with its port, how to start it, and the
@@ -41,8 +39,10 @@ Baton's standalone browser viewer and its WebSocket connection are also availabl
 5. Restart Claude Desktop. In a chat, choose Santaro's **open_baton** prompt
    from the **+** menu and submit it. You can also ask Claude to call
    `open_baton` directly. The prompt asks Claude to invoke the launcher tool.
-   Santaro requests the side panel automatically. Claude reports both the side
-   panel and full screen as fullscreen, so Baton switches layouts by width.
+   Santaro requests the side panel automatically. That chat remains the
+   orchestrator; the Baton panel has agent-selection controls and no prompt
+   composer. Claude reports both the side panel and full screen as fullscreen,
+   so Baton switches layouts by width.
    **Expand** requests fullscreen and opens the canvas. If Claude keeps the app
    in its side panel, you can use Claude's own controls to enlarge it.
    Side-panel availability depends on your Claude experience.
@@ -50,9 +50,9 @@ Baton's standalone browser viewer and its WebSocket connection are also availabl
 
 ## Read the My Sessions canvas
 
-- New Santaro dispatches appear under their Claude orchestrator. The domain tag
-  uses the declared work area when present and Baton’s file and project signals
-  otherwise. Open a card for its attempt history and output.
+- New Santaro dispatches appear under their selected orchestrator. The domain
+  tag uses the declared work area when present and Baton’s file and project
+  signals otherwise. Open a card for its attempt history and output.
 - An arrow from the orchestrator shows delegation. Lines between runs show
   declared dependencies, accepted handoffs, or files both runs changed.
   Earlier runs can appear without an orchestrator link if they were recorded

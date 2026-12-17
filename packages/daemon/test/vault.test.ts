@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { buildAgentChoices } from "../src/agent-catalog.js";
 import { writeService } from "../src/agentlink.js";
 import { orchestratorInstructions } from "../src/delegation.js";
 import { findKeegan, projectNames, ReferenceVault, vaultInstructions } from "../src/vault.js";
@@ -81,5 +82,23 @@ describe("orchestrator instructions", () => {
     ])
       expect(text).toContain(phrase);
     expect(text).not.toContain("reference vault");
+  });
+
+  it("gives the local router a neutral roster, Haiku delegation, and exact reload checks", () => {
+    const choices = buildAgentChoices(["claude", "codex", "opencode"], ["qwen3.5:4b"]);
+    const codex = choices.find((choice) => choice.id === "codex:default");
+    if (!codex) throw new Error("Codex should appear in this deterministic catalog.");
+    const text = orchestratorInstructions(
+      { id: "00000000-0000-4000-8000-000000000000", cwd: "C:\\repo" },
+      { source: "none", projects: [] },
+      { orchestrator: codex, availableAgents: choices },
+    );
+    expect(text).toContain("Claude Code · Haiku");
+    expect(text).toContain('preferred_model="claude", model="haiku"');
+    expect(text).toContain("Do not favor the current orchestrator or its provider");
+    expect(text).toContain('preferred_model="opencode"');
+    expect(text).toContain("exact substitution/differentiation");
+    expect(text).toContain("arbitrary-precision integer arithmetic");
+    expect(text).toContain("starting a fresh run_local task");
   });
 });

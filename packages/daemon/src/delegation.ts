@@ -1,13 +1,22 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { BatonEvent } from "@baton/core";
+import { type AgentChoiceData, AgentSelectionUpdate } from "@baton/core";
 import { z } from "zod";
+import { agentCommand, availableAgentChoices } from "./agent-catalog.js";
 import { type AgentCommand, agentlinkHome, readService } from "./agentlink.js";
 import { isDirectLoopback } from "./auth.js";
 import type { Run } from "./conversation-store.js";
 import type { BatonApp } from "./handoff-routes.js";
 import type { LocalSessions } from "./local-sessions.js";
+import {
+  buildLaunchPlan,
+  finalReply,
+  externalSessionId as readExternalSessionId,
+} from "./orchestrator-runner.js";
 import {
   isDirectory,
   KEEGAN_SERVER,
@@ -20,8 +29,10 @@ import {
 const Turn = z.object({
   message: z.string().trim().min(1).max(32000),
   session: z.uuid().optional(),
-  model: z.enum(["sonnet", "opus"]).default("sonnet"),
-  effort: z.enum(["low", "medium", "high"]).default("medium"),
+  agent: z.enum(["claude-code", "codex", "cursor", "amp", "opencode"]).default("claude-code"),
+  model: z.string().max(256).default("sonnet"),
+  effort: z.string().max(32).default("medium"),
+  selectedAgents: z.array(z.string().max(256)).max(64).optional(),
 });
 
 /**
@@ -57,10 +68,20 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
   );
 
   function record(run: Run, kind: BatonEvent["kind"], text: string) {
+    const agent: BatonEvent["agent"] =
+      run.agent === "codex"
+        ? "codex"
+        : run.agent === "cursor"
+          ? "cursor"
+          : run.agent === "amp"
+            ? "agy"
+            : run.agent === "opencode"
+              ? "local"
+              : "claude-code";
     const event: BatonEvent = {
       id: randomUUID(),
       sessionId: `santaro-orchestrator:${run.id}`,
-      agent: "claude-code",
+      agent,
       projectPath: run.cwd,
       seq: Date.now(),
       ts: new Date().toISOString(),
@@ -79,54 +100,52 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
 
   async function execute(run: Run, message: string) {
     const reference = await vault.current();
-    const tools = [
-      "route_task",
-      "wait_for_tasks",
-      "get_task_status",
-      "cancel_task",
-      "get_usage_report",
-      "run_local",
-      "list_claims",
-      "integrate_task",
-    ].map((name) => `mcp__santaro__${name}`);
-    if (reference.graph) tools.push(...KEEGAN_TOOLS);
-    const instructions = orchestratorInstructions(run, reference);
     const router = santaroServer();
     if (!router) throw new Error("Santaro is not installed or has not registered yet.");
-    const mcp = {
-      mcpServers: {
-        santaro: { command: router.command, args: router.args, env: router.env },
-        ...(reference.graph ? { [KEEGAN_SERVER]: reference.graph } : {}),
-      },
-    };
-    const args = [
-      "-p",
-      "--output-format",
-      "json",
-      "--model",
-      run.model,
-      "--effort",
-      run.effort,
-      run.resumed ? "--resume" : "--session-id",
-      run.id,
-      "--strict-mcp-config",
-      "--mcp-config",
-      JSON.stringify(mcp),
-      "--tools",
-      "",
-      "--allowedTools",
-      tools.join(","),
-      "--append-system-prompt",
+    const available = availableAgentChoices();
+    const choice = available.find(
+      (candidate) =>
+        candidate.backend === run.agent && (candidate.model ?? "default") === run.model,
+    );
+    if (!choice?.canOrchestrate) throw new Error("The selected orchestrator is not installed.");
+    const selectedIds = new Set(run.selectedAgents);
+    const selectedChoices = available.filter((candidate) => selectedIds.has(candidate.id));
+    const instructions = orchestratorInstructions(run, reference, {
+      orchestrator: choice,
+      availableAgents: selectedChoices,
+    });
+    const fileBase = join(tmpdir(), `baton-${run.id}-${randomUUID()}`);
+    const plan = buildLaunchPlan({
+      run,
+      choice,
+      router,
       instructions,
+      message: conversationPrompt(run, message, store.records.get(run.id)?.events ?? []),
+      command: agentCommand(run.agent),
+      files: {
+        result: `${fileBase}.txt`,
+        config: `${fileBase}.json`,
+        prompt: `${fileBase}.md`,
+      },
+      ...(reference.graph
+        ? {
+            extraServers: { [KEEGAN_SERVER]: reference.graph },
+            extraAllowedTools: KEEGAN_TOOLS,
+          }
+        : {}),
+    });
+    const temporaryFiles = [
+      ...plan.files.map((file) => file.path),
+      ...(plan.resultFile ? [plan.resultFile] : []),
     ];
     try {
+      for (const file of plan.files) writeFileSync(file.path, file.contents, { mode: 0o600 });
       const output = await new Promise<string>((accept, reject) => {
-        const child = spawn(process.env.BATON_CLAUDE_BINARY ?? "claude", args, {
+        const child = spawn(plan.command, plan.args, {
           cwd: run.cwd,
           windowsHide: true,
           signal: controller.signal,
-          // wait_for_tasks blocks for up to nine minutes by design.
-          env: { ...process.env, MCP_TOOL_TIMEOUT: "660000" },
+          env: plan.env,
         });
         let stdout = "",
           stderr = "";
@@ -136,7 +155,7 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
           stdout += chunk;
           if (stdout.length > 4_000_000) {
             child.kill();
-            reject(new Error("Orchestrator response too large."));
+            reject(new Error("The orchestrator response was too large."));
           }
         });
         child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
@@ -145,20 +164,41 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
         child.once("close", (code) =>
           code === 0
             ? accept(stdout)
-            : reject(new Error(stderr || stdout.slice(-1500) || `Claude exited with code ${code}`)),
+            : reject(
+                new Error(
+                  stderr || stdout.slice(-1500) || `${choice.label} exited with code ${code}`,
+                ),
+              ),
         );
-        child.stdin.end(message);
+        child.stdin.end(plan.input);
       });
-      const reply = z
-        .object({ result: z.string().min(1), is_error: z.boolean().optional() })
-        .parse(JSON.parse(output));
-      if (reply.is_error) throw new Error(reply.result);
+      const outputFile =
+        plan.resultFile && existsSync(plan.resultFile)
+          ? readFileSync(plan.resultFile, "utf8")
+          : undefined;
+      const parsed = finalReply(run.agent, output, outputFile);
+      if (parsed.error) throw new Error(parsed.error);
+      const reply = parsed.reply.trim();
+      if (!reply) throw new Error("The orchestrator returned an empty response.");
+      run.externalSessionId = readExternalSessionId(run.agent, output) ?? run.externalSessionId;
       run.resumed = true;
-      run.state = /^\s*\[INPUT\]/i.test(reply.result) ? "waiting" : "ready";
-      record(run, "reply", reply.result.replace(/^\s*\[INPUT\]\s*/i, ""));
+      run.state = /^\s*\[INPUT\]/i.test(reply) ? "waiting" : "ready";
+      record(run, "reply", reply.replace(/^\s*\[INPUT\]\s*/i, ""));
     } catch (error) {
       run.state = "failed";
-      record(run, "system", error instanceof Error ? error.message : "Could not run Claude.");
+      record(
+        run,
+        "system",
+        error instanceof Error ? error.message : `Could not run ${choice.label}.`,
+      );
+    } finally {
+      for (const file of temporaryFiles) {
+        try {
+          unlinkSync(file);
+        } catch {
+          // The agent may fail before creating its output file.
+        }
+      }
     }
   }
 
@@ -186,6 +226,22 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
     if (!isDirectLoopback(req)) return reply.code(404).send();
     return reply.header("cache-control", "no-store").send({ version: 1, runs: store.list() });
   });
+  app.get("/local/agents", async (req, reply) => {
+    if (!isDirectLoopback(req)) return reply.code(404).send();
+    return reply.header("cache-control", "no-store").send(catalog.agentPreferences.catalog());
+  });
+  app.put("/local/agents", async (req, reply) => {
+    if (!isDirectLoopback(req)) return reply.code(404).send();
+    const input = AgentSelectionUpdate.safeParse(req.body);
+    if (!input.success) return reply.code(400).send({ error: "Invalid agent selection." });
+    try {
+      return reply.send(catalog.agentPreferences.update(input.data));
+    } catch (error) {
+      return reply.code(400).send({
+        error: error instanceof Error ? error.message : "Invalid agent selection.",
+      });
+    }
+  });
   app.post("/local/delegation", async (req, reply) => {
     if (!isDirectLoopback(req)) return reply.code(404).send();
     const body = Turn.safeParse(req.body);
@@ -196,19 +252,42 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
         error:
           "Santaro router is missing. Install Santaro and start it once so it registers, or set SANTARO_BINARY.",
       });
-    const { session, message, model, effort } = body.data;
-    const run: Run | undefined = session
-      ? store.records.get(session)?.run
-      : {
-          id: randomUUID(),
-          cwd: process.cwd(),
-          title: message.slice(0, 80),
-          model,
-          effort,
-          state: "ready",
-          resumed: false,
-        };
-    if (!run) return reply.code(404).send({ error: "This conversation is no longer active." });
+    const { session, message, agent, model, effort, selectedAgents } = body.data;
+    const available = availableAgentChoices();
+    const configured = catalog.agentPreferences.catalog(available);
+    const selected = selectedAgents ?? configured.selected;
+    if (selected.some((id) => !configured.selected.includes(id))) {
+      return reply.code(400).send({ error: "Choose agents from the saved selection." });
+    }
+    let run: Run | undefined;
+    if (session) {
+      run = store.records.get(session)?.run;
+      if (!run) return reply.code(404).send({ error: "This conversation is no longer active." });
+    } else {
+      const choice = available.find(
+        (candidate) => candidate.backend === agent && (candidate.model ?? "default") === model,
+      );
+      if (
+        !choice?.canOrchestrate ||
+        !selected.includes(choice.id) ||
+        !choice.efforts.includes(effort)
+      ) {
+        return reply
+          .code(400)
+          .send({ error: "Choose an installed orchestrator and supported effort." });
+      }
+      run = {
+        id: randomUUID(),
+        cwd: process.cwd(),
+        title: message.slice(0, 80),
+        agent,
+        model,
+        effort,
+        selectedAgents: selected,
+        state: "ready",
+        resumed: false,
+      };
+    }
     if (run.state === "running")
       return reply.code(409).send({ error: "The orchestrator is still working." });
     const next: Run = { ...run, state: "running" };
@@ -226,13 +305,34 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
 export function orchestratorInstructions(
   run: Pick<Run, "id" | "cwd">,
   reference: Reference,
+  agents: { orchestrator?: AgentChoiceData; availableAgents?: AgentChoiceData[] } = {},
 ): string {
+  const agentRoster = (agents.availableAgents ?? []).map((choice) => {
+    const preferredModel = {
+      "claude-code": "claude",
+      codex: "codex",
+      cursor: "cursor",
+      amp: "agy",
+      opencode: "opencode",
+    }[choice.backend];
+    return `- ${choice.label} (preferred_model="${preferredModel}"${choice.model ? `, model="${choice.model}"` : ""}; effort: ${choice.efforts.join(", ")})${choice.local ? " [local]" : ""}`;
+  });
+  const roster = [
+    `Current orchestrator: ${agents.orchestrator?.label ?? "the host chat agent"}.`,
+    "Only the following selected and installed agents are available for delegation:",
+    ...(agentRoster.length ? agentRoster : ["- No delegated coding agents are selected."]),
+    "Choose a worker by task fit, expected quality, and latency. Do not favor the current orchestrator or its provider; compare the full available roster for every task, and use a different agent when it is a better fit.",
+    "When the user asks for a recommendation, suggest the best selected agent and give a short reason. For autonomous work, include the selected worker and reason in progress updates without pausing for approval.",
+    'For a small, well-specified task, use Claude Haiku when it appears in the roster (preferred_model="claude", model="haiku"). For local work, use the listed OpenCode model and preferred_model="opencode".',
+    "Include this selected roster in the task prompt whenever you route to the lightweight local router so it knows its available agents. If a local model handles a differential equation or large arithmetic result, check it by exact substitution/differentiation and arbitrary-precision integer arithmetic. If a check fails or the local model is uncertain, reload it by starting a fresh run_local task with the exact check; if it still fails, route the work to another selected agent.",
+  ].join("\n");
   return [
     "Act as the user's Santaro orchestrator and work autonomously until the request is done.",
+    roster,
     `Use ${run.cwd} as the default working_dir. Set baton.orchestrator_id to ${run.id} on every route_task and run_local, and give each a short baton.title.`,
     "Parallel work: start independent tasks with async_mode=true. In `files`, list the paths each task will edit, in `reads` the paths it relies on, and in `intents` paths it may touch later. Santaro leases these claims: disjoint tasks share the folder, and overlapping writers in a git repository run at the same time in isolated worktrees that merge back when they finish (outside git they run one after another). Check list_claims to split work so it rarely overlaps. Set read_only for research or review. Put an earlier task's ID in baton.depends_on when a task builds on it.",
     "Conflicts: a task whose isolated changes no longer apply ends with status `conflict` and keeps its patch. Settle it with integrate_task: retry once the other work is in, three_way to merge with conflict markers and then route a task to resolve them, or discard and re-route.",
-    'Delegation layers: workers can delegate too, up to three layers. A layer-1 CLI can hand pieces to a different CLI, which can hand pieces to the local Qwen3.6 model (preferred_model="opencode"), which works alone. Route small, well-specified edits straight to opencode to save quota.',
+    "Delegation layers: workers can delegate too, up to three layers. A layer-1 CLI can hand pieces to a different selected CLI, which can hand pieces to a selected local OpenCode model, which works alone. Route small, well-specified edits straight to a suitable low-cost selected worker.",
     "Waiting: call wait_for_tasks with the IDs you started and call it again until every task has finished. Never stop to ask whether to keep waiting. Your Santaro server stops when your reply ends, killing unfinished tasks, so never end a reply while tasks you started are running unless you cancel them first.",
     "Monitoring: wait_for_tasks returns early on new errors or a stall, with a local model's progress note. Cancel a task with cancel_task when it is stuck or going the wrong way, then re-route the remaining work.",
     "Quota: when route_task returns confirmation_required and offers spillover backends, re-route at once with preferred_model set to the first spillover. Ask the user only before force_override=true.",
@@ -243,4 +343,19 @@ export function orchestratorInstructions(
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+function conversationPrompt(run: Run, message: string, events: BatonEvent[]): string {
+  if (run.externalSessionId || (run.agent === "claude-code" && run.resumed) || events.length < 2)
+    return message;
+  // The current prompt is recorded just before execute; omit it from the prior turns.
+  const previous = events
+    .slice(0, -1)
+    .filter((event) => event.kind === "prompt" || event.kind === "reply")
+    .slice(-20);
+  if (previous.length === 0) return message;
+  const transcript = previous
+    .map((event) => `${event.kind === "prompt" ? "User" : "Assistant"}: ${event.text}`)
+    .join("\n\n");
+  return `Previous conversation:\n${transcript.slice(-40_000)}\n\nUser: ${message}`;
 }

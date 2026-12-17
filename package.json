@@ -7,7 +7,7 @@
     "node": ">=20.19"
   },
   "scripts": {
-    "build": "pnpm -r build",
+    "build": "pnpm -r build && pnpm build:mcp-app",
     "build:mcp-app": "pnpm --filter @baton/web build:mcp-app",
     "test": "vitest run",
     "lint": "biome check .",

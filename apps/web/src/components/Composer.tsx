@@ -1,4 +1,6 @@
-import { createContext, useCallback, useContext, useState } from "react";
+import type { AgentChoiceData } from "@baton/core";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { useAgentCatalog } from "../hooks/useAgentCatalog.js";
 import { batonFetch } from "../lib/mcp-app.js";
 import { appendAttachedPaths } from "../lib/picker.js";
 import { AttachButton, AttachedPaths } from "./AttachBar.js";
@@ -6,6 +8,7 @@ import { AttachButton, AttachedPaths } from "./AttachBar.js";
 export type Conversation = {
   id: string;
   title: string;
+  agent?: string | undefined;
   model: string;
   effort: string;
   state: "running" | "ready" | "waiting" | "failed";
@@ -18,11 +21,21 @@ export function useConversation(id: string) {
 export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id: string): void }) {
   const [message, setMessage] = useState("");
   const [attachedPaths, setAttachedPaths] = useState<string[]>([]);
-  const [model, setModel] = useState(run?.model ?? "sonnet");
   const [effort, setEffort] = useState(run?.effort ?? "medium");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const { catalog, error: agentError, update: updateAgents } = useAgentCatalog();
+  const runChoice = catalog?.available.find(
+    (choice) => choice.backend === run?.agent && (choice.model ?? "default") === run?.model,
+  );
+  const orchestrator = catalog?.available.find((choice) => choice.id === catalog.orchestrator);
+  const currentChoice = run ? runChoice : orchestrator;
   const busy = pending || run?.state === "running";
+  useEffect(() => {
+    if (!run && currentChoice && !currentChoice.efforts.includes(effort)) {
+      setEffort(currentChoice.efforts[0] ?? "default");
+    }
+  }, [currentChoice, effort, run]);
   const handleAddPaths = useCallback((newPaths: string[]) => {
     setAttachedPaths((prev) => {
       const seen = new Set(prev);
@@ -42,7 +55,14 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
       const response = await batonFetch("/local/delegation", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ message: fullMessage, model, effort, session: run?.id }),
+        body: JSON.stringify({
+          message: fullMessage,
+          agent: currentChoice?.backend,
+          model: currentChoice?.model ?? "default",
+          effort,
+          selectedAgents: catalog?.selected ?? [],
+          session: run?.id,
+        }),
       });
       if (!response.ok) throw new Error((await response.json()).error ?? "Could not send message.");
       if (onStarted) onStarted((await response.json()).id);
@@ -59,6 +79,29 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
       ? "Answer the orchestrator"
       : "Send a follow-up"
     : "Delegate a task";
+  async function toggleAgent(id: string, checked: boolean) {
+    if (!catalog) return;
+    const selected = checked
+      ? [...new Set([...catalog.selected, id])]
+      : catalog.selected.filter((item) => item !== id);
+    const keep = selected.includes(catalog.orchestrator ?? "") ? catalog.orchestrator : null;
+    const replacement =
+      keep ??
+      catalog.available.find((choice) => choice.canOrchestrate && selected.includes(choice.id))
+        ?.id ??
+      null;
+    try {
+      await updateAgents(selected, replacement);
+    } catch {
+      // The hook keeps the error visible below the controls.
+    }
+  }
+  function changeOrchestrator(id: string) {
+    const next = catalog?.available.find((choice) => choice.id === id);
+    if (!catalog || !next) return;
+    setEffort(next.efforts.includes(effort) ? effort : (next.efforts[0] ?? "default"));
+    void updateAgents(catalog.selected, id).catch(() => {});
+  }
   return (
     <form
       className="delegation"
@@ -89,29 +132,50 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
       </label>
       <AttachedPaths paths={attachedPaths} disabled={pending} onRemovePath={handleRemovePath} />
       <div className="delegation-controls">
-        <AttachButton disabled={pending} onAddPaths={handleAddPaths} />
+        <AttachButton
+          disabled={pending}
+          onAddPaths={handleAddPaths}
+          agentChoices={catalog?.available ?? []}
+          selectedAgents={catalog?.selected ?? []}
+          onToggleAgent={(id, checked) => void toggleAgent(id, checked)}
+        />
         {run ? (
           <small>
-            {run.model} · {run.effort} · {run.state}
+            {runChoice?.label ?? run.model} · {run.effort} · {run.state}
           </small>
         ) : (
           <>
             <select
-              aria-label="Orchestrator model"
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
+              aria-label="Orchestrator agent"
+              value={orchestrator?.id ?? ""}
+              onChange={(e) => changeOrchestrator(e.target.value)}
+              disabled={
+                !catalog ||
+                catalog.available.filter(
+                  (choice) => choice.canOrchestrate && catalog.selected.includes(choice.id),
+                ).length === 0
+              }
             >
-              <option value="sonnet">Claude Sonnet</option>
-              <option value="opus">Claude Opus</option>
+              {catalog?.available
+                .filter((choice) => choice.canOrchestrate && catalog.selected.includes(choice.id))
+                .map((choice: AgentChoiceData) => (
+                  <option key={choice.id} value={choice.id}>
+                    {choice.label}
+                  </option>
+                ))}
             </select>
             <select
               aria-label="Reasoning effort"
               value={effort}
               onChange={(e) => setEffort(e.target.value)}
+              disabled={!currentChoice || currentChoice.efforts.length <= 1}
             >
-              <option value="low">Low</option>
-              <option value="medium">Medium</option>
-              <option value="high">High</option>
+              {(currentChoice?.efforts ?? ["default"]).map((level) => (
+                <option key={level} value={level}>
+                  {level[0]?.toUpperCase()}
+                  {level.slice(1)}
+                </option>
+              ))}
             </select>
           </>
         )}
@@ -119,12 +183,12 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
           type="submit"
           className="send-turn"
           aria-label={label}
-          disabled={busy || !message.trim()}
+          disabled={busy || !message.trim() || (!run && !currentChoice)}
         >
           ↑
         </button>
       </div>
-      {error && <small role="alert">{error}</small>}
+      {(error || agentError) && <small role="alert">{error || agentError}</small>}
     </form>
   );
 }

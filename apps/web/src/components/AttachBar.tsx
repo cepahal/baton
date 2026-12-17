@@ -1,13 +1,21 @@
+import type { AgentChoiceData } from "@baton/core";
 import { useEffect, useRef, useState } from "react";
 import { hasDesktopBridge, postPickRequest, subscribePicked } from "../lib/picker.js";
+import { AgentCheckboxes } from "./AgentSelection.js";
 
 /** A "+" button that adds files or a folder to the message, like Claude's composer. */
 export function AttachButton({
   disabled,
   onAddPaths,
+  agentChoices = [],
+  selectedAgents = [],
+  onToggleAgent,
 }: {
   disabled?: boolean;
   onAddPaths: (newPaths: string[], kind: "files" | "folder") => void;
+  agentChoices?: AgentChoiceData[];
+  selectedAgents?: string[];
+  onToggleAgent?(id: string, checked: boolean): void;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -28,8 +36,9 @@ export function AttachButton({
         event instanceof KeyboardEvent
           ? event.key === "Escape"
           : !root.current?.contains(event.target as Node)
-      )
+      ) {
         setOpen(false);
+      }
     };
     document.addEventListener("pointerdown", close);
     document.addEventListener("keydown", close);
@@ -63,6 +72,22 @@ export function AttachButton({
       </button>
       {open && (
         <div className="attach-menu" role="menu">
+          <div className="attach-submenu">
+            <button type="button" role="menuitem" aria-haspopup="menu">
+              <span>Select agents</span>
+              <span aria-hidden>›</span>
+            </button>
+            <fieldset className="attach-agent-menu" aria-label="Select agents">
+              <AgentCheckboxes
+                choices={agentChoices}
+                selected={selectedAgents}
+                disabled={disabled ?? false}
+                onToggle={(id, checked) => {
+                  onToggleAgent?.(id, checked);
+                }}
+              />
+            </fieldset>
+          </div>
           <button type="button" role="menuitem" onClick={() => pick("files")}>
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <path d="M9 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V6L9 2Z M9 2v4h4" />

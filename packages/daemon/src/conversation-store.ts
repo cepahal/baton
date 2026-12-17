@@ -7,8 +7,12 @@ import { z } from "zod";
 const Conversation = z.object({
   id: z.uuid(),
   title: z.string(),
-  model: z.enum(["sonnet", "opus"]),
-  effort: z.enum(["low", "medium", "high"]),
+  /** Defaults keep existing Sonnet/Opus conversation files readable. */
+  agent: z.enum(["claude-code", "codex", "cursor", "amp", "opencode"]).default("claude-code"),
+  model: z.string().default("sonnet"),
+  effort: z.string().default("medium"),
+  selectedAgents: z.array(z.string()).default([]),
+  externalSessionId: z.string().optional(),
   state: z.enum(["running", "ready", "waiting", "failed"]),
   resumed: z.boolean(),
   cwd: z.string(),
@@ -45,12 +49,15 @@ export class ConversationStore {
     this.records.set(run.id, saved);
   }
   list() {
-    return [...this.records.values()].map(({ run: { id, title, model, effort, state } }) => ({
-      id,
-      title,
-      model,
-      effort,
-      state,
-    }));
+    return [...this.records.values()].map(
+      ({ run: { id, title, agent, model, effort, state } }) => ({
+        id,
+        title,
+        agent,
+        model,
+        effort,
+        state,
+      }),
+    );
   }
 }

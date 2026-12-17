@@ -1,4 +1,5 @@
 import {
+  AgentCatalog,
   CanvasPositions,
   EventsResponse,
   Handoff,
@@ -24,6 +25,7 @@ const Snapshot = EventsResponse.extend({
         z.object({
           id: z.string(),
           title: z.string(),
+          agent: z.string().optional(),
           model: z.string(),
           effort: z.string(),
           state: z.enum(["running", "ready", "waiting", "failed"]),
@@ -31,6 +33,7 @@ const Snapshot = EventsResponse.extend({
       ),
     })
     .optional(),
+  agentCatalog: AgentCatalog.optional(),
   positions: CanvasPositions,
   notes: z.array(Note),
   personalNotes: z.array(Note),
@@ -295,6 +298,10 @@ export async function batonFetch(path: string, init?: RequestInit): Promise<Resp
         return response(200, { notes: snapshot?.personalNotes ?? [] });
       case "/local/santaro/usage":
         return snapshot ? response(200, snapshot.usage) : response(503);
+      case "/local/agents":
+        return snapshot?.agentCatalog
+          ? response(200, snapshot.agentCatalog)
+          : response(503, { error: "Agent options are still loading." });
       case "/canvas":
         return response(200, { positions: snapshot?.positions ?? {} });
       case "/me":
@@ -312,6 +319,8 @@ export async function batonFetch(path: string, init?: RequestInit): Promise<Resp
   let result: z.infer<typeof Envelope>;
   if (path === "/local/delegation" && method === "POST") {
     result = await tool("baton_sync_state", { action: "delegate", body }, signal);
+  } else if (path === "/local/agents" && method === "PUT") {
+    result = await tool("baton_sync_state", { action: "agent_selection", body }, signal);
   } else if (area === "local" && encoded === "sessions" && suffix !== undefined) {
     const session = decodeURIComponent(suffix);
     result =

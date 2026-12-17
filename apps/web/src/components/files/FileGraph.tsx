@@ -1,5 +1,6 @@
 import type { GraphAgents, ProjectGraph } from "@baton/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { openOsPath } from "../../lib/paths.js";
 import { hash, type Layout, layoutGraph, type Placed } from "./layout.js";
 
 type Agent = GraphAgents["agents"][number];
@@ -22,12 +23,13 @@ const RED = "#ef4b4b";
 const ORANGE = "#ff8a2b";
 const AGENT = ["#7fdcf0", "#b9f27c", "#f0a8ff", "#ffd36e", "#8fb4ff"];
 
-/** How long a crawling agent sits on a node, and how long it takes to walk to the next. */
-const STOP_MS = 1700;
-const WALK_MS = 1100;
+/** A short bridge between file visits observed by the live agent poll. */
+const WALK_MS = 620;
 
 type View = { x: number; y: number; k: number };
 type Hover = { node: Placed; sx: number; sy: number };
+type FileIndex = { cellSize: number; cells: Map<string, Placed[]> };
+type AgentMotion = { from: Placed; to: Placed; startedAt: number; duration: number };
 
 export function FileGraph({ graph, agents }: { graph: ProjectGraph; agents: Agent[] }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -38,6 +40,7 @@ export function FileGraph({ graph, agents }: { graph: ProjectGraph; agents: Agen
   const hoverRef = useRef<Placed | undefined>(undefined);
   const agentsRef = useRef(agents);
   agentsRef.current = agents;
+  const motionsRef = useRef(new Map<string, AgentMotion>());
 
   // Path → node, for agents' visits (a folder visit lands on the folder's centre).
   const byPath = useMemo(() => {
@@ -47,6 +50,7 @@ export function FileGraph({ graph, agents }: { graph: ProjectGraph; agents: Agen
     }
     return map;
   }, [layout]);
+  const fileIndex = useMemo(() => indexFiles(layout), [layout]);
   const neighbours = useMemo(() => {
     const map = new Map<string, Set<string>>();
     for (const l of graph.links) {
@@ -121,16 +125,28 @@ export function FileGraph({ graph, agents }: { graph: ProjectGraph; agents: Agen
     canvas.addEventListener("pointerup", up);
     canvas.addEventListener("pointerleave", leave);
     canvas.addEventListener("wheel", wheel, { passive: false });
-    canvas.addEventListener("dblclick", fit);
+    const doubleClick = (e: MouseEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      const v = view.current;
+      const x = (e.clientX - rect.left - v.x) / v.k;
+      const y = (e.clientY - rect.top - v.y) / v.k;
+      const hit = pick(layout, x, y, v.k);
+      if (!hit) {
+        fit();
+        return;
+      }
+      void openOsPath(resolveNodePath(graph.root, hit.node.path));
+    };
+    canvas.addEventListener("dblclick", doubleClick);
     return () => {
       canvas.removeEventListener("pointerdown", down);
       canvas.removeEventListener("pointermove", move);
       canvas.removeEventListener("pointerup", up);
       canvas.removeEventListener("pointerleave", leave);
       canvas.removeEventListener("wheel", wheel);
-      canvas.removeEventListener("dblclick", fit);
+      canvas.removeEventListener("dblclick", doubleClick);
     };
-  }, [layout, fit]);
+  }, [layout, fit, graph.root]);
 
   // The render loop: hulls, links, nodes, then the crawling agents on top.
   useEffect(() => {
@@ -154,7 +170,7 @@ export function FileGraph({ graph, agents }: { graph: ProjectGraph; agents: Agen
       const v = view.current;
       ctx.setTransform(dpr * v.k, 0, 0, dpr * v.k, dpr * v.x, dpr * v.y);
       const t = now - start;
-      const crawl = agentPositions(agentsRef.current, byPath, t);
+      const crawl = agentPositions(agentsRef.current, byPath, now, fileIndex, motionsRef.current);
       const stopped = new Set<string>();
       const intended = new Set<string>();
       const trail = new Map<string, number>();
@@ -171,11 +187,11 @@ export function FileGraph({ graph, agents }: { graph: ProjectGraph; agents: Agen
       drawLinks(ctx, graph, layout, v.k, focus?.id, t);
       drawNodes(ctx, layout, v.k, { stopped, intended, trail, focus: focus?.id, near, t });
       for (const [i, c] of crawl.entries())
-        drawSpider(ctx, c, AGENT[i % AGENT.length] ?? "#7fdcf0", v.k, t);
+        drawSpider(ctx, c, AGENT[i % AGENT.length] ?? "#7fdcf0", t);
     };
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
-  }, [layout, graph, byPath, neighbours]);
+  }, [layout, graph, byPath, neighbours, fileIndex]);
 
   const agentsOn = hover
     ? agents.filter(
@@ -186,7 +202,11 @@ export function FileGraph({ graph, agents }: { graph: ProjectGraph; agents: Agen
     : [];
   return (
     <div className="file-graph" ref={wrapRef}>
-      <canvas ref={canvasRef} className="file-graph-canvas" aria-label="Project map" />
+      <canvas
+        ref={canvasRef}
+        className="file-graph-canvas"
+        aria-label="Project map"
+      />
       <div className="file-graph-controls">
         <button type="button" onClick={() => zoomBy(view.current, canvasRef.current, 1.3)}>
           +
@@ -194,7 +214,7 @@ export function FileGraph({ graph, agents }: { graph: ProjectGraph; agents: Agen
         <button type="button" onClick={() => zoomBy(view.current, canvasRef.current, 1 / 1.3)}>
           −
         </button>
-        <button type="button" title="Fit the whole project (or double-click the map)" onClick={fit}>
+        <button type="button" title="Fit the whole project" onClick={fit}>
           ⤢
         </button>
       </div>
@@ -223,6 +243,48 @@ export function FileGraph({ graph, agents }: { graph: ProjectGraph; agents: Agen
 }
 
 const fold = (p: string) => p.toLowerCase();
+
+function resolveNodePath(root: string, path: string): string {
+  const source = path.split("#L", 1)[0] ?? path;
+  if (/^(?:[a-z]:[\\/]|\\\\|\/)/i.test(source)) return source;
+  const separator = root.includes("\\") ? "\\" : "/";
+  const base = root.replace(/[\\/]+$/, "");
+  return source
+    ? `${base}${separator}${source.replace(/[\\/]/g, separator)}`
+    : base;
+}
+
+function indexFiles(layout: Layout): FileIndex {
+  const cellSize = 96;
+  const cells = new Map<string, Placed[]>();
+  for (const p of layout.placed.values()) {
+    if (p.node.kind !== "file") continue;
+    const x = Math.floor(p.x / cellSize);
+    const y = Math.floor(p.y / cellSize);
+    const key = `${x},${y}`;
+    const list = cells.get(key) ?? [];
+    list.push(p);
+    cells.set(key, list);
+  }
+  return { cellSize, cells };
+}
+
+function nearbyFiles(index: FileIndex, x: number, y: number): Placed[] {
+  const cx = Math.floor(x / index.cellSize);
+  const cy = Math.floor(y / index.cellSize);
+  const candidates: { node: Placed; distance: number }[] = [];
+  for (let gx = cx - 2; gx <= cx + 2; gx++) {
+    for (let gy = cy - 2; gy <= cy + 2; gy++) {
+      for (const node of index.cells.get(`${gx},${gy}`) ?? []) {
+        const distance = Math.hypot(node.x - x, node.y - y);
+        if (distance > 160 || distance < node.r + 8) continue;
+        candidates.push({ node, distance });
+      }
+    }
+  }
+  candidates.sort((a, b) => a.distance - b.distance);
+  return candidates.slice(0, 16).map((candidate) => candidate.node);
+}
 
 function zoomBy(v: View, canvas: HTMLCanvasElement | null, f: number) {
   if (!canvas) return;
@@ -273,8 +335,11 @@ function drawHulls(ctx: CanvasRenderingContext2D, layout: Layout, k: number) {
     ctx.closePath();
     ctx.fillStyle = withAlpha(color, Math.max(0.025, 0.07 - hull.depth * 0.012));
     ctx.fill();
-    ctx.strokeStyle = withAlpha(color, 0.45);
-    ctx.lineWidth = 1.4 / k;
+    ctx.strokeStyle = withAlpha(color, 0.12);
+    ctx.lineWidth = 5 / k;
+    ctx.stroke();
+    ctx.strokeStyle = withAlpha(color, 0.62);
+    ctx.lineWidth = 1.2 / k;
     ctx.stroke();
     // Label at the hull's top-left edge, like the reference map.
     const top = pts.reduce((a, b) => (b[1] < a[1] ? b : a));
@@ -312,13 +377,19 @@ function drawLinks(
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     const d = Math.hypot(dx, dy) || 1;
+    const ux = dx / d;
+    const uy = dy / d;
+    // Start and end at each file's rim. The nodes stay legible when many links meet.
+    const start = { x: a.x + ux * (a.r + 1 / k), y: a.y + uy * (a.r + 1 / k) };
+    const end = { x: b.x - ux * (b.r + 1 / k), y: b.y - uy * (b.r + 1 / k) };
+    if (Math.hypot(end.x - start.x, end.y - start.y) < 2 / k) continue;
     // Bow each link sideways so parallel links fan out instead of stacking.
     const bow = 0.18 + (hash(l.source + l.target) % 1) * 0.12;
-    const cx = (a.x + b.x) / 2 - dy * bow;
-    const cy = (a.y + b.y) / 2 + dx * bow;
+    const cx = (start.x + end.x) / 2 - dy * bow;
+    const cy = (start.y + end.y) / 2 + dx * bow;
     ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.quadraticCurveTo(cx, cy, b.x, b.y);
+    ctx.moveTo(start.x, start.y);
+    ctx.quadraticCurveTo(cx, cy, end.x, end.y);
     const alpha = lit ? 0.95 : Math.min(0.55, 0.12 + l.weight * 0.04);
     ctx.strokeStyle = `rgba(${LINK[l.kind]}, ${alpha})`;
     ctx.lineWidth = (lit ? 2.2 : Math.min(2.4, 0.6 + Math.log2(1 + l.weight) * 0.35)) / k;
@@ -326,15 +397,14 @@ function drawLinks(
     if (lit) {
       // A pulse travelling along a focused link, source to target.
       const s = (((t / 1400 + (hash(l.target) % 1)) % 1) + 1) % 1;
-      const px = (1 - s) ** 2 * a.x + 2 * (1 - s) * s * cx + s * s * b.x;
-      const py = (1 - s) ** 2 * a.y + 2 * (1 - s) * s * cy + s * s * b.y;
+      const px = (1 - s) ** 2 * start.x + 2 * (1 - s) * s * cx + s * s * end.x;
+      const py = (1 - s) ** 2 * start.y + 2 * (1 - s) * s * cy + s * s * end.y;
       ctx.fillStyle = `rgba(${LINK[l.kind]}, 1)`;
       ctx.beginPath();
       ctx.arc(px, py, 2.6 / k, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
-    void d;
   }
 }
 
@@ -372,10 +442,17 @@ function drawNodes(
     const color = GROUPS[p.group % GROUPS.length] ?? "#5fb8d9";
     if (kind === "symbol") {
       if (!showSymbols) continue;
-      ctx.fillStyle = withAlpha(color, 0.55);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r + 1.5 / k, 0, Math.PI * 2);
+      ctx.fillStyle = withAlpha(color, 0.13);
+      ctx.fill();
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fillStyle = withAlpha(color, 0.78);
       ctx.fill();
+      ctx.strokeStyle = "rgba(245,248,255,0.78)";
+      ctx.lineWidth = 0.8 / k;
+      ctx.stroke();
       continue;
     }
     if (kind === "note") {
@@ -387,11 +464,15 @@ function drawNodes(
       ctx.lineTo(p.x, p.y + s);
       ctx.lineTo(p.x - s, p.y);
       ctx.closePath();
-      ctx.fillStyle = "#3a2d52";
+      ctx.fillStyle = "#211c2d";
       ctx.fill();
       ctx.strokeStyle = "#b48cff";
-      ctx.lineWidth = 1.4 / k;
+      ctx.lineWidth = 1.6 / k;
       ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, Math.max(1 / k, s * 0.16), 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(225,207,255,0.82)";
+      ctx.fill();
       if (k > 0.9) label(ctx, p.node.label, p.x, p.y + s + 9 / k, k, "#c9b3ff", 9);
       continue;
     }
@@ -399,10 +480,11 @@ function drawNodes(
     const intended = state.intended.has(p.id);
     const visited = state.trail.get(p.id) ?? 0;
     const dim = state.focus && p.id !== state.focus && !state.near?.has(p.id);
-    let fill = "#2b2730";
-    if (visited > 0) fill = mix("#2b2730", "#7a2a2a", visited * 0.8);
+    let fill = mix("#12151c", color, 0.2);
+    if (visited > 0) fill = mix(fill, "#822f34", visited * 0.82);
     if (intended) fill = ORANGE;
     if (stopped) fill = RED;
+    ctx.globalAlpha = dim ? 0.35 : 1;
     if (stopped || intended) {
       const pulse = 0.5 + 0.5 * Math.sin(state.t / 260);
       ctx.beginPath();
@@ -410,14 +492,30 @@ function drawNodes(
       ctx.fillStyle = withAlpha(stopped ? RED : ORANGE, 0.16 + pulse * 0.12);
       ctx.fill();
     }
-    ctx.globalAlpha = dim ? 0.35 : 1;
+    // A small colored aura and bright rim give each file a jewel-like point without
+    // sacrificing the graph's dark, high-contrast backdrop.
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r + 2.6 / k, 0, Math.PI * 2);
+    ctx.fillStyle = withAlpha(stopped ? RED : intended ? ORANGE : color, 0.1);
+    ctx.fill();
     ctx.beginPath();
     ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
     ctx.fillStyle = fill;
     ctx.fill();
-    ctx.lineWidth = (p.id === state.focus ? 3 : 2) / k;
-    ctx.strokeStyle = stopped || intended ? "#ffe7cf" : color;
+    ctx.lineWidth = (p.id === state.focus ? 2.6 : 1.5) / k;
+    ctx.strokeStyle = stopped || intended ? "#fff1df" : withAlpha(color, 0.95);
     ctx.stroke();
+    if (p.r * k > 9) {
+      ctx.beginPath();
+      ctx.arc(p.x - p.r * 0.28, p.y - p.r * 0.28, Math.max(1 / k, p.r * 0.1), 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(255,255,255,0.55)";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r * 0.67, -2.8, -0.45);
+      ctx.strokeStyle = "rgba(255,255,255,0.22)";
+      ctx.lineWidth = 0.8 / k;
+      ctx.stroke();
+    }
     if (p.r * k > 9 || p.id === state.focus) {
       const text = p.node.label.length > 18 ? `${p.node.label.slice(0, 15)}…` : p.node.label;
       label(ctx, text, p.x, p.y, k, "#fff", Math.min(13, Math.max(8, p.r * 0.55)));
@@ -457,16 +555,22 @@ type Crawl = {
   /** The last nodes it walked, oldest first. */
   trail: Placed[];
   intends: Placed[];
+  contacts: Placed[];
   walking: boolean;
 };
 
-/**
- * Where each agent's spider is at time `t`. It walks its recent visits in order, sitting on
- * each for STOP_MS (that node turns red), then loops; a quiet agent just sits on its newest.
- */
-function agentPositions(agents: Agent[], byPath: Map<string, Placed>, t: number): Crawl[] {
+/** Move only when the live agent snapshot reports a different latest file. */
+function agentPositions(
+  agents: Agent[],
+  byPath: Map<string, Placed>,
+  now: number,
+  fileIndex: FileIndex,
+  motions: Map<string, AgentMotion>,
+): Crawl[] {
   const out: Crawl[] = [];
+  const active = new Set<string>();
   for (const agent of agents) {
+    active.add(agent.id);
     const route: Placed[] = [];
     for (const path of agent.visits.slice(-14)) {
       const node = lookup(byPath, path);
@@ -476,30 +580,49 @@ function agentPositions(agents: Agent[], byPath: Map<string, Placed>, t: number)
       const node = lookup(byPath, p);
       return node ? [node] : [];
     });
-    if (route.length === 0 && intends[0]) route.push(intends[0]);
-    const first = route[0];
-    if (!first) continue;
-    const leg = STOP_MS + WALK_MS;
-    const phase = (t + hash(agent.id) * 900) % (leg * route.length);
-    const i = Math.floor(phase / leg);
-    const within = phase - i * leg;
-    const from = route[i] ?? first;
-    const to = route[(i + 1) % route.length] ?? first;
-    const walking = route.length > 1 && within > STOP_MS;
-    const s = walking ? ease((within - STOP_MS) / WALK_MS) : 0;
-    const x = from.x + (to.x - from.x) * s;
-    const y = from.y + (to.y - from.y) * s;
+    const latestPath = agent.visits.at(-1) ?? agent.intends[0];
+    if (latestPath === undefined) continue;
+    const destination = lookup(byPath, latestPath);
+    if (!destination) continue;
+
+    let motion = motions.get(agent.id);
+    if (!motion) {
+      motion = { from: destination, to: destination, startedAt: now, duration: 0 };
+    } else if (motion.to.id !== destination.id) {
+      const progress = motion.duration
+        ? Math.max(0, Math.min(1, (now - motion.startedAt) / motion.duration))
+        : 1;
+      const eased = ease(progress);
+      const current = {
+        ...motion.to,
+        x: motion.from.x + (motion.to.x - motion.from.x) * eased,
+        y: motion.from.y + (motion.to.y - motion.from.y) * eased,
+      };
+      motion = { from: current, to: destination, startedAt: now, duration: WALK_MS };
+    }
+    motions.set(agent.id, motion);
+
+    const progress = motion.duration
+      ? Math.max(0, Math.min(1, (now - motion.startedAt) / motion.duration))
+      : 1;
+    const eased = ease(progress);
+    const walking = progress < 1;
+    const x = motion.from.x + (motion.to.x - motion.from.x) * eased;
+    const y = motion.from.y + (motion.to.y - motion.from.y) * eased;
+    const heading = Math.atan2(motion.to.y - motion.from.y, motion.to.x - motion.from.x);
     out.push({
       agent,
       x,
       y,
-      heading: Math.atan2(to.y - from.y, to.x - from.x),
-      stoppedOn: walking ? undefined : from,
-      trail: route.slice(0, i + 1),
+      heading,
+      stoppedOn: walking ? undefined : destination,
+      trail: route,
       intends,
+      contacts: nearbyFiles(fileIndex, x, y),
       walking,
     });
   }
+  for (const id of motions.keys()) if (!active.has(id)) motions.delete(id);
   return out;
 }
 
@@ -516,96 +639,106 @@ function lookup(byPath: Map<string, Placed>, path: string): Placed | undefined {
 
 const ease = (s: number) => (s < 0.5 ? 2 * s * s : 1 - (-2 * s + 2) ** 2 / 2);
 
-/**
- * The second reference image's crawler: a small body with long tethers to everything it
- * touches (red-tipped), plus eight jointed legs that step while it walks.
- */
-function drawSpider(ctx: CanvasRenderingContext2D, c: Crawl, color: string, k: number, t: number) {
-  const u = 1.7 / Math.max(k, 0.3);
-  // Tethers: to the nodes it means to change (orange tips) and its recent trail (red tips).
-  const tethers = [
-    ...c.intends.slice(0, 10).map((p) => ({ p, tip: ORANGE })),
-    ...c.trail.slice(-6).map((p) => ({ p, tip: RED })),
-  ];
-  for (const { p, tip } of tethers) {
-    const knee = {
-      x: (c.x + p.x) / 2 + Math.sin(t / 700 + p.x) * 10 * u,
-      y: (c.y + p.y) / 2 - 14 * u,
-    };
-    ctx.beginPath();
-    ctx.moveTo(c.x, c.y);
-    ctx.lineTo(knee.x, knee.y);
-    ctx.lineTo(p.x, p.y);
-    ctx.strokeStyle = withAlpha(color, 0.55);
-    ctx.lineWidth = 1.4 * u;
-    if (c.agent.isolated) ctx.setLineDash([5 * u, 4 * u]);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    for (const [x, y, r] of [
-      [knee.x, knee.y, 2.2],
-      [p.x, p.y, 3.2],
-    ] as const) {
-      ctx.beginPath();
-      ctx.arc(x, y, r * u, 0, Math.PI * 2);
-      ctx.fillStyle = tip;
-      ctx.fill();
-    }
-  }
-  // Legs: four a side, femur then tibia, stepping in alternation while walking.
-  const size = 16 * u;
+/** A simple rectangular crawler; bent line legs reach nearby files. */
+function drawSpider(ctx: CanvasRenderingContext2D, c: Crawl, accent: string, t: number) {
+  const white = "#eafaff";
+  const rotation = c.heading + Math.PI / 2;
+  const cos = Math.cos(rotation);
+  const sin = Math.sin(rotation);
+  const contacts = c.contacts.map((node) => {
+    const dx = node.x - c.x;
+    const dy = node.y - c.y;
+    return { node, x: dx * cos + dy * sin, y: -dx * sin + dy * cos };
+  });
   ctx.save();
   ctx.translate(c.x, c.y);
-  ctx.rotate(c.heading + Math.PI / 2);
+  ctx.rotate(rotation);
+  ctx.lineCap = "butt";
+  ctx.lineJoin = "miter";
+  let legIndex = 0;
+  const used = new Set<string>();
   for (let side = -1; side <= 1; side += 2) {
     for (let i = 0; i < 4; i++) {
-      const base = (-0.9 + i * 0.6) * side;
-      const step = c.walking
-        ? Math.sin(t / 90 + i * 1.7 + (side > 0 ? Math.PI : 0)) * 0.28
-        : Math.sin(t / 600 + i) * 0.05;
-      const a = base + step;
-      const kx = side * Math.cos(a) * size;
-      const ky = Math.sin(a) * size * 0.9 - size * 0.25;
-      const fx = kx + side * Math.cos(a + side * 0.9) * size * 0.9;
-      const fy = ky + Math.sin(a + 0.9 * side) * size * 0.9 + size * 0.35;
+      const rootX = side * 4;
+      const rootY = -16 + i * 10.7;
+      const step = c.walking ? Math.sin(t / 72 + i * 1.6 + (side > 0 ? Math.PI : 0)) * 3 : 0;
+      const defaultJointX = side * 22;
+      const defaultJointY = rootY + (i - 1.5) * 7 + step;
+      const defaultFootX = side * 40;
+      const defaultFootY = rootY + (i - 1.5) * 13 + step * 1.4;
+      const desired = Math.atan2(defaultFootY - rootY, defaultFootX - rootX);
+      let target: (typeof contacts)[number] | undefined;
+      let bestScore = Infinity;
+      for (const candidate of contacts) {
+        if (used.has(candidate.node.id)) continue;
+        const dx = candidate.x - rootX;
+        const dy = candidate.y - rootY;
+        const distance = Math.hypot(dx, dy);
+        if (distance < candidate.node.r + 10 || distance > 160) continue;
+        const angle = Math.atan2(dy, dx);
+        const difference = Math.abs(Math.atan2(Math.sin(angle - desired), Math.cos(angle - desired)));
+        if (difference > 0.9) continue;
+        const score = difference * 70 + distance * 0.04;
+        if (score < bestScore) {
+          target = candidate;
+          bestScore = score;
+        }
+      }
+      let footX = defaultFootX;
+      let footY = defaultFootY;
+      let jointX = defaultJointX;
+      let jointY = defaultJointY;
+      if (target) {
+        used.add(target.node.id);
+        const dx = target.x - rootX;
+        const dy = target.y - rootY;
+        const distance = Math.hypot(dx, dy);
+        const ux = dx / distance;
+        const uy = dy / distance;
+        const reach = Math.max(0, distance - target.node.r - 0.5);
+        const sway = c.walking ? Math.sin(t / 85 + legIndex * 1.8) * 1.8 : 0;
+        footX = rootX + ux * reach - uy * sway;
+        footY = rootY + uy * reach + ux * sway;
+        const jointDistance = Math.min(28, reach * 0.52);
+        jointX = rootX + ux * jointDistance - uy * 2;
+        jointY = rootY + uy * jointDistance + ux * 2;
+      }
       ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(kx, ky);
-      ctx.lineTo(fx, fy);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.6 * u;
+      ctx.moveTo(rootX, rootY);
+      ctx.lineTo(jointX, jointY);
+      ctx.lineTo(footX, footY);
+      ctx.strokeStyle = white;
+      ctx.lineWidth = 1.5;
+      if (c.agent.isolated) ctx.setLineDash([4, 3]);
       ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(fx, fy, 1.8 * u, 0, Math.PI * 2);
-      ctx.fillStyle = RED;
-      ctx.fill();
+      ctx.setLineDash([]);
+      legIndex++;
     }
   }
-  // Body: a rounded slab with a glowing eye, like the reference.
-  ctx.fillStyle = "#101418";
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2 * u;
+
+  // Plain rectangular body and a single circular mark near the front.
+  ctx.strokeStyle = white;
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(-4, -20, 8, 40);
   ctx.beginPath();
-  ctx.roundRect(-5 * u, -9 * u, 10 * u, 18 * u, 3 * u);
-  ctx.fill();
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(0, -4 * u, 2.4 * u, 0, Math.PI * 2);
-  ctx.fillStyle = color;
+  ctx.arc(0, -15, 2.5, 0, Math.PI * 2);
+  ctx.fillStyle = white;
   ctx.fill();
   ctx.restore();
-  // Name tag.
+
+  // A square tag keeps agents distinguishable while the spider stays pale cyan-white.
   const name = c.agent.label.length > 34 ? `${c.agent.label.slice(0, 32)}…` : c.agent.label;
-  ctx.font = `600 ${11 * u}px "Segoe UI", system-ui, sans-serif`;
-  const w = ctx.measureText(name).width + 12 * u;
-  const y = c.y - 34 * u;
-  ctx.fillStyle = "rgba(16,20,24,0.92)";
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 1.2 * u;
+  ctx.font = `600 11px "Segoe UI", system-ui, sans-serif`;
+  const w = ctx.measureText(name).width + 12;
+  const y = c.y - 42;
+  ctx.fillStyle = "rgba(16,20,24,0.94)";
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 1.2;
   ctx.beginPath();
-  ctx.roundRect(c.x - w / 2, y - 9 * u, w, 18 * u, 9 * u);
+  ctx.rect(c.x - w / 2, y - 9, w, 18);
   ctx.fill();
   ctx.stroke();
-  ctx.fillStyle = color;
+  ctx.fillStyle = white;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(name, c.x, y);

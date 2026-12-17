@@ -58,7 +58,8 @@ Written by `keegan setup`, `keegan add`, `keegan rebuild` and every
 
 Written by `baton start`. `http.url` is the local viewer,
 `launch` starts the daemon, and `info.mcpAppHtml` is the built MCP App
-sidebar (`pnpm build:mcp-app`), when present.
+sidebar (`apps/web/dist-mcp/index.html`), when present. The root `pnpm build`
+creates this bundle along with the browser viewer.
 
 ## Who uses what
 

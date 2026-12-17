@@ -1,6 +1,7 @@
 import { type CanvasPoint, CanvasPositions, type DomainLabel, type MeResponse } from "@baton/core";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
+import { AgentSelectionPanel } from "./components/AgentSelection.js";
 import { Composer, type Conversation, Conversations } from "./components/Composer.js";
 import { ConnectionBadge } from "./components/ConnectionBadge.js";
 import { Canvas } from "./components/canvas/Canvas.js";
@@ -16,6 +17,7 @@ import { PanelBoundary } from "./components/PanelBoundary.js";
 import { SantaroUsage } from "./components/SantaroUsage.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { VaultBadge } from "./components/VaultBadge.js";
+import { useAgentCatalog } from "./hooks/useAgentCatalog.js";
 import { useCanvasPositions } from "./hooks/useCanvasPositions.js";
 import { useConnection } from "./hooks/useConnection.js";
 import { useHandoffs } from "./hooks/useHandoffs.js";
@@ -66,6 +68,10 @@ export function App({ me }: { me: MeResponse | undefined }) {
   const snapshot = useSyncExternalStore(subscribeMcp, mcpSnapshot);
   const displayMode = useSyncExternalStore(subscribeMcp, mcpDisplayMode);
   const narrow = useSyncExternalStore(subscribeMcpWidth, mcpNarrow);
+  const loopback =
+    typeof location !== "undefined" &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  const agentSettings = useAgentCatalog(embedded || loopback);
   const [canvasExpanded, setCanvasExpanded] = useState(false);
   const [reviewId, setReviewId] = useState<string>();
   const [displayError, setDisplayError] = useState<string>();
@@ -95,9 +101,6 @@ export function App({ me }: { me: MeResponse | undefined }) {
   );
   const [openId, setOpenId] = useState<string | undefined>(undefined);
 
-  const loopback =
-    typeof location !== "undefined" &&
-    ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
   const desktopDelegation = useLocalPoll<{ runs: Conversation[] }>(
     loopback && !embedded ? "/local/delegation" : undefined,
     1000,
@@ -154,6 +157,13 @@ export function App({ me }: { me: MeResponse | undefined }) {
   const focusRun = (id: string) => {
     setOpenId(undefined);
     setCanvasRun(id);
+  };
+  const toggleSelectedAgent = (id: string, checked: boolean) => {
+    if (!agentSettings.catalog) return;
+    const selected = checked
+      ? [...new Set([...agentSettings.catalog.selected, id])]
+      : agentSettings.catalog.selected.filter((agent) => agent !== id);
+    void agentSettings.update(selected).catch(() => {});
   };
   const runFilter = delegation ? canvasRun : "all";
   const selectedRun = delegation?.runs.find((run) => run.id === canvasRun);
@@ -580,6 +590,13 @@ export function App({ me }: { me: MeResponse | undefined }) {
             className="workspace-surface"
             aria-label={personal ? "My Sessions" : "Team Sessions"}
           >
+            {embedded && (
+              <AgentSelectionPanel
+                catalog={agentSettings.catalog ?? snapshot?.agentCatalog}
+                error={agentSettings.error}
+                onToggle={toggleSelectedAgent}
+              />
+            )}
             {embedded && (
               <details className="mcp-team">
                 <summary>{personal ? "Local sessions" : "Shared sessions"}</summary>

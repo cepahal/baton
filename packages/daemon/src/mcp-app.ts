@@ -30,6 +30,7 @@ const Action = z
       "review",
       "accept",
       "decline",
+      "agent_selection",
     ]),
     id: z.string().min(1).max(1024).nullish(),
     body: z.unknown().optional(),
@@ -78,6 +79,8 @@ function route(action: z.infer<typeof Action>) {
   switch (action.action) {
     case "delegate":
       return ["POST", "/local/delegation"] as const;
+    case "agent_selection":
+      return ["PUT", "/local/agents"] as const;
     case "history":
       return id ? (["GET", `/local/sessions/${id}`] as const) : undefined;
     case "publish":
@@ -162,6 +165,7 @@ export function registerMcpAppRoutes(app: BatonApp, hub: Hub, options: ServerOpt
       teamError,
       localSessions: catalog.list(),
       delegation: { runs: catalog.conversations.list() },
+      agentCatalog: catalog.agentPreferences.catalog(),
       personalNotes: catalog.notes.all(),
       me: team ? { local: false, pairing: null } : { local: true, pairing: null },
       ...(team ? { daemonName: team.name } : {}),

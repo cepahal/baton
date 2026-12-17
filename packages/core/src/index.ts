@@ -141,6 +141,15 @@ export {
 } from "./notes/schema.js";
 export { type InlineImageType, looksLikeMarkup, sniffImage } from "./notes/sniff.js";
 export {
+  AgentCatalog,
+  type AgentCatalog as AgentCatalogData,
+  AgentChoice,
+  type AgentChoice as AgentChoiceData,
+  AgentSelectionUpdate,
+  OrchestratorBackend,
+  type OrchestratorBackend as OrchestratorBackendId,
+} from "./orchestrator.js";
+export {
   MachineId,
   MeResponse,
   PAIRING_CODE_TTL_MS,

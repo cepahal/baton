@@ -36,7 +36,7 @@ export type Layout = {
 
 type Item = { id: string; r: number; x: number; y: number; children?: Item[] };
 
-const GAP = 7;
+const GAP = 9;
 
 /**
  * Lays the project out the way the reference map does: each folder is a cluster of its files
@@ -58,7 +58,7 @@ export function layoutGraph(graph: ProjectGraph): Layout {
   }
   const fileRadius = (n: GraphNode) => {
     const symbols = (children.get(n.id) ?? []).length;
-    return Math.min(30, 5 + 1.6 * Math.sqrt((degree.get(n.id) ?? 0) + symbols));
+    return Math.min(33, 6.5 + 1.75 * Math.sqrt((degree.get(n.id) ?? 0) + symbols));
   };
   const orbit = (n: GraphNode) => ((children.get(n.id) ?? []).length ? 9 : 0);
 
