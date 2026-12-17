@@ -37,6 +37,7 @@ import {
   sessionCookieHeader,
 } from "./auth.js";
 import { registerDelegation } from "./delegation.js";
+import { graphAgents } from "./graph-agents.js";
 import type { HandoffRoute, IngestRoute } from "./handoff-route.js";
 import { registerHandoffRoutes, wantsPage } from "./handoff-routes.js";
 import type { Asker, HandoffService } from "./handoff-service.js";
@@ -47,6 +48,7 @@ import { localHistory, type McpTeam, registerMcpAppRoutes } from "./mcp-app.js";
 import { type NoteRouteOptions, registerNoteRoutes } from "./note-routes.js";
 import { pairingOf, registerLocalMe, registerPairingRoutes } from "./pairing-routes.js";
 import type { PairingStore } from "./pairing-store.js";
+import { buildProjectGraph, graphProjects, isGraphProject } from "./project-graph.js";
 import { registerReportRoute } from "./report-page.js";
 import { readSantaroClaims, readSantaroUsage } from "./santaro.js";
 
@@ -54,6 +56,9 @@ import { readSantaroClaims, readSantaroUsage } from "./santaro.js";
 const CLOSE_POLICY = 1008;
 const MAX_CLIENT_MESSAGE_BYTES = 64 * 1024;
 /** Largest `/ingest` message (one batch of events) a team server accepts. */
+
+const GraphQuery = z.object({ root: z.string().min(1).max(4096) });
+
 export const MAX_INGEST_MESSAGE_BYTES = 16 * 1024 * 1024;
 /** A daemon connection that misses a ping for this long is closed. */
 const INGEST_PING_MS = 15_000;
@@ -292,6 +297,32 @@ export async function createServer(hub: Hub, logger: Logger, options: ServerOpti
       const claims = await readSantaroClaims();
       if (!claims) return reply.code(503).send({ error: "Santaro is offline." });
       return reply.header("cache-control", "no-store").send(claims);
+    });
+    app.get("/local/graph/projects", async (req, reply) => {
+      if (!isDirectLoopback(req)) return reply.code(404).send();
+      return reply.header("cache-control", "no-store").send(graphProjects(catalog.list()));
+    });
+    app.get("/local/graph", async (req, reply) => {
+      if (!isDirectLoopback(req)) return reply.code(404).send();
+      const query = GraphQuery.safeParse(req.query);
+      if (!query.success) return reply.code(400).send({ error: "Pass ?root=<project folder>." });
+      const projects = graphProjects(catalog.list());
+      const project = projects.projects.find((p) =>
+        isGraphProject(query.data.root, { projects: [p] }),
+      );
+      if (!project) return reply.code(404).send({ error: "Not a known project folder." });
+      return reply
+        .header("cache-control", "no-store")
+        .send(buildProjectGraph(project.root, project.name));
+    });
+    app.get("/local/graph/agents", async (req, reply) => {
+      if (!isDirectLoopback(req)) return reply.code(404).send();
+      const query = GraphQuery.safeParse(req.query);
+      if (!query.success) return reply.code(400).send({ error: "Pass ?root=<project folder>." });
+      const claims = await readSantaroClaims();
+      return reply
+        .header("cache-control", "no-store")
+        .send(graphAgents(query.data.root, catalog.list(), (id) => catalog.history(id), claims));
     });
     app.get("/local/sessions", async (req, reply) => {
       if (!isDirectLoopback(req)) return reply.code(404).send();

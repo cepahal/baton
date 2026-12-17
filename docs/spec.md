@@ -20,10 +20,22 @@ thinking, tool and system events as a tailed transcript, so a Santaro run reads 
 any other session. A run's `santaro.depth` is its delegation layer (1 to 3: a
 layer-1 CLI may route to another CLI, which may route to the local model).
 Santaro's file claims (write, read and intent leases, isolated worktrees, merges
-and conflicts) are read from `/v1/claims` as `SantaroClaims` and shown beside
-usage. Set `SANTARO_STATE_DIR` to read a Santaro state directory other
+and conflicts) are read from `/v1/claims` as `SantaroClaims` and shown on the
+viewer's **Files** tab. Set `SANTARO_STATE_DIR` to read a Santaro state directory other
 than the default. Baton keeps these runs in the host's private catalog until they
 are published.
+
+The **Files** tab (desktop viewer only) maps one project. `GET /local/graph/projects`
+lists Keegan's indexed projects and local session folders (`GraphProjects`);
+`GET /local/graph?root=` returns its folders and files as a `ProjectGraph`, plus,
+when Keegan indexed it, the symbols and file-to-file `imports`/`calls`/`references`
+links folded from Keegan's cached `graph.json` (`KEEGAN_CACHE` or Keegan's default
+cache folder) and one node per Keegan folder note. Without Keegan the map is folders
+and files only. `GET /local/graph/agents?root=` returns `GraphAgents`: each Santaro
+task holding claims in the project (read claims are where it sits, write and intent
+claims what it means to change) and each session active in the last 15 minutes,
+whose visits come from core's `fileVisits` (reads, searches, edits). All three
+routes are loopback only, and the graph route only draws a listed project.
 
 Each agent has an **adapter** in core (`@baton/core`) that converts its records
 to events as a pure function, and a **source** in the daemon that finds the

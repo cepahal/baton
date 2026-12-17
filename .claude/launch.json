@@ -4,29 +4,13 @@
     {
       "name": "web-dev",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": [
-        "--filter",
-        "@baton/web",
-        "exec",
-        "vite",
-        "--port",
-        "5199",
-        "--strictPort"
-      ],
+      "runtimeArgs": ["--filter", "@baton/web", "exec", "vite", "--port", "5199", "--strictPort"],
       "port": 5199
     },
     {
       "name": "web-dev-offline",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": [
-        "--filter",
-        "@baton/web",
-        "exec",
-        "vite",
-        "--port",
-        "5198",
-        "--strictPort"
-      ],
+      "runtimeArgs": ["--filter", "@baton/web", "exec", "vite", "--port", "5198", "--strictPort"],
       "env": {
         "BATON_PORT": "9"
       },
@@ -35,15 +19,7 @@
     {
       "name": "web-dev-7788",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": [
-        "--filter",
-        "@baton/web",
-        "exec",
-        "vite",
-        "--port",
-        "5197",
-        "--strictPort"
-      ],
+      "runtimeArgs": ["--filter", "@baton/web", "exec", "vite", "--port", "5197", "--strictPort"],
       "env": {
         "BATON_PORT": "7788"
       },

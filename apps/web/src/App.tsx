@@ -6,13 +6,13 @@ import { ConnectionBadge } from "./components/ConnectionBadge.js";
 import { Canvas } from "./components/canvas/Canvas.js";
 import { NotePreview } from "./components/canvas/NotePreview.js";
 import { FeedColumn } from "./components/feed/FeedColumn.js";
+import { FilesView } from "./components/files/FilesView.js";
 import { HandoffDialog } from "./components/handoff/HandoffDialog.js";
 import { HandoffTray } from "./components/handoff/HandoffTray.js";
 import { SessionActions, TeamSessionList } from "./components/McpSessionActions.js";
 import { MySessionDetails } from "./components/MySessions.js";
 import { Opening } from "./components/Opening.js";
 import { PanelBoundary } from "./components/PanelBoundary.js";
-import { SantaroClaims } from "./components/SantaroClaims.js";
 import { SantaroUsage } from "./components/SantaroUsage.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { VaultBadge } from "./components/VaultBadge.js";
@@ -115,7 +115,9 @@ export function App({ me }: { me: MeResponse | undefined }) {
   const local = snapshot?.localSessions ?? localPoll;
   const sidebar = useMemo(() => dedupe([...sessions, ...local]), [sessions, local]);
   const byId = useMemo(() => new Map(sidebar.map((s) => [s.sessionId, s])), [sidebar]);
-  const [view, setView] = useState<"team" | "mine">(embedded || loopback ? "mine" : "team");
+  const [view, setView] = useState<"team" | "mine" | "files">(
+    embedded || loopback ? "mine" : "team",
+  );
   const personal = view === "mine";
   const [savedLayout] = useState(() => {
     try {
@@ -130,7 +132,7 @@ export function App({ me }: { me: MeResponse | undefined }) {
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set(savedLayout.hidden));
   const [placed, setPlaced] = useState<ReadonlySet<string>>(() => new Set(savedLayout.placed));
   const localUsage = useLocalUsage(personal && !embedded);
-  const localClaims = useLocalClaims(personal && !embedded);
+  const localClaims = useLocalClaims(loopback && !embedded);
   const notes = personal ? personalNotes : teamNotes;
   const canvasHandoffs = snapshot?.handoffs ?? handoffs.handoffs;
   const [canvasRun, setCanvasRun] = useState(savedLayout.conversation);
@@ -413,13 +415,20 @@ export function App({ me }: { me: MeResponse | undefined }) {
   const exitFullscreen = !narrow && displayMode === "fullscreen";
   const mineTabRef = useRef<HTMLButtonElement>(null);
   const teamTabRef = useRef<HTMLButtonElement>(null);
+  const filesTabRef = useRef<HTMLButtonElement>(null);
+  // The Files map reads the local disk through the daemon: desktop viewer only.
+  const filesTab = loopback && !embedded;
+  const files = view === "files";
 
   const handleTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
-    const next = view === "mine" ? "team" : "mine";
+    const order: (typeof view)[] = filesTab ? ["mine", "team", "files"] : ["mine", "team"];
+    const at = Math.max(0, order.indexOf(view));
+    const next =
+      order[(at + (event.key === "ArrowRight" ? 1 : order.length - 1)) % order.length] ?? "mine";
     setView(next);
-    (next === "mine" ? mineTabRef : teamTabRef).current?.focus();
+    (next === "mine" ? mineTabRef : next === "team" ? teamTabRef : filesTabRef).current?.focus();
   };
 
   return (
@@ -510,8 +519,23 @@ export function App({ me }: { me: MeResponse | undefined }) {
             >
               Team Sessions
             </button>
+            {filesTab && (
+              <button
+                ref={filesTabRef}
+                type="button"
+                role="tab"
+                aria-selected={files}
+                tabIndex={files ? 0 : -1}
+                onClick={() => setView("files")}
+              >
+                Files
+                {localClaims && localClaims.claims.length > 0 ? (
+                  <span className="tab-count">{localClaims.claims.length}</span>
+                ) : null}
+              </button>
+            )}
           </div>
-          {personal && delegation && (
+          {!files && personal && delegation && (
             <select
               className="canvas-filter"
               aria-label="Canvas conversation"
@@ -528,87 +552,86 @@ export function App({ me }: { me: MeResponse | undefined }) {
               ))}
             </select>
           )}
-          <button
-            type="button"
-            className="canvas-clear"
-            title="Take every session off this canvas"
-            aria-pressed={armedClear}
-            disabled={(personal ? personalModel : model).groups.length === 0}
-            onBlur={() => setArmedClear(false)}
-            onClick={() => {
-              if (!armedClear) return setArmedClear(true);
-              setArmedClear(false);
-              clearCanvas();
-            }}
-          >
-            {armedClear ? "Click again to clear" : "Clear canvas"}
-          </button>
+          {!files && (
+            <button
+              type="button"
+              className="canvas-clear"
+              title="Take every session off this canvas"
+              aria-pressed={armedClear}
+              disabled={(personal ? personalModel : model).groups.length === 0}
+              onBlur={() => setArmedClear(false)}
+              onClick={() => {
+                if (!armedClear) return setArmedClear(true);
+                setArmedClear(false);
+                clearCanvas();
+              }}
+            >
+              {armedClear ? "Click again to clear" : "Clear canvas"}
+            </button>
+          )}
           {loopback && !embedded && <VaultBadge />}
         </nav>
-        <section
-          className="workspace-surface"
-          aria-label={personal ? "My Sessions" : "Team Sessions"}
-        >
-          {embedded && (
-            <details className="mcp-team">
-              <summary>{personal ? "Local sessions" : "Shared sessions"}</summary>
-              {!personal && snapshot?.teammates.length ? (
-                <p>Online · {snapshot.teammates.join(", ")}</p>
-              ) : null}
-              <TeamSessionList
-                sessions={personal ? local : sessions}
-                now={now}
-                onOpen={open}
-                onHandoff={(from, to) => requestHandoff({ kind: "full", sessionId: from }, to)}
-              />
-            </details>
-          )}
-          <Canvas
-            key={`canvas-${personal ? runFilter : view}`}
-            model={personal ? personalModel : model}
-            fitOnPopulate
-            shareable={personal}
-            now={now}
-            openId={shownId}
-            onOpen={open}
-            onRemove={personal ? removePersonal : removeCard}
-            onDomain={setDomain}
-            onMove={personal ? movePersonal : move}
-            onDropSession={personal ? dropPersonal : drop}
-            onHandoff={requestHandoff}
-            notes={notes.notes}
-            onNoteCreate={noteCreate}
-            onNoteMove={noteMove}
-            onNoteText={noteText}
-            {...(!personal ? { onNoteFiles: noteFiles } : {})}
-            onNotePreview={setPreviewId}
-            {...(personal ? { emptyMessage: "" } : {})}
-          />
-          {!embedded &&
-            personal &&
-            delegation &&
-            !(selectedRun && shownId === `santaro-orchestrator:${selectedRun.id}`) &&
-            (selectedRun ? (
-              <Composer key={selectedRun.id} run={selectedRun} />
-            ) : (
-              <Composer key="new" onStarted={focusRun} />
-            ))}
-          {personal && (snapshot?.usage ?? localUsage) && (
-            <details className="usage-drawer">
-              <summary>Santaro usage</summary>
-              <SantaroUsage usage={snapshot?.usage ?? localUsage} now={now} />
-            </details>
-          )}
-          {personal && localClaims && (
-            <details className="usage-drawer">
-              <summary>
-                File claims
-                {localClaims.claims.length > 0 ? ` · ${localClaims.claims.length} held` : ""}
-              </summary>
-              <SantaroClaims claims={localClaims} sessions={local} />
-            </details>
-          )}
-        </section>
+        {files ? (
+          <section className="workspace-surface files-surface" aria-label="Files">
+            <FilesView claims={localClaims} sessions={local} />
+          </section>
+        ) : (
+          <section
+            className="workspace-surface"
+            aria-label={personal ? "My Sessions" : "Team Sessions"}
+          >
+            {embedded && (
+              <details className="mcp-team">
+                <summary>{personal ? "Local sessions" : "Shared sessions"}</summary>
+                {!personal && snapshot?.teammates.length ? (
+                  <p>Online · {snapshot.teammates.join(", ")}</p>
+                ) : null}
+                <TeamSessionList
+                  sessions={personal ? local : sessions}
+                  now={now}
+                  onOpen={open}
+                  onHandoff={(from, to) => requestHandoff({ kind: "full", sessionId: from }, to)}
+                />
+              </details>
+            )}
+            <Canvas
+              key={`canvas-${personal ? runFilter : view}`}
+              model={personal ? personalModel : model}
+              fitOnPopulate
+              shareable={personal}
+              now={now}
+              openId={shownId}
+              onOpen={open}
+              onRemove={personal ? removePersonal : removeCard}
+              onDomain={setDomain}
+              onMove={personal ? movePersonal : move}
+              onDropSession={personal ? dropPersonal : drop}
+              onHandoff={requestHandoff}
+              notes={notes.notes}
+              onNoteCreate={noteCreate}
+              onNoteMove={noteMove}
+              onNoteText={noteText}
+              {...(!personal ? { onNoteFiles: noteFiles } : {})}
+              onNotePreview={setPreviewId}
+              {...(personal ? { emptyMessage: "" } : {})}
+            />
+            {!embedded &&
+              personal &&
+              delegation &&
+              !(selectedRun && shownId === `santaro-orchestrator:${selectedRun.id}`) &&
+              (selectedRun ? (
+                <Composer key={selectedRun.id} run={selectedRun} />
+              ) : (
+                <Composer key="new" onStarted={focusRun} />
+              ))}
+            {personal && (snapshot?.usage ?? localUsage) && (
+              <details className="usage-drawer">
+                <summary>Santaro usage</summary>
+                <SantaroUsage usage={snapshot?.usage ?? localUsage} now={now} />
+              </details>
+            )}
+          </section>
+        )}
         {previewing && (
           <NotePreview
             key={previewing.id}

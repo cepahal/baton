@@ -68,6 +68,7 @@ export {
   type LineRange,
   mergeRanges,
 } from "./files/touches.js";
+export { type FileVisit, fileVisits } from "./files/visits.js";
 export { renderChat } from "./handoff/chat.js";
 export {
   buildHandoffDraft,
@@ -164,6 +165,8 @@ export {
   EventsQuery,
   EventsResponse,
   GapMessage,
+  GraphAgents,
+  GraphProjects,
   HandoffCodeMessage,
   HandoffCodeRequestMessage,
   HandoffMessage,
@@ -179,6 +182,7 @@ export {
   LocalVaultStatus,
   NotesMessage,
   PROTOCOL_VERSION,
+  ProjectGraph,
   PublishMessage,
   projectName,
   RepoInfo,

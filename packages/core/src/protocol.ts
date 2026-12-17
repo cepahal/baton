@@ -293,6 +293,69 @@ export const SantaroClaims = z.object({
 });
 export type SantaroClaims = z.infer<typeof SantaroClaims>;
 
+/** A project the Files map can draw: Keegan's indexed projects and local session folders. */
+export const GraphProjects = z.object({
+  projects: z
+    .array(z.object({ name: z.string().min(1), root: z.string().min(1), keegan: z.boolean() }))
+    .max(500),
+});
+export type GraphProjects = z.infer<typeof GraphProjects>;
+
+/**
+ * One project as a graph: folders, files, the symbols Keegan's code graph found in them, and
+ * Keegan's folder notes. Paths are relative to `root`, with `/` separators. Without Keegan
+ * there are only folders and files, joined by containment.
+ */
+export const ProjectGraph = z.object({
+  name: z.string(),
+  root: z.string(),
+  keegan: z.object({ graph: z.boolean(), notes: z.boolean() }),
+  truncated: z.boolean(),
+  nodes: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        kind: z.enum(["folder", "file", "symbol", "note"]),
+        label: z.string(),
+        /** Parent folder's id (for a symbol or note: its file or folder). Absent at the root. */
+        parent: z.string().optional(),
+        path: z.string(),
+      }),
+    )
+    .max(20000),
+  links: z
+    .array(
+      z.object({
+        source: z.string(),
+        target: z.string(),
+        kind: z.enum(["imports", "calls", "references"]),
+        weight: z.number().int().positive(),
+      }),
+    )
+    .max(40000),
+});
+export type ProjectGraph = z.infer<typeof ProjectGraph>;
+
+/** Agents working in a project right now: what they looked at, and what they mean to change. */
+export const GraphAgents = z.object({
+  agents: z
+    .array(
+      z.object({
+        id: z.string(),
+        label: z.string(),
+        agent: z.string(),
+        source: z.enum(["santaro", "session"]),
+        /** Files visited, oldest first, relative to the project root. The last one is "now". */
+        visits: z.array(z.string()).max(200),
+        /** Files it holds a write or intent claim on, or is editing. */
+        intends: z.array(z.string()).max(500),
+        isolated: z.boolean(),
+      }),
+    )
+    .max(100),
+});
+export type GraphAgents = z.infer<typeof GraphAgents>;
+
 export const SessionInfo = z.object({
   santaro: SantaroSession.optional(),
   sessionId: z.string().min(1),

@@ -3642,3 +3642,187 @@ body {
 .claims-events time {
   font-family: var(--mono);
 }
+
+/* Files tab: the project map with crawling agents, then file claims. */
+.files-surface {
+  gap: 12px;
+}
+.files-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  flex: 1 0 auto;
+}
+.files-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+.files-stats {
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.files-keegan {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--ink-faint);
+}
+.files-keegan.is-on {
+  color: #c9b3ff;
+  border-color: rgba(180, 140, 255, 0.45);
+}
+.files-agents {
+  margin-left: auto;
+  color: var(--ink-soft);
+}
+.files-stage {
+  position: relative;
+  flex: 1 0 clamp(520px, 74vh, 1100px);
+  min-height: 520px;
+  border-radius: var(--radius-lg);
+  background: radial-gradient(circle at 40% 35%, #17151a 0%, #0c0b0d 70%);
+  box-shadow: var(--clay-pressed);
+  overflow: hidden;
+}
+.files-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--ink-faint);
+}
+.file-graph,
+.file-graph-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.file-graph-canvas {
+  cursor: grab;
+  touch-action: none;
+}
+.file-graph-canvas.is-dragging {
+  cursor: grabbing;
+}
+.file-graph-controls {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.file-graph-controls button {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(24, 22, 26, 0.9);
+  color: var(--ink);
+  cursor: pointer;
+}
+.file-graph-tip {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-width: 360px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(16, 15, 18, 0.95);
+  font-size: 12px;
+  pointer-events: none;
+}
+.file-graph-tip code {
+  font-size: 10.5px;
+  color: var(--ink-faint);
+  word-break: break-all;
+}
+.file-graph-kind {
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-faint);
+}
+.file-graph-kind.is-note {
+  color: #c9b3ff;
+}
+.file-graph-tip-agent {
+  color: #7fdcf0;
+}
+.files-legend {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  margin: 0;
+  padding: 8px 12px;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  border-radius: 12px;
+  background: rgba(16, 15, 18, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+  color: var(--ink-soft);
+  pointer-events: none;
+}
+.files-legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.files-legend .dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid #5fb8d9;
+  background: #2b2730;
+}
+.files-legend .dot.is-red {
+  background: #ef4b4b;
+  border-color: #ffe7cf;
+}
+.files-legend .dot.is-orange {
+  background: #ff8a2b;
+  border-color: #ffe7cf;
+}
+.files-legend .dot.is-trail {
+  background: #6a2a2a;
+}
+.files-legend .dot.is-note {
+  border-radius: 2px;
+  transform: rotate(45deg) scale(0.85);
+  background: #3a2d52;
+  border-color: #b48cff;
+}
+.files-legend .line {
+  width: 16px;
+  height: 0;
+  border-top: 2px solid rgb(76, 199, 122);
+}
+.files-legend .line.is-calls {
+  border-top-color: rgb(95, 184, 217);
+}
+.files-legend .line.is-dashed {
+  border-top: 2px dashed #7fdcf0;
+}
+.files-claims {
+  flex: none;
+}
+.tab-count {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #ff8a2b;
+  color: #1a1410;
+  font-size: 10px;
+  font-weight: 700;
+}
