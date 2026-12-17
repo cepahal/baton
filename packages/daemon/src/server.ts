@@ -49,6 +49,7 @@ import { type NoteRouteOptions, registerNoteRoutes } from "./note-routes.js";
 import { pairingOf, registerLocalMe, registerPairingRoutes } from "./pairing-routes.js";
 import type { PairingStore } from "./pairing-store.js";
 import { buildProjectGraph, graphProjects, isGraphProject } from "./project-graph.js";
+import type { RemoteCompute } from "./remote-compute.js";
 import { registerReportRoute } from "./report-page.js";
 import { readSantaroClaims, readSantaroUsage } from "./santaro.js";
 
@@ -74,6 +75,7 @@ export type ServerOptions = {
   /** Directory of the built viewer, served at `/`. Without it `/` explains how to build it. */
   webDir?: string;
   localSessions?: LocalSessions;
+  remoteCompute?: RemoteCompute;
   mcpTeam?: McpTeam;
   /** Default `local`. */
   access?: Access;
@@ -285,6 +287,7 @@ export async function createServer(hub: Hub, logger: Logger, options: ServerOpti
 
   const catalog = options.localSessions;
   if (catalog) {
+    options.remoteCompute?.registerLocalRoutes(app);
     registerDelegation(app, catalog);
     app.get("/local/santaro/usage", async (req, reply) => {
       if (!isDirectLoopback(req)) return reply.code(404).send();

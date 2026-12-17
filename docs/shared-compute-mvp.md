@@ -1,0 +1,173 @@
+# Shared compute MVP
+
+## Current architecture
+
+| Area              | Existing implementation                                                                                                   | MVP extension                                                                                                                                                                                                                     |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Local sessions    | Baton has a loopback daemon, a private session catalog, and a Shared Sessions canvas.                                     | Remote task events use the existing `santaro-orchestrator:<task UUID>` session ID, so Santaro worker events and Baton remote status share the same session.                                                                       |
+| Agent runtime     | Santaro routes structured `route_task` calls to a locally configured backend and owns file claims in its SQLite database. | The worker starts Santaro through the local agentlink MCP registration. Baton does not send provider credentials or run a remote shell command.                                                                                   |
+| Machine discovery | Tailscale status is readable locally.                                                                                     | Baton lists online Tailscale peers and binds its separate remote listener to a local Tailscale address only.                                                                                                                      |
+| Machine trust     | Browser handoff pairing was already available.                                                                            | A persistent Ed25519 identity and a two-sided local approval protocol establish machine trust. Signed requests are checked against the paired key, recorded Tailscale address, expiry, and one-use nonce.                         |
+| Shared files      | Programs use normal local paths.                                                                                          | Both nodes must mount the same SMB workspace and configure the same `BATON_SHARED_WORKSPACE_ID`. Baton checks the mount with create, rename, and read-back operations before dispatch. The model works directly in that mount.    |
+| Resource gate     | No remote model start gate existed.                                                                                       | The worker samples its own RAM, CPU, and available NVIDIA GPU metrics. Unknown/non-open models pause above 75% until a local desktop user clicks Yes or No. The gate is checked again immediately before the Santaro task starts. |
+| Lock visibility   | Santaro has write/read/intent leases, isolation, renewal, expiry, and recent claim events.                                | Baton sends requested file claims into Santaro and reads the target's existing claims API into remote task state/session events. No second lock table is created.                                                                 |
+
+The daemon persists its machine key, paired peers, and task journal under its normal local state directory. A restart marks active work `disconnected`; Baton never resumes a model task automatically. Outgoing task views continue polling after a network interruption and can reconcile with the worker when it returns.
+
+## What is implemented
+
+- Local Tailscale discovery, online status, and peer address validation.
+- A Tailscale-interface-only HTTP listener, default TCP port `7778`. The listener is not started unless Tailscale is running and exposes a Tailscale address.
+- Two-sided machine pairing: the target accepts locally, then the initiator must also approve locally. Either side can decline. Paired identities can be revoked from either desktop.
+- Signed, expiring request/response envelopes with Ed25519 fingerprints and replay tracking.
+- Worker capabilities fetched from the paired target. The current Santaro bridge offers its configured default for installed Claude Code, Codex, Antigravity, and OpenCode backends. It intentionally excludes Cursor and Amp because Santaro's current `Backend` type does not accept them. Santaro chooses the concrete configured model; Baton cannot force a per-variant Haiku/Sonnet/etc. through the current `route_task` schema.
+- Structured task dispatch with an absolute shared-workspace-relative directory and Santaro `files`, `reads`, and `intents` claims. Empty `files` means Santaro's existing default whole-directory claim.
+- Worker resource metrics, approval state, task state, result, and the worker Santaro claims are included in the local remote task panel and its session events. Task states include checking, waiting for local approval, queued, starting, running, complete, failed, cancelled, denied, and disconnected.
+- Target-local Yes/No buttons are available only through the target's loopback Baton UI. The remote protocol has no approval endpoint.
+- The remote-compute panel appears only in the desktop viewer on loopback. MCP embeds keep the agent-selection interface and have no task prompt or approval buttons.
+
+## Requirements and setup
+
+### Tailscale
+
+Install and sign in to Tailscale on both computers. Confirm `tailscale status` shows the intended peer online. Baton uses the Tailscale IP shown by `tailscale status --json`; it does not configure Tailscale or alter host firewalls.
+
+Merge a narrow grant into the tailnet policy. For example, assign `tag:baton-node` only to the two approved devices, and use a separate `tag:baton-share-host` on the SMB host:
+
+```json
+{
+  "tagOwners": {
+    "tag:baton-node": ["autogroup:admin"],
+    "tag:baton-share-host": ["autogroup:admin"]
+  },
+  "grants": [
+    {
+      "src": ["tag:baton-node"],
+      "dst": ["tag:baton-node"],
+      "ip": ["tcp:7778"]
+    },
+    {
+      "src": ["tag:baton-node"],
+      "dst": ["tag:baton-share-host"],
+      "ip": ["tcp:445"]
+    }
+  ]
+}
+```
+
+This is a policy fragment: merge it with the existing policy and check for broad allow rules that would also grant other ports. If machines are shared across tailnets, the share owner must grant tailnet reachability; Baton still requires its own mutual machine pairing. Restrict inbound host firewall rules for TCP `445` to the Tailscale interface/peer addresses and TCP `7778` to authorized tailnet peers. Do not open either service to the public internet.
+
+Tailscale recommends grants for new policies and documents the `src`, `dst`, and `ip` form in its [policy syntax](https://tailscale.com/docs/reference/syntax/policy-file) and [grants reference](https://tailscale.com/docs/reference/syntax/grants).
+
+### Shared SMB workspace
+
+Choose one authoritative directory on the share host, for example `BatonWork`. Use a dedicated account with access to only that directory, disable guest access, and require SMB encryption where supported. Do not share a home directory or mount a copied/synchronized workspace.
+
+**Windows share host (PowerShell as administrator):**
+
+```powershell
+$root = 'D:\BatonWork'
+$account = "$($env:COMPUTERNAME)\batonshare"
+New-Item -ItemType Directory -Force -Path $root
+$password = Read-Host 'Password for the dedicated Baton share account' -AsSecureString
+New-LocalUser -Name 'batonshare' -Password $password -Description 'Baton shared workspace only'
+icacls $root /inheritance:r /grant "$account`:(OI)(CI)M" 'BUILTIN\Administrators:(OI)(CI)F'
+New-SmbShare -Name 'BatonWork' -Path $root -ChangeAccess $account -EncryptData $true -FolderEnumerationMode AccessBased
+```
+
+Review Windows Defender Firewall's existing File and Printer Sharing rules. Keep TCP `445` reachable only through Tailscale and from the selected peer set. On each Windows client, map the same share using the dedicated account:
+
+```powershell
+New-PSDrive -Name B -PSProvider FileSystem -Root '\\100.x.y.z\BatonWork' -Credential (Get-Credential) -Persist
+```
+
+**macOS share host:** In System Settings → General → Sharing → File Sharing, add only the workspace directory, disable guest access, enable SMB, grant Read & Write only to a sharing-only account, and enable “Only allow SMB encrypted connections” in that folder's Advanced Options. Apple's [File Sharing guide](https://support.apple.com/guide/mac-help/set-up-file-sharing-on-mac-mh17131/mac) describes these controls. Mount it on each client with a prompt for the password:
+
+```sh
+mkdir -p "$HOME/Volumes/BatonWork"
+mount_smbfs //batonshare@share-host.example.ts.net/BatonWork "$HOME/Volumes/BatonWork"
+```
+
+**Linux Samba share host:** Create a dedicated OS account and directory, add an SMB password with `sudo smbpasswd -a batonshare`, and configure only the designated share. Example `smb.conf` fragment:
+
+```ini
+[global]
+   server min protocol = SMB3
+   server smb encrypt = if_required
+
+[BatonWork]
+   path = /srv/baton-work
+   valid users = batonshare
+   read only = no
+   server smb encrypt = required
+```
+
+Run `sudo testparm` before restarting Samba. Restrict TCP `445` at the host firewall to the Tailscale interface/peer set. On Linux clients, create a root-only credentials file with `username=batonshare` and the password, then mount the share:
+
+```sh
+sudo install -m 600 /dev/null /root/.smb-batonwork
+sudoedit /root/.smb-batonwork
+sudo mkdir -p /mnt/baton-work
+sudo mount -t cifs //100.x.y.z/BatonWork /mnt/baton-work \
+  -o credentials=/root/.smb-batonwork,vers=3.1.1,seal
+```
+
+The Samba manual documents per-share `server smb encrypt = required`; Microsoft's [SMB encryption guide](https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-feature-descriptions) documents Windows SMB 3 encryption and Microsoft's [share cmdlet](https://learn.microsoft.com/powershell/module/smbshare/new-smbshare) documents `-EncryptData`.
+
+### Configure and start Baton on each computer
+
+Build/install Baton and Santaro for the supported OS. In a Baton checkout:
+
+```sh
+pnpm install
+pnpm build
+```
+
+Set these values on **both** machines before starting the daemon:
+
+```text
+BATON_SHARED_WORKSPACE_ROOT=<this computer's mount path>
+BATON_SHARED_WORKSPACE_ID=baton-workspace-1
+BATON_REMOTE_PORT=7778
+```
+
+The root paths may differ (`B:\BatonWork`, `/Volumes/BatonWork`, `/mnt/baton-work`), but the workspace ID must match exactly. Classification is configured on the worker with JSON keys `remote:claude-code`, `remote:codex`, `remote:antigravity`, or `remote:opencode`, for example:
+
+```text
+BATON_MODEL_CLASSIFICATIONS={"remote:codex":"non-open","remote:opencode":"open"}
+```
+
+Unknown classifications are gated as non-open. Provider names do not set openness. Keep Santaro's CLI credentials and model runtimes on the worker. Start Santaro once so it registers in agentlink, then start Baton:
+
+```sh
+baton start
+```
+
+For a checkout without a global install, run `pnpm baton start`. Baton serves its desktop viewer at `http://127.0.0.1:7777/` by default and registers the built MCP App sidebar with Santaro through agentlink. The MCP App uses the host's integrated app surface; if it is opened through a generic browser URL instead, that is a host/client configuration issue. The embedded version has no delegation prompt box.
+
+### Pair and dispatch
+
+1. Open the local viewer on both machines and expand **Remote compute** in **My Sessions**.
+2. On A, request pairing with B. On B, review the identity/fingerprint and click **Accept here**.
+3. On A, review B's identity and click **Approve pairing here**. Both machines should then list each other as paired.
+4. On A, select B as the paired worker. Baton fetches B's installed Santaro-compatible backends and verified workspace status.
+5. Choose a model, set the shared workspace folder (relative to the configured root; `.` means the root), add files/reads if known, describe the task, and send it.
+6. The task and its Santaro worker activity appear in the existing **My Sessions** canvas on each local Baton UI. The remote panel shows state, resources, claims, result, and errors. If the share is truly mounted, file edits are immediately visible from both computers.
+
+If a non-open or unknown model is requested while any measured relevant metric is over 75%, B shows a local approval card with the requesting computer, user/agent, selected model, task, workspace, and actual metrics. Only B's loopback viewer has **Yes, allow once** and **No, deny**. Yes is task-specific and the metrics are sampled again before Santaro starts; a change greater than five percentage points asks for a fresh local decision. The request expires after five minutes. No, timeout, restart, and failed rechecks do not start the model.
+
+## Lock and session limits
+
+The worker routes through its own Santaro SQLite claim coordinator, and Baton reports those live target claims to the requester. This safely coordinates delegated jobs that share that same worker/Santaro database. It is **not yet a cross-machine distributed lock coordinator**: independent Santaro installations on different workers can grant conflicting write claims for the same SMB path, and a local agent that edits the mount outside Santaro can bypass those claims. For the MVP, use one worker machine as the lock owner for a shared workspace, and route all editing tasks for that workspace to it. Read/write/intent leases remain governed by Santaro's existing semantics; Baton does not keep a second lock database.
+
+Remote task events show in the local session canvas. Users can share/publish a local session to an existing team server using the current Baton control. Remote task status is polled and recovered after a transient disconnect; raw model tokens are not streamed continuously. Session task/output history is represented by the task journal and Santaro's local feed. There is no graph machine registry yet.
+
+## Verification and limits
+
+- Unit tests cover exact Tailscale address ranges, mutual pairing, signed-request replay/address checks, workspace traversal and rename verification, strict 75% boundaries, every approval outcome, and the stdio MCP route-task request shape.
+- A two-machine Tailscale pair, real SMB mount, real provider process, target approval click, and cross-computer file modification still require a second computer and a mounted share. The available environment only showed one online Tailscale peer and did not establish that it runs Baton; no real cross-machine execution is claimed.
+- The worker sampler currently provides system RAM/CPU and NVIDIA `nvidia-smi` metrics. Apple memory-pressure and AMD-specific GPU metrics are not implemented.
+- A Baton identity key is stored as a local owner-only JSON file. OS credential-store/DPAPI/Keychain integration is not implemented.
+- Santaro executes its installed CLI under the worker's local user and keeps its credentials on that machine. Baton does not add an OS sandbox around that provider CLI; configure the worker account and share permissions accordingly. No administrator/root launch is added.
+- The target model is Santaro's configured backend default, not a specific Claude variant or effort level. The target can return quota/confirmation or provider failures; Baton does not bypass them.
+- SMB shares and host firewall policies are deliberately configured by the operator. Baton never creates a share, stores SMB passwords, or disables a firewall.

@@ -10,6 +10,8 @@ export const OrchestratorBackend = z.enum([
   "antigravity",
 ]);
 export type OrchestratorBackend = z.infer<typeof OrchestratorBackend>;
+export const ModelClassification = z.enum(["open", "non-open", "unknown"]);
+export type ModelClassification = z.infer<typeof ModelClassification>;
 
 export const AgentChoice = z.object({
   /** Stable preference key; model variants have separate keys. */
@@ -21,6 +23,8 @@ export const AgentChoice = z.object({
   local: z.boolean().default(false),
   /** Some installed agents can be delegated to but cannot run with an injected router. */
   canOrchestrate: z.boolean().default(true),
+  /** Unknown defaults to the target-side resource approval gate. */
+  classification: ModelClassification.default("unknown"),
   efforts: z.array(z.string().min(1).max(32)).min(1).max(8),
 });
 export type AgentChoice = z.infer<typeof AgentChoice>;

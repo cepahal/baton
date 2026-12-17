@@ -14,6 +14,7 @@ import { SessionActions, TeamSessionList } from "./components/McpSessionActions.
 import { MySessionDetails } from "./components/MySessions.js";
 import { Opening } from "./components/Opening.js";
 import { PanelBoundary } from "./components/PanelBoundary.js";
+import { RemoteComputePanel } from "./components/RemoteComputePanel.js";
 import { SantaroUsage } from "./components/SantaroUsage.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { VaultBadge } from "./components/VaultBadge.js";
@@ -173,6 +174,7 @@ export function App({ me }: { me: MeResponse | undefined }) {
         (session) =>
           !hidden.has(session.sessionId) &&
           (placed.has(session.sessionId) ||
+            session.santaro?.title?.startsWith("Remote ·") === true ||
             (isSantaro(session) &&
               (runFilter === "all" ||
                 session.sessionId === `santaro-orchestrator:${runFilter}` ||
@@ -590,6 +592,7 @@ export function App({ me }: { me: MeResponse | undefined }) {
             className="workspace-surface"
             aria-label={personal ? "My Sessions" : "Team Sessions"}
           >
+            {!embedded && loopback && personal && <RemoteComputePanel />}
             {embedded && (
               <AgentSelectionPanel
                 catalog={agentSettings.catalog ?? snapshot?.agentCatalog}

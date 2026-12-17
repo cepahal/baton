@@ -3777,7 +3777,9 @@ body {
   min-height: 520px;
   border-radius: var(--radius-lg);
   background: #08090d;
-  box-shadow: inset 0 0 42px rgba(0, 0, 0, 0.68), var(--clay-pressed);
+  box-shadow:
+    inset 0 0 42px rgba(0, 0, 0, 0.68),
+    var(--clay-pressed);
   overflow: hidden;
 }
 .files-empty {
@@ -3920,4 +3922,173 @@ body {
   color: #1a1410;
   font-size: 10px;
   font-weight: 700;
+}
+
+.remote-compute {
+  position: relative;
+  z-index: 3;
+  width: min(760px, calc(100% - 28px));
+  margin: 12px auto 0;
+  border: 1px solid rgba(225, 203, 191, 0.2);
+  border-radius: 12px;
+  background: rgba(32, 29, 30, 0.96);
+  box-shadow:
+    0 10px 32px rgba(0, 0, 0, 0.24),
+    inset 0 1px rgba(255, 255, 255, 0.035);
+  color: var(--text, #eee8e4);
+}
+.remote-compute > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  cursor: pointer;
+  font-weight: 650;
+  list-style: none;
+}
+.remote-compute > summary::-webkit-details-marker {
+  display: none;
+}
+.remote-compute > summary::before {
+  content: "›";
+  color: #e4a487;
+}
+.remote-compute[open] > summary::before {
+  content: "⌄";
+}
+.remote-compute > summary span {
+  color: #b8aaa4;
+  font-size: 11px;
+  font-weight: 450;
+}
+.remote-compute-body {
+  display: grid;
+  gap: 14px;
+  padding: 0 14px 14px;
+}
+.remote-compute h3 {
+  margin: 0 0 7px;
+  font-size: 12px;
+}
+.remote-compute p {
+  margin: 5px 0;
+}
+.remote-muted {
+  color: #b8aaa4;
+  font-size: 11px;
+}
+.remote-row {
+  display: flex;
+  gap: 8px;
+}
+.remote-compute input,
+.remote-compute select,
+.remote-compute textarea {
+  min-width: 0;
+  border: 1px solid rgba(230, 211, 203, 0.18);
+  border-radius: 7px;
+  background: #292526;
+  color: inherit;
+  font: inherit;
+  padding: 7px 9px;
+}
+.remote-row select {
+  flex: 1;
+}
+.remote-compute button {
+  border: 1px solid rgba(230, 211, 203, 0.2);
+  border-radius: 7px;
+  padding: 7px 10px;
+  background: #4a3935;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+}
+.remote-compute button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.remote-pairings,
+.remote-dispatch,
+.remote-tasks {
+  display: grid;
+  gap: 8px;
+}
+.remote-dispatch label {
+  display: grid;
+  gap: 4px;
+  color: #cbbfba;
+  font-size: 11px;
+}
+.remote-dispatch textarea {
+  resize: vertical;
+}
+.remote-pending,
+.remote-task {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  padding: 9px;
+  border: 1px solid rgba(230, 211, 203, 0.12);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+}
+.remote-pending > div {
+  display: grid;
+  flex: 1;
+  min-width: 180px;
+  gap: 2px;
+}
+.remote-pending span,
+.remote-task small {
+  color: #b8aaa4;
+  font-size: 10px;
+}
+.remote-task {
+  display: grid;
+  align-items: start;
+}
+.remote-task header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+.remote-task header span {
+  color: #cbbfba;
+  font-size: 10px;
+}
+.remote-task p {
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+.remote-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  color: #e6c39e;
+  font-size: 10px;
+}
+.remote-approval {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 6px;
+}
+.remote-approval p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.remote-error {
+  color: #f29b93;
+  font-size: 11px;
+}
+.remote-task pre {
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 10px;
 }

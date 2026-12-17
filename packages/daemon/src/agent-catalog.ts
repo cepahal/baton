@@ -55,6 +55,7 @@ export function commandOnPath(
 export function buildAgentChoices(
   commands: readonly string[],
   localModels: readonly string[] = [],
+  classifications: Readonly<Record<string, AgentChoiceData["classification"]>> = {},
 ): AgentChoiceData[] {
   const has = (name: string) => commands.includes(name);
   const choices: AgentChoiceData[] = [];
@@ -67,6 +68,7 @@ export function buildAgentChoices(
         model,
         local: false,
         canOrchestrate: true,
+        classification: "unknown",
         efforts: CLAUDE_EFFORTS[model] ?? ["low", "medium", "high"],
       });
     }
@@ -78,6 +80,7 @@ export function buildAgentChoices(
       label: "Codex · configured model",
       local: false,
       canOrchestrate: true,
+      classification: "unknown",
       efforts: CODEX_EFFORTS,
     });
   }
@@ -88,6 +91,7 @@ export function buildAgentChoices(
       label: "Antigravity · configured model",
       local: false,
       canOrchestrate: true,
+      classification: "unknown",
       efforts: ANTIGRAVITY_EFFORTS,
     });
   }
@@ -98,6 +102,7 @@ export function buildAgentChoices(
       label: "Cursor Agent",
       local: false,
       canOrchestrate: true,
+      classification: "unknown",
       efforts: DEFAULT_EFFORT,
     });
   }
@@ -108,6 +113,7 @@ export function buildAgentChoices(
       label: "Amp · configured model",
       local: false,
       canOrchestrate: true,
+      classification: "unknown",
       efforts: ["default", "fast"],
     });
   }
@@ -118,6 +124,7 @@ export function buildAgentChoices(
       label: "OpenCode · configured model",
       local: false,
       canOrchestrate: true,
+      classification: "unknown",
       efforts: OPENCODE_EFFORTS,
     });
     for (const model of localModels.slice(0, 48)) {
@@ -128,6 +135,7 @@ export function buildAgentChoices(
         model: `ollama/${model}`,
         local: true,
         canOrchestrate: true,
+        classification: "unknown",
         efforts: OPENCODE_EFFORTS,
       });
     }
@@ -142,11 +150,38 @@ export function buildAgentChoices(
         model: `ollama/${model}`,
         local: true,
         canOrchestrate: false,
+        classification: "unknown",
         efforts: OPENCODE_EFFORTS,
       });
     }
   }
-  return choices;
+  return choices.map((choice) => ({
+    ...choice,
+    classification: classifications[choice.id] ?? "unknown",
+  }));
+}
+
+function modelClassifications(
+  env: NodeJS.ProcessEnv,
+): Record<string, AgentChoiceData["classification"]> {
+  if (!env.BATON_MODEL_CLASSIFICATIONS) return {};
+  try {
+    const parsed: unknown = JSON.parse(env.BATON_MODEL_CLASSIFICATIONS);
+    const result: Record<string, AgentChoiceData["classification"]> = {};
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    for (const [id, classification] of Object.entries(parsed)) {
+      if (
+        classification === "open" ||
+        classification === "non-open" ||
+        classification === "unknown"
+      ) {
+        result[id] = classification;
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
 }
 
 function installedCommands(env: NodeJS.ProcessEnv): string[] {
@@ -211,12 +246,17 @@ export function availableAgentChoices(
     env.BATON_AMP_BINARY ?? "",
     env.BATON_OPENCODE_BINARY ?? "",
     env.BATON_ANTIGRAVITY_BINARY ?? "",
+    env.BATON_MODEL_CLASSIFICATIONS ?? "",
     env.BATON_OLLAMA_BINARY ?? "",
   ].join("\0");
   if (cached && cached.key === key && now - cached.at < 30_000) return cached.choices;
   const commands = installedCommands(env);
   const localModels = commands.includes("ollama") ? localOllamaModels(env) : [];
-  cached = { at: now, key, choices: buildAgentChoices(commands, localModels) };
+  cached = {
+    at: now,
+    key,
+    choices: buildAgentChoices(commands, localModels, modelClassifications(env)),
+  };
   return cached.choices;
 }
 

@@ -12,6 +12,7 @@ import { LocalSessions } from "./local-sessions.js";
 import { logFilePath } from "./logging.js";
 import { modelsFor } from "./models.js";
 import { NoteStore } from "./note-store.js";
+import { RemoteCompute } from "./remote-compute.js";
 import { RepoResolver } from "./repo-info.js";
 import { RepoTaggingSink } from "./repo-sink.js";
 import { createServer } from "./server.js";
@@ -92,8 +93,14 @@ export async function startDaemon(
     hub,
     join(dirname(config.stateFile), "published-sessions.json"),
   );
+  const remoteCompute = new RemoteCompute(
+    dirname(config.stateFile),
+    localSessions,
+    logger.child({ component: "remote-compute" }),
+  );
   const server = await createServer(hub, serverLogger, {
     localSessions,
+    remoteCompute,
     ...(webDir === undefined ? {} : { webDir }),
     handoffs: handoffs.service,
     notes: { blobs, blobsInUse: () => handoffs.service.attachmentsInUse() },
@@ -133,7 +140,9 @@ export async function startDaemon(
   try {
     await watcher.start();
     await localSessions.start(hubLogger);
+    await remoteCompute.start();
   } catch (err) {
+    await remoteCompute.close();
     await server.close();
     throw err;
   }
@@ -141,6 +150,7 @@ export async function startDaemon(
   let closing: Promise<void> | undefined;
   const close = () => {
     closing ??= (async () => {
+      await remoteCompute.close();
       await localSessions.close();
       await watcher.close();
       // Stop taking requests first, so writes they make are in the flush.

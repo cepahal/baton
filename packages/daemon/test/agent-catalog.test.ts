@@ -54,6 +54,12 @@ describe("installed agent catalog", () => {
     });
     expect(antigravity?.efforts).toContain("xhigh");
     expect(antigravity?.efforts).toContain("max");
+    expect(antigravity?.classification).toBe("unknown");
+    expect(
+      buildAgentChoices(["claude"], [], { "claude-code:sonnet": "non-open" }).find(
+        (choice) => choice.id === "claude-code:sonnet",
+      )?.classification,
+    ).toBe("non-open");
     expect(agentCommand("antigravity", { BATON_ANTIGRAVITY_BINARY: "custom-agy" })).toBe(
       "custom-agy",
     );

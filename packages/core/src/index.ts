@@ -146,6 +146,8 @@ export {
   AgentChoice,
   type AgentChoice as AgentChoiceData,
   AgentSelectionUpdate,
+  ModelClassification,
+  type ModelClassification as ModelClassificationType,
   OrchestratorBackend,
   type OrchestratorBackend as OrchestratorBackendId,
 } from "./orchestrator.js";
