@@ -183,6 +183,7 @@ export {
   projectName,
   RepoInfo,
   RequestId,
+  SantaroClaims,
   SantaroSession,
   SantaroUsage,
   ServerMessage,

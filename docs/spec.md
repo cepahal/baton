@@ -10,12 +10,18 @@ disk into one stream of **`BatonEvent`s**. Three agents are supported:
 | `cursor`      | `~/.cursor/projects/<workspace>/agent-transcripts/<conversation>/<conversation>.jsonl`   |
 
 Santaro runs come from an authenticated local HTTP feed, with a read-only
-SQLite fallback. They can carry `codex`, `claude-code`, `agy`, or `local` (commands
-run by Santaro's local model) as their agent. Each attempt's captured CLI stdout
-(Codex `exec --json`, Claude `stream-json`, agy `stream-json`, local command records)
+SQLite fallback. They can carry `codex`, `claude-code`, `agy`, or `local` as their
+agent; `local` covers both commands run by Santaro's local model and delegated
+`opencode` runs of a local model (Qwen3.6 35B-A3B). Each attempt's captured CLI stdout
+(Codex `exec --json`, Claude `stream-json`, agy `stream-json`, opencode
+`run --format json`, local command records)
 is parsed by `createSantaroStreamParser` in core into the same prompt, reply,
 thinking, tool and system events as a tailed transcript, so a Santaro run reads like
-any other session. Set `SANTARO_STATE_DIR` to read a Santaro state directory other
+any other session. A run's `santaro.depth` is its delegation layer (1 to 3: a
+layer-1 CLI may route to another CLI, which may route to the local model).
+Santaro's file claims (write, read and intent leases, isolated worktrees, merges
+and conflicts) are read from `/v1/claims` as `SantaroClaims` and shown beside
+usage. Set `SANTARO_STATE_DIR` to read a Santaro state directory other
 than the default. Baton keeps these runs in the host's private catalog until they
 are published.
 

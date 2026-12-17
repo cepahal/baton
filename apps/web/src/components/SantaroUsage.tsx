@@ -9,9 +9,11 @@ const MODELS: readonly { id: Model; agent: AgentId; label: string; color: string
   { id: "codex", agent: "codex", label: "Codex", color: "#2d6fb8" },
   { id: "claude", agent: "claude-code", label: "Claude", color: "#c2562f" },
   { id: "agy", agent: "agy", label: "Antigravity", color: "#1a8a5e" },
+  { id: "opencode", agent: "local", label: "Qwen 3.6 · opencode", color: "#7656c4" },
   { id: "local", agent: "local", label: "Local model", color: "#c43d8f" },
 ];
-const QUOTA_MODELS = MODELS.filter((model) => model.id !== "local");
+/** Cloud CLIs with limits, plus opencode, which runs locally and shows tokens only. */
+const CARD_MODELS = MODELS.filter((model) => model.id !== "local");
 const HOUR = 3600;
 const HOURS = 7 * 24;
 const SESSION_ROWS = 10;
@@ -35,7 +37,7 @@ export function SantaroUsage({ usage, now }: { usage?: Usage | undefined; now: n
         </span>
       </div>
       <div className="usage-grid">
-        {QUOTA_MODELS.map(({ id, agent, label, color }) => {
+        {CARD_MODELS.map(({ id, agent, label, color }) => {
           const quota = usage?.models.find((model) => model.model === id);
           const history = (usage?.history ?? []).filter((point) => point.model === id);
           const cooldown = quota?.cooldown_until_unix ?? undefined;
@@ -44,20 +46,29 @@ export function SantaroUsage({ usage, now }: { usage?: Usage | undefined; now: n
               <h3>
                 <AgentIcon agent={agent} /> {label}
               </h3>
-              <Quota
-                name="5-hour limit"
-                value={quota?.five_hour_pct}
-                source={quota?.five_hour_source}
-                reset={quota?.five_hour_reset_at_unix ?? undefined}
-                threshold={undefined}
-              />
-              <Quota
-                name="Weekly limit"
-                value={quota?.weekly_pct}
-                source={quota?.weekly_source}
-                reset={quota?.weekly_reset_at_unix ?? undefined}
-                threshold={usage?.threshold_pct}
-              />
+              {id === "opencode" && (
+                <p className="usage-local-note">
+                  {quota ? "Runs on this machine: no quota" : "Not set up in Santaro"}
+                </p>
+              )}
+              {id !== "opencode" && (
+                <>
+                  <Quota
+                    name="5-hour limit"
+                    value={quota?.five_hour_pct}
+                    source={quota?.five_hour_source}
+                    reset={quota?.five_hour_reset_at_unix ?? undefined}
+                    threshold={undefined}
+                  />
+                  <Quota
+                    name="Weekly limit"
+                    value={quota?.weekly_pct}
+                    source={quota?.weekly_source}
+                    reset={quota?.weekly_reset_at_unix ?? undefined}
+                    threshold={usage?.threshold_pct}
+                  />
+                </>
+              )}
               {cooldown !== undefined && cooldown * 1000 > now && (
                 <p className="usage-cooldown" role="status">
                   ⏸ Paused after a failure until {stamp.format(cooldown * 1000)}

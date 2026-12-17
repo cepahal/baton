@@ -4,6 +4,7 @@ import {
   createSantaroStreamParser,
   DomainLabel,
   type Draft,
+  SantaroClaims,
   SantaroModel,
   type SantaroStreamParser,
   SantaroUsage,
@@ -38,6 +39,7 @@ const Context = z.object({
   depends_on: z.array(z.uuid()).max(32).default([]),
   title: z.string().min(1).max(120).nullish(),
   domain: DomainLabel.nullish(),
+  depth: z.number().int().min(1).max(8).nullish(),
 });
 
 type Endpoint = { url: string; token: string; identity: string };
@@ -59,6 +61,24 @@ function fetchSantaro(endpoint: Endpoint, path: string, signal?: AbortSignal) {
       : AbortSignal.timeout(1200),
     redirect: "error",
   });
+}
+
+/** Live file claims and recent claim events, while the router runs. */
+export async function readSantaroClaims(
+  home = agentlinkHome(),
+): Promise<SantaroClaims | undefined> {
+  const live = endpoint(home);
+  if (!live) return undefined;
+  try {
+    const response = await fetchSantaro(live, "/v1/claims");
+    if (response.ok) {
+      const parsed = SantaroClaims.safeParse(await response.json());
+      if (parsed.success) return parsed.data;
+    }
+  } catch {
+    // An older router has no claims route; the router can also exit mid-read.
+  }
+  return undefined;
 }
 
 export async function readSantaroUsage(home = agentlinkHome()): Promise<SantaroUsage | undefined> {
@@ -88,6 +108,7 @@ function subagent(row: Row) {
     category: row.category,
     ...(graph?.title ? { title: graph.title } : {}),
     ...(graph?.domain ? { domain: graph.domain } : {}),
+    ...(graph?.depth ? { depth: graph.depth } : {}),
     ...(graph?.orchestrator_id
       ? { parentSessionId: `santaro-orchestrator:${graph.orchestrator_id}` }
       : {}),
@@ -115,7 +136,11 @@ export function watchSantaro(
   /** Line-buffered stream parsers, one per attempt. */
   const streams = new Map<number, { parser: SantaroStreamParser; partial: string }>();
   const agentOf = (model: Row["model"] | undefined): BatonEvent["agent"] =>
-    model === "claude" ? "claude-code" : model === "local" ? "local" : (model ?? "codex");
+    model === "claude"
+      ? "claude-code"
+      : model === "local" || model === "opencode"
+        ? "local"
+        : (model ?? "codex");
 
   function streamDrafts(row: Row, text: string, final: boolean): Draft[] {
     if (row.attempt_id === null) return [];

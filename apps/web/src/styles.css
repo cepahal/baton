@@ -2577,7 +2577,7 @@ button.scard-grip {
 }
 .usage-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 8px;
 }
 .usage-card {
@@ -3578,4 +3578,67 @@ body {
   .usage-drawer summary::before {
     transition: none;
   }
+}
+
+.usage-local-note {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+.claims-list,
+.claims-paths,
+.claims-event-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.claims-run {
+  padding: 7px 9px;
+  margin-bottom: 6px;
+  border-radius: var(--radius);
+  background: var(--gloss), var(--clay);
+  font-size: 12px;
+}
+.claims-path {
+  margin-top: 3px;
+  font-family: var(--mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.claims-mode {
+  font-weight: 600;
+}
+.claims-mode-write .claims-mode {
+  color: #ffb07a;
+}
+.claims-mode-read .claims-mode {
+  color: var(--aqua);
+}
+.claims-mode-intent {
+  opacity: 0.75;
+}
+.claims-tag {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  color: var(--ink-soft);
+  font-size: 10px;
+}
+.claims-conflict {
+  margin: 0 3px 8px;
+  color: #ffb9aa;
+  font-size: 12px;
+}
+.claims-events summary {
+  cursor: pointer;
+  color: var(--ink-soft);
+  font-size: 11px;
+}
+.claims-event {
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+.claims-events time {
+  font-family: var(--mono);
 }

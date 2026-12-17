@@ -121,7 +121,11 @@ export function SessionNode({ data }: NodeProps<SessionNodeType>) {
       <div className="scard-tags">
         {s.santaro && (
           <span className={`domain-chip is-${s.santaro.role}`}>
-            {s.santaro.role === "orchestrator" ? "Orchestrator" : "Subagent"}
+            {s.santaro.role === "orchestrator"
+              ? "Orchestrator"
+              : s.santaro.depth && s.santaro.depth > 1
+                ? `Subagent · layer ${s.santaro.depth}`
+                : "Subagent"}
           </span>
         )}
         {s.santaro?.role !== "orchestrator" && (

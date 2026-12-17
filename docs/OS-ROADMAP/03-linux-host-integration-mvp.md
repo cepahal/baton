@@ -402,43 +402,51 @@ Rust is a strong choice for the coordinator, protocol, graph service, and CLI. K
 ## 13. Build order
 
 ### Step 0: inspect and document actual project interfaces
+
 - Clone/check out the current Baton, Santaro, and Keegan repositories.
 - Identify their real entry points, protocols, dependencies, and current status.
 - Write a one-page responsibility map.
 - Do not design adapters around guessed APIs.
 
 ### Step 1: protocol and coordinator skeleton
+
 - Define IDs, task states, agent states, event envelope, and command schemas.
 - Implement Unix socket server and `osctl status`.
 - Add SQLite migrations and event persistence.
 
 ### Step 2: workspace manager
+
 - Create and delete isolated workspaces.
 - Capture base revision and changed files.
 - Add diff and patch submission.
 
 ### Step 3: reservations and recovery
+
 - Implement read/write claims.
 - Add leases, heartbeats, expiry, and cleanup.
 - Add stale-version rejection.
 - Write concurrency and crash-recovery tests.
 
 ### Step 4: Santaro adapter
+
 - Launch one delegated agent in its isolated workspace.
 - Stream lifecycle events.
 - Support cancellation and result collection.
 
 ### Step 5: Keegan adapter
+
 - Fetch project context and graph search results.
 - Attach context provenance to tasks.
 - Avoid duplicating its indexing engine.
 
 ### Step 6: Baton event/UI integration
+
 - Display tasks, delegation tree, agent status, claims, and diffs.
 - Add approval and cancellation controls.
 - Keep UI state derived from coordinator events.
 
 ### Step 7: first end-to-end demo
+
 Run a real multi-agent coding task with at least two agents:
 
 - Agent A changes one part of a project.

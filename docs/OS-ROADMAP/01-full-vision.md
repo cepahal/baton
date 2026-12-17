@@ -75,16 +75,16 @@ Desktop shell                    Remote task clients
 
 ### Layer responsibilities
 
-| Layer | Responsibility |
-|---|---|
-| Interaction | CLI, phone PWA, desktop shell, external agent interfaces |
-| Native command API | Versioned, typed operations and event subscriptions |
-| Identity and policy | Users, agents, capabilities, scopes, approval rules, audit |
-| Agent runtime | Task lifecycle, delegation, model routing, handoffs |
-| Graph services | Filesystem graph, project graph, process/device/node relationships |
-| Coordination | Reservations, leases, isolated workspaces, conflict detection, integration |
-| Native OS services | Filesystem access, process lifecycle, events, networking, resource discovery |
-| Linux foundation | Kernel, systemd, drivers, standard filesystems, networking |
+| Layer               | Responsibility                                                               |
+| ------------------- | ---------------------------------------------------------------------------- |
+| Interaction         | CLI, phone PWA, desktop shell, external agent interfaces                     |
+| Native command API  | Versioned, typed operations and event subscriptions                          |
+| Identity and policy | Users, agents, capabilities, scopes, approval rules, audit                   |
+| Agent runtime       | Task lifecycle, delegation, model routing, handoffs                          |
+| Graph services      | Filesystem graph, project graph, process/device/node relationships           |
+| Coordination        | Reservations, leases, isolated workspaces, conflict detection, integration   |
+| Native OS services  | Filesystem access, process lifecycle, events, networking, resource discovery |
+| Linux foundation    | Kernel, systemd, drivers, standard filesystems, networking                   |
 
 ## 4. The three existing projects
 
@@ -403,6 +403,7 @@ Use standard Linux filesystems at first. A graph overlay is a service and API, n
 ## 13. Suggested implementation milestones
 
 ### Milestone 1: Linux host MVP
+
 - Minimal Debian host.
 - One local coordinator daemon and versioned command API.
 - Santaro execution adapter.
@@ -413,6 +414,7 @@ Use standard Linux filesystems at first. A graph overlay is a service and API, n
 - CLI for status, tasks, claims, diffs, and basic graph queries.
 
 ### Milestone 2: Graph layer
+
 - Stable graph IDs and SQLite schema.
 - Filesystem watcher plus reconciliation.
 - Project/file/symbol relationships.
@@ -420,6 +422,7 @@ Use standard Linux filesystems at first. A graph overlay is a service and API, n
 - Version/hash-aware reads and writes.
 
 ### Milestone 3: Swarm coordination
+
 - Agent registry and delegation tree.
 - Claims, leases, heartbeat, expiry, and crash recovery.
 - Workspace diff and integration queue.
@@ -427,24 +430,28 @@ Use standard Linux filesystems at first. A graph overlay is a service and API, n
 - Live graph visualization.
 
 ### Milestone 4: Distributed nodes
+
 - Secure pairing and private connectivity.
 - Node registry and resource discovery.
 - Remote job execution and artifact transfer.
 - Basic scheduling and role configuration.
 
 ### Milestone 5: Local intelligence and policy
+
 - Capability and scope policy engine.
 - Sandboxing and approvals.
 - Local command-navigation model.
 - Evaluation dataset and safety tests.
 
 ### Milestone 6: Phone experience and custom image
+
 - Baton PWA integration.
 - Notifications, approvals, task monitoring.
 - Reproducible x86_64 and ARM64 images.
 - Optional minimal desktop/status UI.
 
 ### Milestone 7: Long-term system evolution
+
 - Finer-grained symbol/resource coordination.
 - More sophisticated graph queries and semantic retrieval.
 - Policy-aware predictive scheduling.

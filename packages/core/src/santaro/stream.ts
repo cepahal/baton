@@ -12,8 +12,11 @@ import { oneLine, summarizeText } from "../transcript/tool-format.js";
  * "Santaro streams" in docs/spec.md.
  */
 
-/** The CLIs Santaro delegates to, plus its own local command runner. */
-export const SANTARO_MODELS = ["codex", "agy", "claude", "local"] as const;
+/**
+ * The CLIs Santaro delegates to (opencode runs a local model such as Qwen3.6
+ * 35B-A3B), plus its own local command runner.
+ */
+export const SANTARO_MODELS = ["codex", "agy", "claude", "opencode", "local"] as const;
 export const SantaroModel = z.enum(SANTARO_MODELS);
 export type SantaroModel = z.infer<typeof SantaroModel>;
 
@@ -309,6 +312,70 @@ function agyParser(): SantaroStreamParser {
   };
 }
 
+/** opencode `run --format json`: text, reasoning and tool_use parts, one record each. */
+function opencodeParser(): SantaroStreamParser {
+  return {
+    parseLine(line) {
+      const record = parseJson(line);
+      if (!record) return [];
+      const part = obj(record.part);
+      switch (str(record.type)) {
+        case "text": {
+          const text = str(part?.text) ?? "";
+          return text.trim() ? [{ kind: "reply", text }] : [];
+        }
+        case "reasoning": {
+          const text = str(part?.text) ?? "";
+          return text.trim() ? [{ kind: "thinking", text }] : [];
+        }
+        case "tool_use": {
+          const name = str(part?.tool) ?? "tool";
+          const toolUseId = str(part?.callID) ?? str(part?.id) ?? "tool";
+          const state = obj(part?.state);
+          const params = obj(state?.input) ?? {};
+          const input: Record<string, JsonValue> = {};
+          for (const [k, v] of Object.entries(params)) input[k] = json(v);
+          const target =
+            str(params.command) ??
+            str(params.filePath) ??
+            str(params.path) ??
+            str(params.pattern) ??
+            str(params.url) ??
+            "";
+          const failed = str(state?.status) === "error";
+          const output = str(state?.output) ?? str(state?.error) ?? "";
+          const head = oneLine(target ? `${name} ${target}` : name);
+          return [
+            { kind: "tool_call", text: head, meta: { toolName: name, toolUseId, input } },
+            {
+              kind: "tool_result",
+              text: oneLine(
+                failed ? `${head} → error: ${summarizeText(output || "failed")}` : `${head} → ok`,
+              ),
+              meta: meta({
+                toolUseId,
+                toolName: name,
+                isError: failed,
+                lines: output ? output.split(/\r?\n/).length : 0,
+                full: output,
+              }),
+            },
+          ];
+        }
+        case "error": {
+          const error = obj(record.error);
+          const message =
+            str(obj(error?.data)?.message) ?? str(error?.message) ?? JSON.stringify(record.error);
+          return [systemDraft(`opencode: ${message}`, { source: "error" })];
+        }
+        default:
+          return [];
+      }
+    },
+    flush: () => [],
+  };
+}
+
 /** Santaro's `run_local`: command, command_result, refused, and message records. */
 function localParser(): SantaroStreamParser {
   const commands = new Map<string, string>();
@@ -393,6 +460,8 @@ export function createSantaroStreamParser(
       return codexParser(options.cwd);
     case "agy":
       return agyParser();
+    case "opencode":
+      return opencodeParser();
     case "local":
       return localParser();
   }

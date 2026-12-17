@@ -204,10 +204,12 @@ export const SantaroSession = z.object({
   title: z.string().min(1).max(120).optional(),
   domain: DomainLabel.optional(),
   category: z.string().optional(),
+  /** Delegation layer: 1 for a task the orchestrator routed, up to Santaro's max_depth (3). */
+  depth: z.number().int().min(1).max(8).optional(),
 });
 export type SantaroSession = z.infer<typeof SantaroSession>;
 
-const SantaroUsageModel = z.enum(["codex", "claude", "agy", "local"]);
+const SantaroUsageModel = z.enum(["codex", "claude", "agy", "opencode", "local"]);
 const Source = z.enum(["observed", "estimated"]).catch("estimated");
 
 export const SantaroUsage = z.object({
@@ -216,7 +218,7 @@ export const SantaroUsage = z.object({
   threshold_pct: z.number().optional(),
   models: z.array(
     z.object({
-      model: z.enum(["codex", "claude", "agy"]),
+      model: z.enum(["codex", "claude", "agy", "opencode"]),
       five_hour_pct: z.number(),
       weekly_pct: z.number(),
       /** `observed`: anchored to the backend's own report; `estimated`: Santaro's guess. */
@@ -255,6 +257,41 @@ export const SantaroUsage = z.object({
     .default([]),
 });
 export type SantaroUsage = z.infer<typeof SantaroUsage>;
+
+/**
+ * Santaro's `/v1/claims`: live file leases of delegated runs and recent claim
+ * events. A `write` claim is an exclusive edit, `read` a shared read, `intent`
+ * a soft plan that never blocks; `isolated` runs work in their own git worktree
+ * and merge back when done.
+ */
+export const SantaroClaims = z.object({
+  now: z.number().int(),
+  claims: z
+    .array(
+      z.object({
+        task_id: z.string(),
+        path: z.string(),
+        mode: z.enum(["write", "read", "intent"]),
+        isolated: z.boolean(),
+        granted: z.number().int(),
+        expires: z.number().int(),
+      }),
+    )
+    .max(5000),
+  events: z
+    .array(
+      z.object({
+        id: z.number().int(),
+        at: z.number().int(),
+        task_id: z.string(),
+        event: z.string().max(64),
+        paths: z.array(z.string()).max(1000),
+        detail: z.string().nullable(),
+      }),
+    )
+    .max(500),
+});
+export type SantaroClaims = z.infer<typeof SantaroClaims>;
 
 export const SessionInfo = z.object({
   santaro: SantaroSession.optional(),

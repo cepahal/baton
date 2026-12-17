@@ -86,6 +86,8 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
       "cancel_task",
       "get_usage_report",
       "run_local",
+      "list_claims",
+      "integrate_task",
     ].map((name) => `mcp__santaro__${name}`);
     if (reference.graph) tools.push(...KEEGAN_TOOLS);
     const instructions = orchestratorInstructions(run, reference);
@@ -228,7 +230,9 @@ export function orchestratorInstructions(
   return [
     "Act as the user's Santaro orchestrator and work autonomously until the request is done.",
     `Use ${run.cwd} as the default working_dir. Set baton.orchestrator_id to ${run.id} on every route_task and run_local, and give each a short baton.title.`,
-    "Parallel work: start independent tasks with async_mode=true. In `files`, list the paths each task will edit; Santaro runs tasks with overlapping files one after another and disjoint ones together, so split work by file. Set read_only for research or review. Put an earlier task's ID in baton.depends_on when a task builds on it.",
+    "Parallel work: start independent tasks with async_mode=true. In `files`, list the paths each task will edit, in `reads` the paths it relies on, and in `intents` paths it may touch later. Santaro leases these claims: disjoint tasks share the folder, and overlapping writers in a git repository run at the same time in isolated worktrees that merge back when they finish (outside git they run one after another). Check list_claims to split work so it rarely overlaps. Set read_only for research or review. Put an earlier task's ID in baton.depends_on when a task builds on it.",
+    "Conflicts: a task whose isolated changes no longer apply ends with status `conflict` and keeps its patch. Settle it with integrate_task: retry once the other work is in, three_way to merge with conflict markers and then route a task to resolve them, or discard and re-route.",
+    'Delegation layers: workers can delegate too, up to three layers. A layer-1 CLI can hand pieces to a different CLI, which can hand pieces to the local Qwen3.6 model (preferred_model="opencode"), which works alone. Route small, well-specified edits straight to opencode to save quota.',
     "Waiting: call wait_for_tasks with the IDs you started and call it again until every task has finished. Never stop to ask whether to keep waiting. Your Santaro server stops when your reply ends, killing unfinished tasks, so never end a reply while tasks you started are running unless you cancel them first.",
     "Monitoring: wait_for_tasks returns early on new errors or a stall, with a local model's progress note. Cancel a task with cancel_task when it is stuck or going the wrong way, then re-route the remaining work.",
     "Quota: when route_task returns confirmation_required and offers spillover backends, re-route at once with preferred_model set to the first spillover. Ask the user only before force_override=true.",

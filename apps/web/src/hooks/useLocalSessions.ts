@@ -1,4 +1,10 @@
-import type { BatonEvent, CanvasPoint, SantaroUsage, SessionInfo } from "@baton/core";
+import type {
+  BatonEvent,
+  CanvasPoint,
+  SantaroClaims,
+  SantaroUsage,
+  SessionInfo,
+} from "@baton/core";
 import { useEffect, useState } from "react";
 import { batonFetch } from "../lib/mcp-app.js";
 
@@ -33,6 +39,10 @@ export function useLocalSessions(): SessionInfo[] {
 
 export function useLocalUsage(enabled: boolean) {
   return useLocalPoll<SantaroUsage>(enabled ? "/local/santaro/usage" : undefined, 3000);
+}
+
+export function useLocalClaims(enabled: boolean) {
+  return useLocalPoll<SantaroClaims>(enabled ? "/local/santaro/claims" : undefined, 2000);
 }
 
 export function useLocalHistory(id: string | undefined) {

@@ -12,6 +12,7 @@ import { SessionActions, TeamSessionList } from "./components/McpSessionActions.
 import { MySessionDetails } from "./components/MySessions.js";
 import { Opening } from "./components/Opening.js";
 import { PanelBoundary } from "./components/PanelBoundary.js";
+import { SantaroClaims } from "./components/SantaroClaims.js";
 import { SantaroUsage } from "./components/SantaroUsage.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { VaultBadge } from "./components/VaultBadge.js";
@@ -20,6 +21,7 @@ import { useConnection } from "./hooks/useConnection.js";
 import { useHandoffs } from "./hooks/useHandoffs.js";
 import {
   publishLocalSession,
+  useLocalClaims,
   useLocalPoll,
   useLocalSessions,
   useLocalUsage,
@@ -128,6 +130,7 @@ export function App({ me }: { me: MeResponse | undefined }) {
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set(savedLayout.hidden));
   const [placed, setPlaced] = useState<ReadonlySet<string>>(() => new Set(savedLayout.placed));
   const localUsage = useLocalUsage(personal && !embedded);
+  const localClaims = useLocalClaims(personal && !embedded);
   const notes = personal ? personalNotes : teamNotes;
   const canvasHandoffs = snapshot?.handoffs ?? handoffs.handoffs;
   const [canvasRun, setCanvasRun] = useState(savedLayout.conversation);
@@ -594,6 +597,15 @@ export function App({ me }: { me: MeResponse | undefined }) {
             <details className="usage-drawer">
               <summary>Santaro usage</summary>
               <SantaroUsage usage={snapshot?.usage ?? localUsage} now={now} />
+            </details>
+          )}
+          {personal && localClaims && (
+            <details className="usage-drawer">
+              <summary>
+                File claims
+                {localClaims.claims.length > 0 ? ` · ${localClaims.claims.length} held` : ""}
+              </summary>
+              <SantaroClaims claims={localClaims} sessions={local} />
             </details>
           )}
         </section>

@@ -73,21 +73,21 @@ Follow the current stable LFS book rather than copying an old tutorial. LFS is a
 
 Target a headless, terminal-first machine.
 
-| Component | Initial choice |
-|---|---|
-| Kernel | Linux kernel built/configured for target VM |
-| Init/service manager | systemd |
-| Filesystem | ext4 initially |
-| Networking | systemd-networkd or another minimal, documented configuration |
-| Remote access | OpenSSH |
-| Shell | Bash or another standard shell |
-| Core utilities | LFS base system |
-| Service implementation | Rust |
-| Metadata store | SQLite |
-| Local IPC | Unix domain socket |
-| API encoding | Versioned JSON initially |
-| UI | TTY/SSH CLI; no desktop environment |
-| Build/test | Git, compiler/toolchain, test utilities as needed |
+| Component              | Initial choice                                                |
+| ---------------------- | ------------------------------------------------------------- |
+| Kernel                 | Linux kernel built/configured for target VM                   |
+| Init/service manager   | systemd                                                       |
+| Filesystem             | ext4 initially                                                |
+| Networking             | systemd-networkd or another minimal, documented configuration |
+| Remote access          | OpenSSH                                                       |
+| Shell                  | Bash or another standard shell                                |
+| Core utilities         | LFS base system                                               |
+| Service implementation | Rust                                                          |
+| Metadata store         | SQLite                                                        |
+| Local IPC              | Unix domain socket                                            |
+| API encoding           | Versioned JSON initially                                      |
+| UI                     | TTY/SSH CLI; no desktop environment                           |
+| Build/test             | Git, compiler/toolchain, test utilities as needed             |
 
 A minimal text-console system is sufficient. Add a lightweight graphical environment only if a concrete interaction requirement cannot be met through the terminal or phone PWA.
 

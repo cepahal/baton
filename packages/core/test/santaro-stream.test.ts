@@ -166,4 +166,30 @@ describe("Santaro stream parser", () => {
     expect(drafts[1]?.meta?.isError).toBe(true);
     expect(drafts[3]?.text).toContain("refused");
   });
+
+  it("reads opencode run --format json parts", () => {
+    const drafts = parse("opencode", [
+      { type: "step_start", part: { type: "step-start" } },
+      {
+        type: "tool_use",
+        part: {
+          tool: "write",
+          callID: "call_1",
+          state: {
+            status: "completed",
+            input: { content: "hi from qwen", filePath: "/work/app/hello.txt" },
+            output: "Wrote file successfully.",
+          },
+        },
+      },
+      { type: "step_finish", part: { tokens: { total: 13204, input: 13121, output: 83 } } },
+      { type: "text", part: { messageID: "m2", text: "SANTARO_STATUS: COMPLETE" } },
+      { type: "error", error: { name: "APIError", data: { message: "model not loaded" } } },
+      "not json",
+    ]);
+    expect(drafts.map((d) => d.kind)).toEqual(["tool_call", "tool_result", "reply", "system"]);
+    expect(drafts[0]?.text).toBe("write /work/app/hello.txt");
+    expect(drafts[1]?.meta?.isError).toBe(false);
+    expect(drafts[3]?.text).toContain("model not loaded");
+  });
 });
