@@ -11,5 +11,11 @@ export default defineConfig({
   resolve: { conditions },
   ssr: { resolve: { conditions } },
   // Never touch the user's real agentlink registry.
-  test: { env: { AGENTLINK_HOME: join(tmpdir(), `baton-test-agentlink-${process.pid}`) } },
+  test: {
+    // Git-heavy tests (handoff code attachments) spawn dozens of `git` processes; on
+    // Windows with Defender each spawn costs ~250ms, so the 5s default is too tight.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
+    env: { AGENTLINK_HOME: join(tmpdir(), `baton-test-agentlink-${process.pid}`) },
+  },
 });

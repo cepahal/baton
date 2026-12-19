@@ -16,20 +16,24 @@ export function AgentCheckboxes({
   }
   return (
     <ul className="agent-choice-list" aria-label="Available agents">
-      {choices.map((choice) => (
-        <li key={choice.id}>
-          <label>
-            <input
-              type="checkbox"
-              checked={selected.includes(choice.id)}
-              disabled={disabled}
-              onChange={(event) => onToggle(choice.id, event.currentTarget.checked)}
-            />
-            <span>{choice.label}</span>
-            {choice.local && <small>local</small>}
-          </label>
-        </li>
-      ))}
+      {choices.map((choice) => {
+        const unavailable = choice.available === false;
+        return (
+          <li key={choice.id} data-unavailable={unavailable || undefined}>
+            <label title={unavailable ? choice.installHint : undefined}>
+              <input
+                type="checkbox"
+                checked={!unavailable && selected.includes(choice.id)}
+                disabled={disabled || unavailable}
+                onChange={(event) => onToggle(choice.id, event.currentTarget.checked)}
+              />
+              <span>{choice.label}</span>
+              {choice.local && <small>local</small>}
+              {unavailable && choice.installHint && <small>{choice.installHint}</small>}
+            </label>
+          </li>
+        );
+      })}
     </ul>
   );
 }

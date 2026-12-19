@@ -69,6 +69,8 @@ export const DaemonConfig = z.object({
   /** Most recent sessions per agent shown at startup, however old. */
   recent: int(0),
   poll: z.boolean(),
+  /** Opt in to shared compute: a listener on the Tailscale interface (`baton start --remote`). */
+  sharedCompute: z.boolean().optional(),
   logLevel: z.enum(LOG_LEVELS),
   /** Built viewer (`apps/web/dist`) served at `/`. */
   webDir: z.string().min(1),
@@ -154,6 +156,7 @@ export function resolveConfig(
     activeMinutes: input.activeMinutes ?? 120,
     recent: input.recent ?? DEFAULT_RECENT,
     poll: input.poll ?? false,
+    sharedCompute: input.sharedCompute ?? false,
     logLevel: input.logLevel ?? "info",
     webDir: input.webDir ?? defaultWebDir(),
     summarizer: input.summarizer ?? "ollama",

@@ -89,3 +89,27 @@ describe("orchestrator launch plans", () => {
     expect(plan.input).toContain("Solve y' = 2x.");
   });
 });
+
+describe("Windows cmd shims", () => {
+  it("never puts the prompt in argv for a .cmd shim", async () => {
+    const { buildLaunchPlan } = await import("../src/orchestrator-runner.js");
+    const secret = '100% of $PATH & "quoted"\nsecond line';
+    for (const backend of ["claude-code", "cursor"] as const) {
+      const plan = buildLaunchPlan({
+        run: { id: "r", effort: "default", cwd: "C:\\p", title: "t", resumed: false } as never,
+        choice: { id: `${backend}:x`, backend, label: "x" } as never,
+        router: { command: "santaro", args: [], env: {} },
+        instructions: "INSTR",
+        message: secret,
+        command: "C:\\bin\\agent.cmd",
+        files: { result: "r.txt", config: "c.json", prompt: "p.md" },
+        platform: "win32",
+      });
+      expect(plan.args.some((arg) => arg.includes("second line"))).toBe(false);
+      expect(
+        plan.input.includes("second line") ||
+          plan.files.some((f) => f.contents.includes("second line")),
+      ).toBe(true);
+    }
+  });
+});

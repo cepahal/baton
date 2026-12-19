@@ -202,11 +202,7 @@ export function FileGraph({ graph, agents }: { graph: ProjectGraph; agents: Agen
     : [];
   return (
     <div className="file-graph" ref={wrapRef}>
-      <canvas
-        ref={canvasRef}
-        className="file-graph-canvas"
-        aria-label="Project map"
-      />
+      <canvas ref={canvasRef} className="file-graph-canvas" aria-label="Project map" />
       <div className="file-graph-controls">
         <button type="button" onClick={() => zoomBy(view.current, canvasRef.current, 1.3)}>
           +
@@ -249,9 +245,7 @@ function resolveNodePath(root: string, path: string): string {
   if (/^(?:[a-z]:[\\/]|\\\\|\/)/i.test(source)) return source;
   const separator = root.includes("\\") ? "\\" : "/";
   const base = root.replace(/[\\/]+$/, "");
-  return source
-    ? `${base}${separator}${source.replace(/[\\/]/g, separator)}`
-    : base;
+  return source ? `${base}${separator}${source.replace(/[\\/]/g, separator)}` : base;
 }
 
 function indexFiles(layout: Layout): FileIndex {
@@ -676,7 +670,9 @@ function drawSpider(ctx: CanvasRenderingContext2D, c: Crawl, accent: string, t: 
         const distance = Math.hypot(dx, dy);
         if (distance < candidate.node.r + 10 || distance > 160) continue;
         const angle = Math.atan2(dy, dx);
-        const difference = Math.abs(Math.atan2(Math.sin(angle - desired), Math.cos(angle - desired)));
+        const difference = Math.abs(
+          Math.atan2(Math.sin(angle - desired), Math.cos(angle - desired)),
+        );
         if (difference > 0.9) continue;
         const score = difference * 70 + distance * 0.04;
         if (score < bestScore) {

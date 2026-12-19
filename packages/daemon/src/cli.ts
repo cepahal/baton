@@ -65,6 +65,7 @@ http://127.0.0.1:<port>, or with --server sends them to a team server.
   --active-minutes <n>  How recent a change makes a session active (default 120)
   --recent <n>          Also show each agent's n most recent sessions, however old (default ${DEFAULT_RECENT})
   --poll                Poll files instead of using native file events
+  --remote              Shared compute: also listen on this machine's Tailscale address (or BATON_REMOTE=1)
   --web-dir <dir>       Built viewer to serve at / (default apps/web/dist)
   --server <url>        Team server (ws://host:port); the token comes from BATON_TOKEN
   --name <name>         Name teammates see for this machine (default OS username)
@@ -126,6 +127,7 @@ const Env = z.object({
   BATON_SUMMARIZER: z.string().min(1).optional(),
   BATON_SUMMARIZER_MODEL: z.string().min(1).optional(),
   BATON_OLLAMA_URL: z.string().min(1).optional(),
+  BATON_REMOTE: z.string().min(1).optional(),
   /** Where `pnpm baton …` was typed: pnpm runs scripts from the repo root, and says where it came from here. */
   INIT_CWD: z.string().min(1).optional(),
 });
@@ -186,7 +188,13 @@ export function parseCli(
         if (values.server !== undefined && token === undefined) {
           return { command: "error", message: "--server needs the team token in BATON_TOKEN" };
         }
+        const sharedCompute =
+          values.remote === true || ["1", "true"].includes(vars?.BATON_REMOTE?.toLowerCase() ?? "");
+        if (sharedCompute && values.server !== undefined) {
+          return { command: "error", message: "--remote can't be combined with --server" };
+        }
         const config = resolveConfig({
+          sharedCompute,
           port: values.port,
           projectsDir: values["projects-dir"],
           codexDir: values["codex-dir"],
@@ -223,6 +231,7 @@ export function parseCli(
           "state-file",
           "backlog",
           "poll",
+          "remote",
           "server",
           "name",
           "queue-dir",
@@ -352,6 +361,7 @@ function parse(argv: readonly string[]) {
       "active-minutes": { type: "string" },
       recent: { type: "string" },
       poll: { type: "boolean" },
+      remote: { type: "boolean" },
       "log-level": { type: "string" },
       "web-dir": { type: "string" },
       server: { type: "string" },

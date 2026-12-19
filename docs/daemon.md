@@ -212,6 +212,8 @@ and isn't a local origin (stops other websites in your browser), gets a 403.
 That covers WebSocket upgrades too. Local origins get CORS headers, so a Vite
 dev server on another port can call `/sessions`.
 
+**Exception: shared compute.** `baton start --remote` (or `BATON_REMOTE=1`) also starts a second listener, on this machine's Tailscale address only (default port `7778`, `BATON_REMOTE_PORT`). It is off unless asked for. The viewer server above stays on `127.0.0.1`. The Tailscale listener answers only Tailscale source addresses; every route except `GET /remote/v1/hello` (which returns `{baton, protocol}` and nothing else) requires an identity-signed message from a paired machine, and `POST /remote/v1/pair/request` is rate-limited per source address with at most 16 pending requests. See [shared-compute-mvp.md](shared-compute-mvp.md).
+
 ## Open questions
 
 ## Later: resuming across restarts

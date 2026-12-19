@@ -592,7 +592,7 @@ export function App({ me }: { me: MeResponse | undefined }) {
             className="workspace-surface"
             aria-label={personal ? "My Sessions" : "Team Sessions"}
           >
-            {!embedded && loopback && personal && <RemoteComputePanel />}
+            {!embedded && loopback && !personal && <RemoteComputePanel />}
             {embedded && (
               <AgentSelectionPanel
                 catalog={agentSettings.catalog ?? snapshot?.agentCatalog}

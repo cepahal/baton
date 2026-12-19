@@ -1,9 +1,37 @@
-# Baton for Windows x64
+# Baton Desktop
 
-Extract the entire ZIP and open **Baton.exe**. Baton uses the Windows WebView2 runtime and keeps its local service available to the desktop window and MCP sidebar. The package includes Node. While the local service starts, the opening animation plays and holds on the Baton logo until it is ready. Santaro and Keegan are separate downloads: install them to enable delegation and project search, and Baton finds them through the [agentlink registry](../docs/agentlink.md).
+Baton ships desktop wrappers for Windows x64 (WebView2) and macOS (AppKit + WKWebView) that bundle Node and keep the local service available to the desktop window and MCP sidebar. Santaro and Keegan are separate downloads: install them to enable delegation and project search, and Baton finds them through the [agentlink registry](../docs/agentlink.md).
+
+## Windows x64
+
+Extract the entire ZIP and open **Baton.exe**. Baton uses the Windows WebView2 runtime. While the local service starts, the opening animation plays and holds on the Baton logo until it is ready.
 
 Open **My Sessions** and select a saved conversation to continue it. The local service stores orchestrator prompts, replies, settings and pending questions under `%LOCALAPPDATA%\baton`. An interrupted turn can be continued from its card. Workers use their existing Santaro database.
 
-## MCP sidebar
+## macOS
 
-Opening Baton once registers it in the agentlink registry. Install Santaro, add it to your MCP Apps host, and use **open_baton**: Santaro finds the sidebar, daemon and port from that entry. The desktop window can be closed while the sidebar is in use.
+Build an unsigned **Baton.app** on macOS (requires Node, pnpm, and Xcode Command Line Tools):
+
+```sh
+./desktop/mac/build.sh
+```
+
+This packages `dist/Baton.app` with the bundled Node runtime, daemon, and web viewer. It does not run `codesign` or notarization automatically. To sign and notarize for distribution with a Developer ID certificate:
+
+```sh
+codesign --force --options runtime --timestamp --sign "Developer ID Application: <Your Name> (<TEAM_ID>)" \
+  dist/Baton.app/Contents/Resources/runtime/node
+codesign --force --options runtime --timestamp --sign "Developer ID Application: <Your Name> (<TEAM_ID>)" \
+  dist/Baton.app
+ditto -c -k --keepParent dist/Baton.app dist/Baton-macos.zip
+xcrun notarytool submit dist/Baton-macos.zip --keychain-profile "baton-notary" --wait
+xcrun stapler staple dist/Baton.app
+```
+
+The local service stores state and logs under `~/.local/state/baton` (or `$XDG_STATE_HOME/baton`).
+
+## MCP sidebar and `--sidebar <url>`
+
+Opening Baton once registers it in the agentlink registry, including an optional `desktop` launcher when the packaged app is present (or `BATON_DESKTOP_APP` is set). Install Santaro, add it to your MCP Apps host, and use **open_baton**: Santaro finds the sidebar, daemon, port, and desktop launcher from that entry. The desktop window can be closed while the sidebar is in use.
+
+Both `Baton.exe` and `Baton.app/Contents/MacOS/Baton` accept `--sidebar <url>` (loopback `http`/`https` URLs only) to open a narrow window docked to the right edge of the primary screen.

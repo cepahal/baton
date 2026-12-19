@@ -1,0 +1,10 @@
+time=2026-12-19T01:03:31.504-06:00 level=INFO source=app_windows.go:281 msg="starting Ollama" app=C:\Users\grant\AppData\Local\Programs\Ollama version=0.40.24 OS=Windows/10.0.26300
+time=2026-12-19T01:03:31.505-06:00 level=INFO source=app.go:238 msg="initialized tools registry" tool_count=0
+time=2026-12-19T01:03:31.514-06:00 level=INFO source=app.go:253 msg="starting ollama server"
+time=2026-12-19T01:03:31.514-06:00 level=INFO source=app.go:285 msg="starting ui server" port=60724
+time=2026-12-19T01:03:31.515-06:00 level=ERROR source=app.go:312 msg="failed to load has completed first run" error="open database: ping database: unable to open database file: The filename, directory name, or volume label syntax is incorrect."
+time=2026-12-19T01:03:31.515-06:00 level=ERROR source=app.go:318 msg="failed to set has completed first run" error="open database: ping database: unable to open database file: The filename, directory name, or volume label syntax is incorrect."
+time=2026-12-19T01:03:31.516-06:00 level=ERROR source=app.go:353 msg="failed to load onboarding state" error="load settings: open database: ping database: unable to open database file: The filename, directory name, or volume label syntax is incorrect."
+time=2026-12-19T04:31:15.688-06:00 level=INFO source=app_windows.go:281 msg="starting Ollama" app=C:\Users\grant\AppData\Local\Programs\Ollama version=0.40.24 OS=Windows/10.0.26300
+time=2026-12-19T04:31:15.688-06:00 level=INFO source=eventloop.go:310 msg="existing instance found, not focusing due to startHidden"
+time=2026-12-19T04:31:15.689-06:00 level=INFO source=app_windows.go:79 msg="existing instance found, exiting"

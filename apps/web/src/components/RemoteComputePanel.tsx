@@ -1,79 +1,117 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
+import { z } from "zod";
 import { useLocalPoll } from "../hooks/useLocalSessions.js";
 import { batonFetch } from "../lib/mcp-app.js";
 
-type PublicPeer = {
-  identity: { machineId: string; name: string; os: string; arch: string; fingerprint: string };
-  address: string;
-  pairedAt: string;
-};
-type RemoteModel = {
-  id: string;
-  label: string;
-  classification: "open" | "non-open" | "unknown";
-  backend: string;
-};
-type RemoteTask = {
-  id: string;
-  direction: "incoming" | "outgoing";
-  peerMachineId: string;
-  peerName: string;
-  requesterMachineId: string;
-  requesterAgent: string;
-  requesterUser: string;
-  modelId: string;
-  classification: string;
-  workspaceId: string;
-  workingDirectory: string;
-  promptPreview: string;
-  state: string;
-  resources?: { metrics: Array<{ id: string; label: string; utilizationPercent: number }> };
-  claims?: {
-    claims: Array<{
-      task_id: string;
-      path: string;
-      mode: "write" | "read" | "intent";
-      isolated: boolean;
-      expires: number;
-    }>;
-  };
-  approvalExpiresAt?: number;
-  result?: string;
-  error?: string;
-};
-type RemoteOverview = {
-  identity: { machineId: string; name: string; fingerprint: string };
-  tailnet: {
-    running: boolean;
-    peers: Array<{ id: string; name: string; os: string; online: boolean; addresses: string[] }>;
-  };
-  peers: {
-    peers: PublicPeer[];
-    pending: Array<{
-      id: string;
-      direction: "incoming" | "outgoing";
-      target: { name: string; address: string; os: string };
-      acceptedHere: boolean;
-      acceptedThere: boolean;
-      status: string;
-    }>;
-    audit: unknown[];
-  };
-  workspace: { configured: boolean; ready: boolean; id?: string; error?: string };
-  listener: { running: boolean; port: number };
-  models: RemoteModel[];
-  tasks: RemoteTask[];
-};
+const Identity = z.object({
+  machineId: z.string(),
+  name: z.string(),
+  os: z.string(),
+  arch: z.string(),
+  fingerprint: z.string(),
+});
+const PublicPeer = z.object({ identity: Identity, address: z.string(), pairedAt: z.string() });
+const RemoteModel = z.object({
+  id: z.string(),
+  label: z.string(),
+  classification: z.enum(["open", "non-open", "unknown"]),
+  backend: z.string(),
+});
+const RemoteTask = z.object({
+  id: z.string(),
+  direction: z.enum(["incoming", "outgoing"]),
+  peerMachineId: z.string(),
+  peerName: z.string(),
+  requesterMachineId: z.string(),
+  requesterAgent: z.string(),
+  requesterUser: z.string(),
+  modelId: z.string(),
+  classification: z.string(),
+  workspaceId: z.string(),
+  workingDirectory: z.string(),
+  promptPreview: z.string(),
+  state: z.string(),
+  resources: z
+    .object({
+      metrics: z.array(
+        z.object({ id: z.string(), label: z.string(), utilizationPercent: z.number() }),
+      ),
+    })
+    .optional(),
+  claims: z
+    .object({
+      claims: z.array(
+        z.object({
+          task_id: z.string(),
+          path: z.string(),
+          mode: z.enum(["write", "read", "intent"]),
+          isolated: z.boolean(),
+          expires: z.number(),
+        }),
+      ),
+    })
+    .optional(),
+  approvalExpiresAt: z.number().optional(),
+  result: z.string().optional(),
+  error: z.string().optional(),
+});
+const PendingPairing = z.object({
+  id: z.string(),
+  direction: z.enum(["incoming", "outgoing"]),
+  target: z.object({ name: z.string(), address: z.string(), os: z.string() }),
+  acceptedHere: z.boolean(),
+  acceptedThere: z.boolean(),
+  status: z.string(),
+  /** The six digits both screens must show, e.g. "482 913". */
+  code: z.string().nullable().optional(),
+  peerFingerprint: z.string().nullable().optional(),
+  repair: z.boolean().optional(),
+});
+const RemoteOverview = z.object({
+  identity: z.object({ machineId: z.string(), name: z.string(), fingerprint: z.string() }),
+  tailnet: z.object({
+    running: z.boolean(),
+    peers: z.array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        os: z.string(),
+        online: z.boolean(),
+        addresses: z.array(z.string()),
+        runsBaton: z.boolean().nullable().optional(),
+      }),
+    ),
+  }),
+  peers: z.object({
+    peers: z.array(PublicPeer),
+    pending: z.array(PendingPairing),
+    audit: z.array(z.unknown()),
+  }),
+  workspace: z.object({
+    configured: z.boolean(),
+    ready: z.boolean(),
+    id: z.string().optional(),
+    error: z.string().optional(),
+  }),
+  listener: z.object({ running: z.boolean(), port: z.number() }),
+  models: z.array(RemoteModel),
+  tasks: z.array(RemoteTask),
+});
+const Capabilities = z.object({ models: z.array(RemoteModel).default([]) });
+const ErrorBody = z.object({ error: z.string().optional() });
+type RemoteModel = z.infer<typeof RemoteModel>;
 
-async function post<T>(path: string, body?: unknown): Promise<T> {
+async function post(path: string, body?: unknown): Promise<void> {
   const response = await batonFetch(path, {
     method: "POST",
     headers: { "content-type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  const value = (await response.json().catch(() => ({}))) as T & { error?: string };
-  if (!response.ok) throw new Error(value.error ?? `Request failed (${response.status}).`);
-  return value;
+  const value = ErrorBody.safeParse(await response.json().catch(() => ({})));
+  if (!response.ok)
+    throw new Error(
+      (value.success ? value.data.error : undefined) ?? `Request failed (${response.status}).`,
+    );
 }
 
 function splitPaths(value: string) {
@@ -85,7 +123,11 @@ function splitPaths(value: string) {
 
 /** Desktop local-only machine pairing, worker selection, dispatch, and approval UI. */
 export function RemoteComputePanel() {
-  const status = useLocalPoll<RemoteOverview>("/local/remote", 2000);
+  const raw = useLocalPoll<unknown>("/local/remote", 2000);
+  const status = (() => {
+    const parsed = RemoteOverview.safeParse(raw);
+    return parsed.success ? parsed.data : undefined;
+  })();
   const [peerId, setPeerId] = useState("");
   const [models, setModels] = useState<RemoteModel[]>([]);
   const [modelId, setModelId] = useState("");
@@ -95,18 +137,24 @@ export function RemoteComputePanel() {
   const [prompt, setPrompt] = useState("");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [codesMatch, setCodesMatch] = useState<Record<string, boolean>>({});
   const paired = status?.peers.peers ?? [];
   const selectedPeer = paired.find((peer) => peer.identity.machineId === peerId);
-  const online = useMemo(
-    () => new Set(status?.tailnet.peers.flatMap((peer) => peer.addresses) ?? []),
-    [status?.tailnet.peers],
+  const waitingAddresses = new Set(
+    (status?.peers.pending ?? [])
+      .filter((item) => item.direction === "outgoing")
+      .map((item) => item.target.address),
   );
-  const availableForPairing = (status?.tailnet.peers ?? []).filter(
-    (peer) =>
-      peer.online &&
-      peer.addresses.some((address) => online.has(address)) &&
-      !paired.some((saved) => peer.addresses.includes(saved.address)),
-  );
+  // Machines running Baton first; a machine already asked is not offered again.
+  const availableForPairing = (status?.tailnet.peers ?? [])
+    .filter(
+      (peer) =>
+        peer.online &&
+        peer.addresses.length > 0 &&
+        !paired.some((saved) => peer.addresses.includes(saved.address)) &&
+        !peer.addresses.some((address) => waitingAddresses.has(address)),
+    )
+    .sort((a, b) => Number(b.runsBaton === true) - Number(a.runsBaton === true));
 
   useEffect(() => {
     if (!peerId) {
@@ -122,10 +170,17 @@ export function RemoteComputePanel() {
       signal: controller.signal,
     })
       .then(async (response) => {
-        const value = (await response.json()) as { models?: RemoteModel[]; error?: string };
-        if (!response.ok) throw new Error(value.error ?? "Could not read worker capabilities.");
+        const body: unknown = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          const failure = ErrorBody.safeParse(body);
+          throw new Error(
+            (failure.success ? failure.data.error : undefined) ??
+              "Could not read worker capabilities.",
+          );
+        }
+        const value = Capabilities.parse(body);
         if (controller.signal.aborted) return;
-        const choices = value.models ?? [];
+        const choices = value.models;
         setModels(choices);
         setModelId(choices[0]?.id ?? "");
       })
@@ -136,17 +191,28 @@ export function RemoteComputePanel() {
     return () => controller.abort();
   }, [peerId]);
 
-  async function action(run: () => Promise<unknown>) {
+  /** Runs a request; resolves true only when it succeeded. */
+  async function action(run: () => Promise<unknown>): Promise<boolean> {
     setBusy(true);
     setError(undefined);
     try {
       await run();
+      return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
+      return false;
     } finally {
       setBusy(false);
     }
   }
+
+  if (!status)
+    return (
+      <p className="remote-muted">
+        Shared compute is off or still starting. Start Baton with <code>baton start --remote</code>{" "}
+        to enable it.
+      </p>
+    );
 
   return (
     <details className="remote-compute">
@@ -186,6 +252,11 @@ export function RemoteComputePanel() {
                 {availableForPairing.map((peer) => (
                   <option key={peer.id} value={peer.id}>
                     {peer.name} · {peer.os}
+                    {peer.runsBaton === true
+                      ? " · Baton detected"
+                      : peer.runsBaton === false
+                        ? " · Baton not detected"
+                        : ""}
                   </option>
                 ))}
               </select>
@@ -211,13 +282,37 @@ export function RemoteComputePanel() {
                 <span>
                   {pending.direction} · {pending.status.replaceAll("_", " ")} ·{" "}
                   {pending.target.address}
+                  {pending.repair ? " · already paired; re-pairing" : ""}
                 </span>
+                {pending.code ? (
+                  <p className="remote-code">
+                    Confirm both screens show <strong>{pending.code}</strong>
+                  </p>
+                ) : null}
+                {pending.peerFingerprint ? (
+                  <small>Fingerprint {pending.peerFingerprint.slice(0, 16)}…</small>
+                ) : null}
               </div>
+              {pending.code && (pending.direction === "incoming" || pending.acceptedThere) ? (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={codesMatch[pending.id] === true}
+                    onChange={(event) =>
+                      setCodesMatch((current) => ({
+                        ...current,
+                        [pending.id]: event.target.checked,
+                      }))
+                    }
+                  />{" "}
+                  The codes match
+                </label>
+              ) : null}
               {pending.direction === "incoming" ? (
                 <>
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={busy || codesMatch[pending.id] !== true}
                     onClick={() =>
                       void action(() => post(`/local/remote/pair/${pending.id}/accept`))
                     }
@@ -237,7 +332,7 @@ export function RemoteComputePanel() {
               ) : pending.acceptedThere ? (
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || codesMatch[pending.id] !== true}
                   onClick={() =>
                     void action(() => post(`/local/remote/pair/${pending.id}/approve`))
                   }
@@ -287,7 +382,9 @@ export function RemoteComputePanel() {
                 reads: splitPaths(reads),
                 requesterAgent: "Baton desktop",
               }),
-            ).then(() => setPrompt(""));
+            ).then((sent) => {
+              if (sent) setPrompt("");
+            });
           }}
         >
           <h3>Dispatch to a worker</h3>

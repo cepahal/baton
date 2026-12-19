@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   loadMachineIdentity,
   signRemoteMessage,
+  stable,
   verifyRemoteMessage,
 } from "../src/remote-identity.js";
 
@@ -43,6 +44,39 @@ describe("remote machine identity", () => {
     expect(() => verifyRemoteMessage(message, { now: 200_001 })).toThrow("expired");
     expect(() => verifyRemoteMessage(message, { now: 1000, expectedPeer: second })).toThrow(
       "different machine identity",
+    );
+  });
+});
+
+describe("canonical key order", () => {
+  it("orders keys by code unit, not by locale", () => {
+    const ordered = stable({ z: 1, a: 2, B: 3, é: 4, nested: { b: 1, A: 2 } }) as Record<
+      string,
+      unknown
+    >;
+    expect(Object.keys(ordered)).toEqual(["B", "a", "nested", "z", "é"]);
+    expect(Object.keys(ordered.nested as object)).toEqual(["A", "b"]);
+  });
+});
+
+describe("clock skew window", () => {
+  const sender = loadMachineIdentity(
+    join(mkdtempSync(join(tmpdir(), "baton-identity-skew-")), "key.json"),
+  );
+
+  it("accepts a sender up to 120 seconds ahead or behind", () => {
+    const message = signRemoteMessage(sender, { a: 1 }, 1_000_000);
+    expect(() => verifyRemoteMessage(message, { now: 1_000_000 - 119_000 })).not.toThrow();
+    expect(() => verifyRemoteMessage(message, { now: 1_000_000 + 119_000 })).not.toThrow();
+  });
+
+  it("rejects beyond the window and reports the measured skew", () => {
+    const message = signRemoteMessage(sender, { a: 1 }, 1_000_000);
+    expect(() => verifyRemoteMessage(message, { now: 1_000_000 - 130_000 })).toThrow(
+      /130s ahead of this machine/,
+    );
+    expect(() => verifyRemoteMessage(message, { now: 1_000_000 + 130_000 })).toThrow(
+      /130s behind this machine/,
     );
   });
 });

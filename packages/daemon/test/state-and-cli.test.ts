@@ -137,6 +137,7 @@ describe("parseCli", () => {
         activeMinutes: 3,
         recent: 2,
         poll: true,
+        sharedCompute: false,
         logLevel: "debug",
         webDir: dirs.root,
         remote: undefined,

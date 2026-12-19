@@ -1,3 +1,4 @@
+import { extname } from "node:path";
 import type { AgentChoiceData } from "@baton/core";
 import { mcpServerConfig, tomlArray, tomlInlineTable, tomlString } from "./agent-catalog.js";
 import type { AgentCommand } from "./agentlink.js";
@@ -29,6 +30,11 @@ const SANTARO_TOOLS = [
   "integrate_task",
 ];
 
+/** A Windows `.cmd`/`.bat` shim: its arguments pass through cmd.exe, which cannot carry arbitrary text. */
+export function isCmdShim(command: string, platform: NodeJS.Platform = process.platform): boolean {
+  return platform === "win32" && [".cmd", ".bat"].includes(extname(command).toLowerCase());
+}
+
 export function buildLaunchPlan(options: {
   run: Run;
   choice: AgentChoiceData;
@@ -40,6 +46,7 @@ export function buildLaunchPlan(options: {
   extraServers?: Record<string, AgentCommand>;
   extraAllowedTools?: string[];
   env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
 }): LaunchPlan {
   const { run, choice, router, instructions, message, command, files } = options;
   const env: NodeJS.ProcessEnv = {
@@ -48,6 +55,8 @@ export function buildLaunchPlan(options: {
     MCP_TOOL_TIMEOUT: "660000",
   };
   const prompt = `${instructions}\n\nUser request:\n${message}`;
+  // Prompts are arbitrary multi-line text; a cmd.exe shim can't take them as arguments.
+  const shim = isCmdShim(command, options.platform);
   const localMcp = mcpServerConfig(router).santaro;
   const extraServers = options.extraServers ?? {};
   const extraAllowedTools = options.extraAllowedTools ?? [];
@@ -76,10 +85,9 @@ export function buildLaunchPlan(options: {
       "",
       "--allowedTools",
       [...SANTARO_TOOLS.map((name) => `mcp__santaro__${name}`), ...extraAllowedTools].join(","),
-      "--append-system-prompt",
-      instructions,
+      ...(shim ? [] : ["--append-system-prompt", instructions]),
     ];
-    return { command, args, env, input: message, files: [] };
+    return { command, args, env, input: shim ? prompt : message, files: [] };
   }
 
   if (choice.backend === "codex") {
@@ -199,6 +207,12 @@ export function buildLaunchPlan(options: {
     "--force",
   ];
   if (choice.model) args.push("--model", choice.model);
+  if (shim) {
+    args.push(
+      `Use the Santaro MCP server configured for this Cursor workspace. Read ${files.prompt} and follow it as the complete task.`,
+    );
+    return { command, args, env, input: "", files: [{ path: files.prompt, contents: prompt }] };
+  }
   args.push(`Use the Santaro MCP server configured for this Cursor workspace.\n\n${prompt}`);
   return { command, args, env, input: "", files: [] };
 }

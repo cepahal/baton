@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { findPaths, splitTextWithPaths } from "../src/lib/paths.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { findPaths, openOsPath, splitTextWithPaths } from "../src/lib/paths.js";
 
 describe("findPaths", () => {
   it("detects Windows backslash and forward-slash paths", () => {
@@ -35,5 +35,60 @@ describe("findPaths", () => {
       { type: "path", value: "C:\\a\\b.txt" },
       { type: "text", value: " (done)" },
     ]);
+  });
+});
+
+describe("openOsPath", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("uses WKWebView bridge when present", async () => {
+    const postMessage = vi.fn();
+    vi.stubGlobal("window", {
+      webkit: { messageHandlers: { baton: { postMessage } } },
+      location: { hostname: "example.com" },
+    });
+    expect(await openOsPath("/Users/dev/app/file.ts")).toBe("opened");
+    expect(postMessage).toHaveBeenCalledWith(
+      JSON.stringify({ type: "open-path", path: "/Users/dev/app/file.ts" }),
+    );
+  });
+
+  it("uses WebView2 bridge when present", async () => {
+    const postMessage = vi.fn();
+    vi.stubGlobal("window", {
+      chrome: { webview: { postMessage } },
+      location: { hostname: "example.com" },
+    });
+    expect(await openOsPath("C:\\repo\\file.ts")).toBe("opened");
+    expect(postMessage).toHaveBeenCalledWith(
+      JSON.stringify({ type: "open-path", path: "C:\\repo\\file.ts" }),
+    );
+  });
+
+  it("posts to /local/reveal on loopback when no bridge exists", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("window", { location: { hostname: "127.0.0.1" } });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await openOsPath("/Users/dev/app/src")).toBe("opened");
+    expect(fetchMock).toHaveBeenCalledWith("/local/reveal", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: "/Users/dev/app/src" }),
+    });
+  });
+
+  it("falls back to clipboard when off loopback or reveal fails", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("window", { location: { hostname: "team.example.com" } });
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    expect(await openOsPath("/Users/dev/app/src")).toBe("copied");
+    expect(writeText).toHaveBeenCalledWith("/Users/dev/app/src");
+
+    vi.stubGlobal("window", { location: { hostname: "localhost" } });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
+    expect(await openOsPath("/Users/dev/app/src")).toBe("copied");
+    expect(writeText).toHaveBeenCalledTimes(2);
   });
 });

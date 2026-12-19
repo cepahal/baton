@@ -4,7 +4,13 @@ import { join } from "node:path";
 import type { BatonEvent, SessionInfo } from "@baton/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { graphAgents, inside } from "../src/graph-agents.js";
-import { buildProjectGraph, graphProjects, isGraphProject } from "../src/project-graph.js";
+import {
+  buildProjectGraph,
+  fold,
+  graphProjects,
+  isGraphProject,
+  key,
+} from "../src/project-graph.js";
 
 const temp = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
 const cache = process.env.KEEGAN_CACHE;
@@ -116,6 +122,29 @@ describe("graphProjects", () => {
     expect(isGraphProject(root, projects)).toBe(true);
     expect(isGraphProject(tmpdir(), projects)).toBe(false);
   });
+
+  it("compares project keys and relative file folds case-insensitively on darwin and win32 only", () => {
+    expect(key("/Users/Dev/App/", "darwin")).toBe(key("/users/dev/app", "darwin"));
+    expect(key("/Users/Dev/App/", "linux")).not.toBe(key("/users/dev/app", "linux"));
+    expect(key("C:\\Users\\Dev\\App\\", "win32")).toBe(key("c:/users/dev/app", "win32"));
+    expect(fold("Src/App.ts", "darwin")).toBe("src/app.ts");
+    expect(fold("Src/App.ts", "win32")).toBe("src/app.ts");
+    expect(fold("Src/App.ts", "linux")).toBe("Src/App.ts");
+    expect(
+      isGraphProject(
+        "/users/dev/app",
+        { projects: [{ name: "app", root: "/Users/Dev/App", keegan: true }] },
+        "darwin",
+      ),
+    ).toBe(true);
+    expect(
+      isGraphProject(
+        "/users/dev/app",
+        { projects: [{ name: "app", root: "/Users/Dev/App", keegan: true }] },
+        "linux",
+      ),
+    ).toBe(false);
+  });
 });
 
 describe("graphAgents", () => {
@@ -135,6 +164,11 @@ describe("graphAgents", () => {
   it("maps paths inside the project only", () => {
     expect(inside(root, join(root, "src", "a.ts"))).toBe("src/a.ts");
     expect(inside(root, join(tmpdir(), "other", "a.ts"))).toBeUndefined();
+    expect(inside("/Users/Dev/proj", "/users/dev/proj/src/a.ts", "darwin")).toBe("src/a.ts");
+    expect(inside("/Users/Dev/proj", "/users/dev/proj/src/a.ts", "linux")).toBeUndefined();
+    expect(inside("C:\\Users\\Dev\\proj", "c:\\users\\dev\\proj\\src\\a.ts", "win32")).toBe(
+      "src/a.ts",
+    );
   });
 
   it("turns Santaro claims into visits and intents, and recent sessions into crawls", () => {

@@ -1,6 +1,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { AgentChoice } from "@baton/core";
 import { describe, expect, it } from "vitest";
 import {
   AgentPreferenceStore,
@@ -92,5 +93,71 @@ describe("installed agent catalog", () => {
     expect(() => store.update({ selected, orchestrator: "claude-code:opus" }, first)).toThrow(
       "The orchestrator must be one of the selected agents.",
     );
+  });
+
+  it("exposes desktop apps missing CLIs as unavailable entries with install hints", () => {
+    const choices = buildAgentChoices(
+      ["opencode"],
+      [],
+      {},
+      {
+        desktopApps: ["codex", "cursor", "claude-code"],
+        discoveredModels: [
+          { id: "hf.co/org/model:Q4_K_M", source: "ollama" },
+          {
+            id: "lmstudio-community/Qwen2.5-7B-Instruct-GGUF-very-long-name".repeat(3),
+            source: "lm-studio",
+          },
+        ],
+      },
+    );
+
+    const codex = choices.find((c) => c.backend === "codex");
+    const cursor = choices.find((c) => c.backend === "cursor");
+    const claude = choices.find((c) => c.backend === "claude-code");
+    expect(codex).toMatchObject({ available: false, canOrchestrate: false });
+    expect(codex?.installHint).toBeTruthy();
+    expect(cursor).toMatchObject({ available: false, canOrchestrate: false });
+    expect(cursor?.installHint).toBeTruthy();
+    expect(claude).toMatchObject({ available: false, canOrchestrate: false });
+    expect(claude?.installHint).toBeTruthy();
+
+    const hf = choices.find((c) => c.id === "opencode:ollama/hf.co/org/model:Q4_K_M");
+    expect(hf).toMatchObject({ local: true, available: true, canOrchestrate: true });
+    const lm = choices.find((c) => c.id.startsWith("opencode:lm-studio/"));
+    expect(lm?.label.length).toBeLessThanOrEqual(128);
+
+    // Preferences never auto-select unavailable entries, and pick them up once installed.
+    const directory = mkdtempSync(join(tmpdir(), "baton-agent-unavailable-"));
+    const file = join(directory, "agents.json");
+    const store = new AgentPreferenceStore(file);
+    const catalog = store.catalog(choices);
+    expect(catalog.selected).not.toContain("codex:default");
+    expect(catalog.selected).not.toContain("cursor:default");
+    expect(() => store.update({ selected: ["codex:default"] }, choices)).toThrow(
+      "Choose an installed agent.",
+    );
+
+    const afterInstall = buildAgentChoices(
+      ["opencode", "codex"],
+      [],
+      {},
+      {
+        desktopApps: ["cursor"],
+      },
+    );
+    const refreshed = new AgentPreferenceStore(file).catalog(afterInstall);
+    expect(refreshed.selected).toContain("codex:default");
+    expect(refreshed.selected).not.toContain("cursor:default");
+  });
+
+  it("defaults AgentChoice.available to true for legacy payloads", () => {
+    const parsed = AgentChoice.parse({
+      id: "codex:default",
+      backend: "codex",
+      label: "Codex",
+      efforts: ["medium"],
+    });
+    expect(parsed.available).toBe(true);
   });
 });

@@ -34,6 +34,8 @@ export type PublicMachineIdentity = z.infer<typeof PublicIdentity>;
 export type MachineIdentity = PublicMachineIdentity & { privateKey: string };
 export type SignedEnvelope = z.infer<typeof Envelope>;
 export const SIGNED_MESSAGE_MAX_AGE_MS = 120_000;
+/** How far a sender's clock may run ahead of ours (the past side is `maxAgeMs`). */
+export const SIGNED_MESSAGE_FUTURE_SKEW_MS = 120_000;
 
 function keyFingerprint(publicKey: string): string {
   return createHash("sha256")
@@ -46,12 +48,14 @@ function publicIdentity(identity: MachineIdentity): PublicMachineIdentity {
   return publicPart;
 }
 
-function stable(value: unknown): unknown {
+/** Recursively orders object keys by code unit so every machine signs the same bytes. */
+export function stable(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stable);
   if (typeof value !== "object" || value === null) return value;
   return Object.fromEntries(
     Object.entries(value)
-      .sort(([left], [right]) => left.localeCompare(right))
+      // Plain UTF-16 code-unit order: locale collation would make signatures differ per machine.
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
       .map(([key, nested]) => [key, stable(nested)]),
   );
 }
@@ -127,8 +131,12 @@ export function verifyRemoteMessage<T = unknown>(
   const parsed = Envelope.parse(input);
   const now = options.now ?? Date.now();
   const maxAge = options.maxAgeMs ?? SIGNED_MESSAGE_MAX_AGE_MS;
-  if (parsed.issuedAt > now + 10_000 || now - parsed.issuedAt > maxAge) {
-    throw new Error("The signed request is expired or its clock is out of range.");
+  const skewMs = parsed.issuedAt - now;
+  if (skewMs > SIGNED_MESSAGE_FUTURE_SKEW_MS || -skewMs > maxAge) {
+    const seconds = Math.round(Math.abs(skewMs) / 1000);
+    throw new Error(
+      `The signed request is expired or the clocks disagree: the sender's clock is ${seconds}s ${skewMs > 0 ? "ahead of" : "behind"} this machine (allowed: ${Math.round(SIGNED_MESSAGE_FUTURE_SKEW_MS / 1000)}s ahead, ${Math.round(maxAge / 1000)}s behind).`,
+    );
   }
   if (keyFingerprint(parsed.sender.publicKey) !== parsed.sender.fingerprint) {
     throw new Error("The sender fingerprint does not match its public key.");

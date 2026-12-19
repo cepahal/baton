@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import type { BatonEvent } from "@baton/core";
 import { type AgentChoiceData, AgentSelectionUpdate } from "@baton/core";
 import { z } from "zod";
@@ -36,6 +36,84 @@ const Turn = z.object({
   effort: z.string().max(32).default("medium"),
   selectedAgents: z.array(z.string().max(256)).max(64).optional(),
 });
+
+export type SpawnSpec = {
+  command: string;
+  args: string[];
+  windowsVerbatimArguments: boolean;
+};
+
+/** cmd.exe stops reading a command at a line break and cannot represent NUL. */
+const CMD_UNREPRESENTABLE = /[\r\n\0]/;
+/** cmd.exe truncates command lines at 8191 characters; leave room for `cmd.exe /d /s /c`. */
+const CMD_LINE_LIMIT = 8000;
+
+/**
+ * One argument as `cmd.exe /d /s /c` hands it, unchanged, to a `.cmd` shim's `%*`. The argument
+ * is wrapped for the C runtime's parser (backslashes before quotes), then every cmd metacharacter,
+ * quotes included, is caret-escaped so cmd never enters quote mode and the carets are consumed.
+ * `%` is different: cmd expands `%NAME%` and `%NAME:a=b%` (it reads the name before the colon)
+ * before it looks at carets, so `^%` does not stop `%PATH:;=&%`. A caret directly after the `%`
+ * makes the name start with `^`, which can never be defined, so the text is left alone.
+ */
+function escapeCmdToken(value: string): string {
+  const quoted = `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
+  const meta = /[()!^"<>&|]/g;
+  // Escaped twice: cmd.exe consumes one layer, and the shim re-parses `%*` and consumes the other.
+  return quoted
+    .replace(meta, "^$&")
+    .replace(meta, "^$&")
+    .replace(/%(?!\^)/g, "%^");
+}
+
+/**
+ * Resolves a CLI path and argv into a `spawn()`-safe specification.
+ * On Windows, libuv cannot execute `.cmd`, `.bat`, or `.ps1` shims directly,
+ * so `.cmd`/`.bat` go through `cmd.exe /d /s /c` with escaping and `.ps1`
+ * goes through `powershell.exe -NoProfile -ExecutionPolicy Bypass -File`.
+ */
+export function resolveSpawnSpec(
+  command: string,
+  args: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): SpawnSpec {
+  if (platform !== "win32") {
+    return { command, args: [...args], windowsVerbatimArguments: false };
+  }
+  const ext = extname(command).toLowerCase();
+  if (ext === ".cmd" || ext === ".bat") {
+    const comSpec = env.ComSpec || env.COMSPEC || "cmd.exe";
+    // Inside quotes cmd still expands %VAR%, and a caret would be literal, so such a path can't be quoted safely.
+    if (/[%"\r\n\0]/.test(command))
+      throw new Error(
+        `Cannot run ${command} through cmd.exe: its path has a %, a quote or a line break.`,
+      );
+    const unrepresentable = args.findIndex((arg) => CMD_UNREPRESENTABLE.test(arg));
+    if (unrepresentable >= 0)
+      throw new Error(
+        `Cannot pass argument ${unrepresentable + 1} to ${command}: a Windows .cmd shim cannot receive line breaks in arguments. Send the text on stdin or in a file instead.`,
+      );
+    const commandLine = [`"${command}"`, ...args.map(escapeCmdToken)].join(" ");
+    if (commandLine.length > CMD_LINE_LIMIT)
+      throw new Error(
+        `Cannot run ${command}: its arguments are longer than cmd.exe allows (${CMD_LINE_LIMIT} characters). Send the text on stdin or in a file instead.`,
+      );
+    return {
+      command: comSpec,
+      args: ["/d", "/s", "/c", `"${commandLine}"`],
+      windowsVerbatimArguments: true,
+    };
+  }
+  if (ext === ".ps1") {
+    return {
+      command: "powershell.exe",
+      args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", command, ...args],
+      windowsVerbatimArguments: false,
+    };
+  }
+  return { command, args: [...args], windowsVerbatimArguments: false };
+}
 
 /**
  * How to launch Santaro's MCP server: SANTARO_BINARY (and SANTARO_CONFIG) when
@@ -107,7 +185,9 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
     const available = availableAgentChoices();
     const choice = available.find(
       (candidate) =>
-        candidate.backend === run.agent && (candidate.model ?? "default") === run.model,
+        candidate.available &&
+        candidate.backend === run.agent &&
+        (candidate.model ?? "default") === run.model,
     );
     if (!choice?.canOrchestrate) throw new Error("The selected orchestrator is not installed.");
     const selectedIds = new Set(run.selectedAgents);
@@ -143,9 +223,11 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
     try {
       for (const file of plan.files) writeFileSync(file.path, file.contents, { mode: 0o600 });
       const output = await new Promise<string>((accept, reject) => {
-        const child = spawn(plan.command, plan.args, {
+        const spawnSpec = resolveSpawnSpec(plan.command, plan.args, process.platform, plan.env);
+        const child = spawn(spawnSpec.command, spawnSpec.args, {
           cwd: run.cwd,
           windowsHide: true,
+          windowsVerbatimArguments: spawnSpec.windowsVerbatimArguments,
           signal: controller.signal,
           env: plan.env,
         });

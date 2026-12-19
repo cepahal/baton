@@ -279,3 +279,24 @@ describe("Cursor live watcher", () => {
     expect(events.filter((event) => event.kind === "prompt")).toHaveLength(1);
   });
 });
+
+describe("baton start --remote", () => {
+  it("is off by default and on with --remote or BATON_REMOTE=1", () => {
+    expect(parseCli(["start"], {})).toMatchObject({ command: "start", config: {} });
+    const off = parseCli(["start"], {});
+    const flag = parseCli(["start", "--remote"], {});
+    const env = parseCli(["start"], { BATON_REMOTE: "1" });
+    expect(off.command === "start" && off.config.sharedCompute).toBe(false);
+    expect(flag.command === "start" && flag.config.sharedCompute).toBe(true);
+    expect(env.command === "start" && env.config.sharedCompute).toBe(true);
+  });
+
+  it("is refused with --server and on other commands", () => {
+    expect(
+      parseCli(["start", "--remote", "--server", "ws://x"], { BATON_TOKEN: "t".repeat(40) }),
+    ).toMatchObject({ command: "error" });
+    expect(parseCli(["serve", "--remote"], { BATON_TOKEN: "t".repeat(40) })).toMatchObject({
+      command: "error",
+    });
+  });
+});

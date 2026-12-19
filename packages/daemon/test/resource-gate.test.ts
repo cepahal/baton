@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  availableMemoryBytes,
   evaluateResourceApproval,
   materiallyChangedResources,
   needsResourceApproval,
@@ -101,5 +102,37 @@ describe("target resource approval gate", () => {
         currentSnapshot: snapshot(70, 200),
       }),
     ).toBe("reapprove");
+  });
+});
+
+describe("available memory", () => {
+  const vmStat = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                               10000.
+Pages active:                            200000.
+Pages inactive:                          150000.
+Pages speculative:                         5000.
+Pages purgeable:                          35000.
+`;
+  it("counts free, inactive, speculative and purgeable pages as available on macOS", async () => {
+    const total = 16 * 1024 ** 3;
+    const bytes = await availableMemoryBytes({
+      platform: "darwin",
+      exec: async () => vmStat,
+      freemem: () => 100,
+      totalmem: () => total,
+    });
+    expect(bytes).toBe((10000 + 150000 + 5000 + 35000) * 16384);
+  });
+
+  it("falls back to os.freemem() when vm_stat fails or on other platforms", async () => {
+    const fail = async () => {
+      throw new Error("no vm_stat");
+    };
+    expect(await availableMemoryBytes({ platform: "darwin", exec: fail, freemem: () => 42 })).toBe(
+      42,
+    );
+    expect(
+      await availableMemoryBytes({ platform: "linux", exec: async () => vmStat, freemem: () => 7 }),
+    ).toBe(7);
   });
 });

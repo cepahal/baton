@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { isTailscaleAddress, parseTailscaleStatus } from "../src/tailscale.js";
+import {
+  isTailscaleAddress,
+  parseTailscaleStatus,
+  readTailscaleStatus,
+  tailscaleBinary,
+} from "../src/tailscale.js";
 
 describe("Tailscale discovery", () => {
   it("lists only online peers with Tailscale addresses and identifies the local node", () => {
@@ -37,5 +42,59 @@ describe("Tailscale discovery", () => {
     expect(isTailscaleAddress("fd7a:115c:a1e0:xyz")).toBe(false);
     expect(isTailscaleAddress("100.128.0.1")).toBe(false);
     expect(isTailscaleAddress("192.168.1.2")).toBe(false);
+  });
+
+  it("requires exactly four decimal octets", () => {
+    for (const bad of [
+      "100.64.0.",
+      "100.64.0.0x1",
+      "100.64.0",
+      "100.64.0.1.2",
+      "100.64..1",
+      "100.64.0.-1",
+      "100.64.0.256",
+    ])
+      expect(isTailscaleAddress(bad), bad).toBe(false);
+  });
+});
+
+describe("Tailscale binary and async status", () => {
+  it("prefers BATON_TAILSCALE_BINARY, then the macOS app, then Homebrew, then PATH", () => {
+    const only =
+      (...present: string[]) =>
+      (path: string) =>
+        present.includes(path);
+    expect(tailscaleBinary({ BATON_TAILSCALE_BINARY: "/x/ts" }, "darwin", only())).toBe("/x/ts");
+    const app = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
+    expect(tailscaleBinary({}, "darwin", only(app, "/opt/homebrew/bin/tailscale"))).toBe(app);
+    expect(tailscaleBinary({}, "darwin", only("/opt/homebrew/bin/tailscale"))).toBe(
+      "/opt/homebrew/bin/tailscale",
+    );
+    expect(tailscaleBinary({}, "darwin", only("/usr/local/bin/tailscale"))).toBe(
+      "/usr/local/bin/tailscale",
+    );
+    expect(tailscaleBinary({}, "darwin", only())).toBe("tailscale");
+    expect(tailscaleBinary({}, "linux", only(app))).toBe("tailscale");
+  });
+
+  it("reads status without blocking and reports a failing binary as not running", async () => {
+    const ok = await readTailscaleStatus(
+      {},
+      {
+        exec: async () => JSON.stringify({ BackendState: "Running", Peer: {} }),
+        platform: "linux",
+      },
+    );
+    expect(ok.running).toBe(true);
+    const failed = await readTailscaleStatus(
+      {},
+      {
+        exec: async () => {
+          throw new Error("ENOENT");
+        },
+        platform: "linux",
+      },
+    );
+    expect(failed).toMatchObject({ running: false, peers: [] });
   });
 });

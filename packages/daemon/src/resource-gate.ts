@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
 import { cpus, freemem, totalmem } from "node:os";
+import { type ExecText, execText } from "./exec-text.js";
 
 export type ModelClassification = "open" | "non-open" | "unknown";
 export type ResourceMetric = {
@@ -70,15 +70,19 @@ function cpuTimes(): CpuTimes {
   );
 }
 
-function gpuMetrics(env: NodeJS.ProcessEnv): ResourceMetric[] {
+async function gpuMetrics(env: NodeJS.ProcessEnv, exec: ExecText): Promise<ResourceMetric[]> {
   const command = env.BATON_NVIDIA_SMI_BINARY ?? "nvidia-smi";
-  const result = spawnSync(
-    command,
-    ["--query-gpu=utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"],
-    { encoding: "utf8", timeout: 1200, windowsHide: true, env },
-  );
-  if (result.error || result.status !== 0) return [];
-  const samples = (result.stdout ?? "")
+  let stdout: string;
+  try {
+    stdout = await exec(
+      command,
+      ["--query-gpu=utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"],
+      { timeoutMs: 1200, env },
+    );
+  } catch {
+    return [];
+  }
+  const samples = stdout
     .trim()
     .split(/\r?\n/)
     .map((line) => line.split(",").map((value) => Number(value.trim())))
@@ -101,16 +105,57 @@ function gpuMetrics(env: NodeJS.ProcessEnv): ResourceMetric[] {
   ];
 }
 
+/**
+ * Bytes a new workload could use. On macOS `os.freemem()` leaves out inactive,
+ * speculative and purgeable pages, so an idle Mac reads ~95% used; count them
+ * as available, from `vm_stat`.
+ */
+export async function availableMemoryBytes(
+  deps: {
+    platform?: NodeJS.Platform;
+    exec?: ExecText;
+    freemem?: () => number;
+    totalmem?: () => number;
+  } = {},
+): Promise<number> {
+  const free = (deps.freemem ?? freemem)();
+  if ((deps.platform ?? process.platform) !== "darwin") return free;
+  try {
+    const out = await (deps.exec ?? execText)("vm_stat", [], { timeoutMs: 1500 });
+    const pageSize = Number(/page size of (\d+) bytes/.exec(out)?.[1]);
+    const pages = (label: string) =>
+      Number(new RegExp(`^Pages ${label}:\\s+(\\d+)`, "m").exec(out)?.[1]);
+    const counted = ["free", "inactive", "speculative", "purgeable"].map(pages);
+    if (
+      !Number.isFinite(pageSize) ||
+      pageSize <= 0 ||
+      counted.some((value) => !Number.isFinite(value))
+    )
+      return free;
+    const total = (deps.totalmem ?? totalmem)();
+    const available = counted.reduce((sum, value) => sum + value, 0) * pageSize;
+    return total > 0 ? Math.min(total, available) : available;
+  } catch {
+    return free;
+  }
+}
+
 /** Samples CPU over a short interval and reports actual RAM/GPU metrics when available. */
 export async function sampleLocalResources(
   env: NodeJS.ProcessEnv = process.env,
   wait: (milliseconds: number) => Promise<void> = (milliseconds) =>
     new Promise((resolve) => setTimeout(resolve, milliseconds)),
   now: () => number = Date.now,
+  deps: {
+    platform?: NodeJS.Platform;
+    exec?: ExecText;
+    freemem?: () => number;
+    totalmem?: () => number;
+  } = {},
 ): Promise<ResourceSnapshot> {
   const before = cpuTimes();
-  const memoryTotal = totalmem();
-  const memoryFree = freemem();
+  const memoryTotal = (deps.totalmem ?? totalmem)();
+  const memoryFree = await availableMemoryBytes(deps);
   await wait(200);
   const after = cpuTimes();
   const elapsed = Math.max(1, after.total - before.total);
@@ -122,7 +167,7 @@ export async function sampleLocalResources(
     metrics: [
       { id: "system_memory", label: "System memory", utilizationPercent: memoryUse },
       { id: "cpu", label: "CPU", utilizationPercent: cpuUse },
-      ...gpuMetrics(env),
+      ...(await gpuMetrics(env, deps.exec ?? execText)),
     ],
   };
 }

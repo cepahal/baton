@@ -71,6 +71,11 @@ described in [docs/team.md](docs/team.md).
 - `baton start` binds `127.0.0.1` only and refuses non-local `Host`/`Origin`.
   Don't loosen that in v0. Only `baton serve` listens beyond localhost, and
   every route there but `/health` and `/login` requires the team token.
+  The one other exception is opt-in shared compute: `baton start --remote`
+  (or `BATON_REMOTE=1`) adds a listener on the Tailscale address only.
+  `RemoteCompute` must not be constructed without it, and every route there
+  but `/remote/v1/hello` needs a signed message from a paired machine
+  ([docs/shared-compute-mvp.md](docs/shared-compute-mvp.md)).
 - The parser must never throw on bad input. Skip unknown record types and
   malformed lines (the spec lists the dropped types). Empty or missing
   thinking is normal, not an error.

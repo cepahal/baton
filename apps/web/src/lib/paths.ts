@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { OpenPathRequestSchema, postDesktopMessage } from "./picker.js";
 
 export interface PathMatch {
   path: string;
@@ -63,35 +63,35 @@ export function splitTextWithPaths(text: string): TextSegment[] {
   return segments;
 }
 
-const OpenPathPayloadSchema = z.object({
-  type: z.literal("open-path"),
-  path: z.string().min(1),
-});
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 
-function getWebViewBridge(): { postMessage: (msg: string) => void } | null {
-  if (typeof window === "undefined") return null;
-  const win = window as unknown as { chrome?: { webview?: { postMessage?: unknown } } };
-  const postMessage = win.chrome?.webview?.postMessage;
-  if (typeof postMessage !== "function") return null;
-  return {
-    postMessage: (msg: string) => {
-      (postMessage as (m: string) => void).call(win.chrome?.webview, msg);
-    },
-  };
+function isLoopbackPage(): boolean {
+  return typeof window !== "undefined" && LOOPBACK_HOSTS.has(window.location.hostname);
 }
 
 /**
- * Open a file/folder path in the OS via the desktop WebView2 bridge,
- * or copy it to the clipboard when running in the plain web viewer.
+ * Open a file/folder path in the OS via the desktop bridge (WebView2 or WKWebView),
+ * fall back to `POST /local/reveal` when on loopback, or copy it to the clipboard.
  */
 export async function openOsPath(rawPath: string): Promise<"opened" | "copied" | "failed"> {
-  const parsed = OpenPathPayloadSchema.safeParse({ type: "open-path", path: rawPath });
+  const parsed = OpenPathRequestSchema.safeParse({ type: "open-path", path: rawPath });
   if (!parsed.success) return "failed";
 
-  const bridge = getWebViewBridge();
-  if (bridge) {
-    bridge.postMessage(JSON.stringify(parsed.data));
+  if (postDesktopMessage(parsed.data)) {
     return "opened";
+  }
+
+  if (isLoopbackPage() && typeof fetch === "function") {
+    try {
+      const response = await fetch("/local/reveal", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ path: parsed.data.path }),
+      });
+      if (response.ok) return "opened";
+    } catch {
+      // Fall through to clipboard copy.
+    }
   }
 
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {

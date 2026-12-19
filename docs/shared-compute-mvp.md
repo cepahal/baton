@@ -12,19 +12,23 @@
 | Resource gate     | No remote model start gate existed.                                                                                       | The worker samples its own RAM, CPU, and available NVIDIA GPU metrics. Unknown/non-open models pause above 75% until a local desktop user clicks Yes or No. The gate is checked again immediately before the Santaro task starts. |
 | Lock visibility   | Santaro has write/read/intent leases, isolation, renewal, expiry, and recent claim events.                                | Baton sends requested file claims into Santaro and reads the target's existing claims API into remote task state/session events. No second lock table is created.                                                                 |
 
-The daemon persists its machine key, paired peers, and task journal under its normal local state directory. A restart marks active work `disconnected`; Baton never resumes a model task automatically. Outgoing task views continue polling after a network interruption and can reconcile with the worker when it returns.
+The daemon persists its machine key, paired peers, and task journal under its normal local state directory. The peers and tasks files are versioned (`remote-peers.json`, `remote-tasks.json`); finished tasks are pruned to the newest 200, and if either file cannot be loaded Baton logs the reason and leaves shared compute off instead of failing to start. A restart marks active work `disconnected`; Baton never resumes a model task automatically. Outgoing task views continue polling after a network interruption and can reconcile with the worker when it returns.
 
 ## What is implemented
 
 - Local Tailscale discovery, online status, and peer address validation.
-- A Tailscale-interface-only HTTP listener, default TCP port `7778`. The listener is not started unless Tailscale is running and exposes a Tailscale address.
-- Two-sided machine pairing: the target accepts locally, then the initiator must also approve locally. Either side can decline. Paired identities can be revoked from either desktop.
+- **Opt-in.** Shared compute exists only when you start `baton start --remote` (or set `BATON_REMOTE=1`). Without it, Baton is localhost-only and there is no `/local/remote` API, listener, or panel content.
+- A Tailscale-interface-only HTTP listener, default TCP port `7778`. It binds as soon as Tailscale is running and exposes a Tailscale address, even if Tailscale connects after Baton started, and it rebinds when that address changes. Tailscale and the shared workspace are probed in the background (never in a request), so a dropped SMB share or a slow `tailscale` call cannot hang the daemon.
+- Unauthenticated `GET /remote/v1/hello` returns only `{ "baton": true, "protocol": 1 }` to Tailscale sources, so the pairing list can mark which Tailscale machines run Baton. `POST /remote/v1/pair/request` is rate-limited per source address (5 per minute) and at most 16 requests may wait at once.
+- Two-sided machine pairing with a **comparison code**: both screens show the same six digits (for example `482 913`, derived from both public keys and the request challenge) plus the peer's fingerprint, and Accept / Approve stay disabled until you tick "The codes match". The target accepts locally, then the initiator must also approve locally (the initiator's code appears once the target has accepted). Either side can decline. A new incoming request also raises an OS notification. Peers with an outgoing request still waiting are hidden from the "Request pairing" list.
+- Revoking is reliable: a signed revoke notice is queued and retried automatically until the other machine is reachable. If a machine that still thinks it is paired (it was offline when it was revoked) sends a new request, it becomes a "re-pair" request that needs local approval instead of being rejected.
+- Reconnecting is automatic: the Tailscale node ID is stored at pairing time, and when a paired machine's Tailscale address changes Baton follows it. Used request nonces are stored in the peers file, so replay protection survives a restart; clocks may differ by up to 120 seconds either way, and a rejection reports the measured skew.
 - Signed, expiring request/response envelopes with Ed25519 fingerprints and replay tracking.
 - Worker capabilities fetched from the paired target. The current Santaro bridge offers its configured default for installed Claude Code, Codex, Antigravity, and OpenCode backends. It intentionally excludes Cursor and Amp because Santaro's current `Backend` type does not accept them. Santaro chooses the concrete configured model; Baton cannot force a per-variant Haiku/Sonnet/etc. through the current `route_task` schema.
 - Structured task dispatch with an absolute shared-workspace-relative directory and Santaro `files`, `reads`, and `intents` claims. Empty `files` means Santaro's existing default whole-directory claim.
 - Worker resource metrics, approval state, task state, result, and the worker Santaro claims are included in the local remote task panel and its session events. Task states include checking, waiting for local approval, queued, starting, running, complete, failed, cancelled, denied, and disconnected.
 - Target-local Yes/No buttons are available only through the target's loopback Baton UI. The remote protocol has no approval endpoint.
-- The remote-compute panel appears only in the desktop viewer on loopback. MCP embeds keep the agent-selection interface and have no task prompt or approval buttons.
+- The remote-compute panel appears only in the desktop viewer on loopback, under **Team Sessions** (not My Sessions). MCP embeds keep the agent-selection interface and have no task prompt or approval buttons.
 
 ## Requirements and setup
 
@@ -140,16 +144,16 @@ BATON_MODEL_CLASSIFICATIONS={"remote:codex":"non-open","remote:opencode":"open"}
 Unknown classifications are gated as non-open. Provider names do not set openness. Keep Santaro's CLI credentials and model runtimes on the worker. Start Santaro once so it registers in agentlink, then start Baton:
 
 ```sh
-baton start
+baton start --remote
 ```
 
 For a checkout without a global install, run `pnpm baton start`. Baton serves its desktop viewer at `http://127.0.0.1:7777/` by default and registers the built MCP App sidebar with Santaro through agentlink. The MCP App uses the host's integrated app surface; if it is opened through a generic browser URL instead, that is a host/client configuration issue. The embedded version has no delegation prompt box.
 
 ### Pair and dispatch
 
-1. Open the local viewer on both machines and expand **Remote compute** in **My Sessions**.
-2. On A, request pairing with B. On B, review the identity/fingerprint and click **Accept here**.
-3. On A, review B's identity and click **Approve pairing here**. Both machines should then list each other as paired.
+1. Open the local viewer on both machines and expand **Remote compute** in **Team Sessions**.
+2. On A, request pairing with B (machines marked "Baton detected" run Baton). B gets a notification. Confirm both screens show the same six-digit code, tick **The codes match** on B, and click **Accept here**.
+3. On A, confirm the code and fingerprint again, tick **The codes match**, and click **Approve pairing here**. Both machines should then list each other as paired.
 4. On A, select B as the paired worker. Baton fetches B's installed Santaro-compatible backends and verified workspace status.
 5. Choose a model, set the shared workspace folder (relative to the configured root; `.` means the root), add files/reads if known, describe the task, and send it.
 6. The task and its Santaro worker activity appear in the existing **My Sessions** canvas on each local Baton UI. The remote panel shows state, resources, claims, result, and errors. If the share is truly mounted, file edits are immediately visible from both computers.
@@ -166,7 +170,7 @@ Remote task events show in the local session canvas. Users can share/publish a l
 
 - Unit tests cover exact Tailscale address ranges, mutual pairing, signed-request replay/address checks, workspace traversal and rename verification, strict 75% boundaries, every approval outcome, and the stdio MCP route-task request shape.
 - A two-machine Tailscale pair, real SMB mount, real provider process, target approval click, and cross-computer file modification still require a second computer and a mounted share. The available environment only showed one online Tailscale peer and did not establish that it runs Baton; no real cross-machine execution is claimed.
-- The worker sampler currently provides system RAM/CPU and NVIDIA `nvidia-smi` metrics. Apple memory-pressure and AMD-specific GPU metrics are not implemented.
+- The worker sampler provides system RAM/CPU and NVIDIA `nvidia-smi` metrics. On macOS available memory counts free, inactive, speculative and purgeable pages from `vm_stat` (`os.freemem()` alone would read an idle Mac as ~95% used). Apple GPU and AMD-specific metrics are not implemented. Tailscale is looked up via `BATON_TAILSCALE_BINARY`, then (macOS) `/Applications/Tailscale.app/Contents/MacOS/Tailscale`, `/opt/homebrew/bin/tailscale`, `/usr/local/bin/tailscale`, then `PATH`.
 - A Baton identity key is stored as a local owner-only JSON file. OS credential-store/DPAPI/Keychain integration is not implemented.
 - Santaro executes its installed CLI under the worker's local user and keeps its credentials on that machine. Baton does not add an OS sandbox around that provider CLI; configure the worker account and share permissions accordingly. No administrator/root launch is added.
 - The target model is Santaro's configured backend default, not a specific Claude variant or effort level. The target can return quota/confirmation or provider failures; Baton does not bypass them.

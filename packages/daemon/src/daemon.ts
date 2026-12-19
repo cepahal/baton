@@ -93,14 +93,20 @@ export async function startDaemon(
     hub,
     join(dirname(config.stateFile), "published-sessions.json"),
   );
-  const remoteCompute = new RemoteCompute(
-    dirname(config.stateFile),
-    localSessions,
-    logger.child({ component: "remote-compute" }),
-  );
+  // Shared compute listens on the Tailscale interface, so it exists only when asked for
+  // (`baton start --remote`); `baton start` is otherwise 127.0.0.1-only.
+  const remoteCompute = config.sharedCompute
+    ? await RemoteCompute.create(
+        dirname(config.stateFile),
+        localSessions,
+        logger.child({ component: "remote-compute" }),
+        process.env,
+        { viewerUrl: () => `http://${HOST}:${port}` },
+      )
+    : undefined;
   const server = await createServer(hub, serverLogger, {
     localSessions,
-    remoteCompute,
+    ...(remoteCompute ? { remoteCompute } : {}),
     ...(webDir === undefined ? {} : { webDir }),
     handoffs: handoffs.service,
     notes: { blobs, blobsInUse: () => handoffs.service.attachmentsInUse() },
@@ -140,9 +146,9 @@ export async function startDaemon(
   try {
     await watcher.start();
     await localSessions.start(hubLogger);
-    await remoteCompute.start();
+    await remoteCompute?.start();
   } catch (err) {
-    await remoteCompute.close();
+    await remoteCompute?.close();
     await server.close();
     throw err;
   }
@@ -150,7 +156,7 @@ export async function startDaemon(
   let closing: Promise<void> | undefined;
   const close = () => {
     closing ??= (async () => {
-      await remoteCompute.close();
+      await remoteCompute?.close();
       await localSessions.close();
       await watcher.close();
       // Stop taking requests first, so writes they make are in the flush.

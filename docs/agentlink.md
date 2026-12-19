@@ -20,6 +20,7 @@ Windows). Set `AGENTLINK_HOME` to use another folder; every tool honours it.
   "mcp": { "command": "/abs/path/santaro-router", "args": [], "env": {} },
   "http": { "url": "http://127.0.0.1:53211", "token": "…" },
   "launch": { "command": "/abs/path/node", "args": ["/abs/path/index.js", "start"], "env": {} },
+  "desktop": { "command": "/abs/path/Baton", "args": [] },
   "info": {}
 }
 ```
@@ -32,11 +33,12 @@ Windows). Set `AGENTLINK_HOME` to use another folder; every tool honours it.
 | `mcp`     | How an MCP client starts this tool's stdio server.                                                                           |
 | `http`    | A live loopback endpoint and its bearer token, while the tool runs. Readers accept only `127.0.0.1`, `localhost` or `[::1]`. |
 | `launch`  | How to start the tool in the background (Baton's daemon).                                                                    |
+| `desktop` | Optional desktop host launcher (`{ command, args }`), e.g. for opening Baton with `--sidebar <url>`.                         |
 | `info`    | Tool-specific details, below.                                                                                                |
 
 Writers replace the file atomically and make it owner-only on macOS and Linux,
 since it can hold a token. On shutdown a tool clears `pid` and `http` but keeps
-`mcp`/`launch`, so the others can still start it.
+`mcp`/`launch`/`desktop`, so the others can still start it.
 
 ### `santaro`
 
@@ -57,9 +59,11 @@ Written by `keegan setup`, `keegan add`, `keegan rebuild` and every
 ### `baton`
 
 Written by `baton start`. `http.url` is the local viewer,
-`launch` starts the daemon, and `info.mcpAppHtml` is the built MCP App
-sidebar (`apps/web/dist-mcp/index.html`), when present. The root `pnpm build`
-creates this bundle along with the browser viewer.
+`launch` starts the daemon, optional `desktop` (`{ command, args }`) points
+to the desktop host binary (from `BATON_DESKTOP_APP` or the packaged location,
+so Santaro can launch it with `--sidebar <url>`), and `info.mcpAppHtml` is the
+built MCP App sidebar (`apps/web/dist-mcp/index.html`), when present. The root
+`pnpm build` creates this bundle along with the browser viewer.
 
 ## Who uses what
 
@@ -72,5 +76,5 @@ creates this bundle along with the browser viewer.
 | Keegan  | santaro | `santaro_activity`: recent delegated tasks inside a project.                                                                       |
 
 Environment variables still win over the registry: `SANTARO_BINARY` /
-`SANTARO_CONFIG` in Baton, and `BATON_PORT`, `BATON_MCP_APP_HTML` and
-`BATON_DAEMON_ENTRY` in Santaro.
+`SANTARO_CONFIG` in Baton, and `BATON_PORT`, `BATON_MCP_APP_HTML`,
+`BATON_DESKTOP_APP` and `BATON_DAEMON_ENTRY` in Santaro.

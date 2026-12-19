@@ -37,10 +37,11 @@ describe("LineBuffer", () => {
 });
 
 describe("paths", () => {
-  it("compares Windows paths case-insensitively and POSIX paths exactly", () => {
+  it("compares Windows and macOS paths case-insensitively and Linux paths exactly", () => {
     expect(fileKey(String.raw`C:\Users\Dev\A.jsonl`, "win32")).toBe(
       fileKey(String.raw`c:\users\dev\a.jsonl`, "win32"),
     );
+    expect(fileKey("/Users/Dev/A.jsonl", "darwin")).toBe(fileKey("/users/dev/a.jsonl", "darwin"));
     expect(fileKey("/home/Dev/a.jsonl", "linux")).not.toBe(fileKey("/home/dev/a.jsonl", "linux"));
   });
 

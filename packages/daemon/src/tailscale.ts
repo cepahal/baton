@@ -1,6 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { isIP } from "node:net";
 import { z } from "zod";
+import { type ExecText, execText } from "./exec-text.js";
 
 const AddressList = z.array(z.string());
 const NodeInfo = z.object({
@@ -60,16 +61,40 @@ export function parseTailscaleStatus(input: unknown): TailnetStatus {
   };
 }
 
+const DARWIN_TAILSCALE_PATHS = [
+  "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+  "/opt/homebrew/bin/tailscale",
+  "/usr/local/bin/tailscale",
+];
+
+/** BATON_TAILSCALE_BINARY, then the usual macOS install locations, then PATH. */
+export function tailscaleBinary(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  exists: (path: string) => boolean = existsSync,
+): string {
+  const configured = env.BATON_TAILSCALE_BINARY?.trim();
+  if (configured) return configured;
+  if (platform === "darwin") {
+    const found = DARWIN_TAILSCALE_PATHS.find((path) => exists(path));
+    if (found) return found;
+  }
+  return "tailscale";
+}
+
 /** Runs only the local Tailscale status command; it never changes Tailscale configuration. */
-export function readTailscaleStatus(env: NodeJS.ProcessEnv = process.env): TailnetStatus {
-  const command = env.BATON_TAILSCALE_BINARY ?? "tailscale";
-  const result = spawnSync(command, ["status", "--json"], {
-    encoding: "utf8",
-    timeout: 3000,
-    windowsHide: true,
-    env,
-  });
-  if (result.error || result.status !== 0) {
+export async function readTailscaleStatus(
+  env: NodeJS.ProcessEnv = process.env,
+  deps: { exec?: ExecText; platform?: NodeJS.Platform; exists?: (path: string) => boolean } = {},
+): Promise<TailnetStatus> {
+  const command = tailscaleBinary(env, deps.platform, deps.exists);
+  let stdout: string;
+  try {
+    stdout = await (deps.exec ?? execText)(command, ["status", "--json"], {
+      timeoutMs: 3000,
+      env,
+    });
+  } catch {
     return {
       running: false,
       peers: [],
@@ -77,7 +102,7 @@ export function readTailscaleStatus(env: NodeJS.ProcessEnv = process.env): Tailn
     };
   }
   try {
-    return parseTailscaleStatus(JSON.parse(result.stdout ?? ""));
+    return parseTailscaleStatus(JSON.parse(stdout));
   } catch {
     return { running: false, peers: [], error: "Tailscale returned invalid JSON." };
   }
@@ -91,11 +116,11 @@ export function isTailscaleAddress(address: string): boolean {
       .replace(/^\[|\]$/g, "")
       .split("%")[0] ?? "";
   const mapped = normalized.startsWith("::ffff:") ? normalized.slice(7) : normalized;
-  const octets = mapped.split(".").map(Number);
-  if (
-    octets.length === 4 &&
-    octets.every((part) => Number.isInteger(part) && part >= 0 && part <= 255)
-  ) {
+  const parts = mapped.split(".");
+  // Exactly four plain decimal octets: no empty, hex, signed or padded-with-junk parts.
+  if (parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part))) {
+    const octets = parts.map(Number);
+    if (octets.some((part) => part > 255)) return false;
     return octets[0] === 100 && octets[1] !== undefined && octets[1] >= 64 && octets[1] <= 127;
   }
   return isIP(normalized) === 6 && normalized.startsWith("fd7a:115c:a1e0:");

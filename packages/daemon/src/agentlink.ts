@@ -19,6 +19,12 @@ const Command = z.object({
 });
 export type AgentCommand = z.infer<typeof Command>;
 
+const DesktopLauncher = z.object({
+  command: z.string().min(1),
+  args: z.array(z.string()).default([]),
+});
+export type DesktopLauncher = z.infer<typeof DesktopLauncher>;
+
 const Service = z.object({
   version: z.literal(AGENTLINK_VERSION),
   name: z.string().min(1),
@@ -26,6 +32,7 @@ const Service = z.object({
   mcp: Command.nullish(),
   http: z.object({ url: z.string().url(), token: z.string().nullish() }).nullish(),
   launch: Command.nullish(),
+  desktop: DesktopLauncher.nullish(),
   info: z.record(z.string(), z.unknown()).default({}),
 });
 export type AgentService = z.infer<typeof Service>;

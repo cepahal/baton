@@ -1,17 +1,26 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { userInfo } from "node:os";
-import { dirname, join } from "node:path";
+import { join, resolve } from "node:path";
 import { type BatonEvent, SantaroClaims } from "@baton/core";
 import Fastify, { type FastifyInstance } from "fastify";
 import type { Logger } from "pino";
 import { z } from "zod";
 import { availableAgentChoices } from "./agent-catalog.js";
+import type { AgentCommand } from "./agentlink.js";
 import { isDirectLoopback } from "./auth.js";
 import { santaroServer } from "./delegation.js";
 import type { BatonApp } from "./handoff-routes.js";
 import type { LocalSessions } from "./local-sessions.js";
-import { loadMachineIdentity, signRemoteMessage, verifyRemoteMessage } from "./remote-identity.js";
+import { type Notifier, osNotify } from "./notify.js";
+import { SlidingWindowLimiter } from "./rate-limit.js";
+import {
+  loadMachineIdentity,
+  type MachineIdentity,
+  type PublicMachineIdentity as PublicIdentity,
+  signRemoteMessage,
+  verifyRemoteMessage,
+} from "./remote-identity.js";
 import { RemotePeerStore } from "./remote-peer-store.js";
 import {
   evaluateResourceApproval,
@@ -23,8 +32,28 @@ import {
 } from "./resource-gate.js";
 import { readSantaroClaims } from "./santaro.js";
 import { mcpPayload, SantaroMcpClient } from "./santaro-mcp-client.js";
-import { resolveSharedPath, sharedWorkspaceId, verifySharedWorkspace } from "./shared-workspace.js";
-import { isTailscaleAddress, readTailscaleStatus } from "./tailscale.js";
+import {
+  resolveSharedPathAsync,
+  sharedWorkspaceIdAsync,
+  verifySharedWorkspaceAsync,
+  withTimeout,
+} from "./shared-workspace-async.js";
+import { isTailscaleAddress, readTailscaleStatus, type TailnetStatus } from "./tailscale.js";
+import {
+  loadVersioned,
+  parseRecords,
+  saveVersioned,
+  type VersionedSpec,
+} from "./versioned-file.js";
+
+/** Spoken by `/remote/v1/hello`; bump when remote machines of different builds can no longer talk. */
+export const REMOTE_PROTOCOL_VERSION = 1;
+const MAX_KEPT_TERMINAL_TASKS = 200;
+const MAX_PENDING_PAIR_REQUESTS_PER_MINUTE = 5;
+/** Per source address, across every /remote/v1 route (task polling is a few per second at most). */
+const MAX_REMOTE_REQUESTS_PER_MINUTE = 300;
+/** A peer's reply is never larger than this; a bigger body is refused rather than buffered. */
+export const MAX_RESPONSE_BYTES = 1_000_000;
 
 const Backend = z.enum(["claude-code", "codex", "antigravity", "opencode"]);
 const RemoteChoiceSchema = z.object({
@@ -104,7 +133,6 @@ const RemoteTask = z.object({
   error: z.string().max(4000).optional(),
 });
 type RemoteTaskRecord = z.infer<typeof RemoteTask>;
-const SavedTasks = z.object({ version: z.literal(1), tasks: z.array(RemoteTask).max(256) });
 const RemoteTaskSummary = RemoteTask.omit({ prompt: true }).extend({
   promptPreview: z.string().max(800),
 });
@@ -139,7 +167,9 @@ const TaskAck = z.object({
   approvalExpiresAt: z.number().optional(),
 });
 const TaskIdEnvelope = z.object({ type: z.enum(["task_status", "task_cancel"]), id: z.uuid() });
-const PairId = z.object({ id: z.uuid() });
+/** A Tailscale StableNodeID such as `n7nRw1xH7J11CNTRL`; it must still match an online peer. */
+const PairId = z.object({ id: z.string().min(1).max(256) });
+const Hello = z.object({ baton: z.literal(true), protocol: z.number().int() });
 const Approval = z.object({ decision: z.enum(["yes", "no"]) });
 
 type RemoteChoice = {
@@ -149,15 +179,45 @@ type RemoteChoice = {
   classification: "open" | "non-open" | "unknown";
   efforts: string[];
 };
-type TargetTask = { record: RemoteTaskRecord; client?: SantaroMcpClient; cancel?: AbortController };
+/**
+ * The remote tasks file. Version 0 was the bare `{ version: 1, tasks }` object
+ * with a hard 256 cap. Tasks are checked one by one, so one bad record never
+ * stops the daemon, and finished tasks are pruned to the newest 200.
+ */
+export const REMOTE_TASKS_FILE: VersionedSpec<RemoteTaskRecord[]> = {
+  what: "remote tasks",
+  version: 1,
+  migrations: [(data) => (isRecord(data) && "tasks" in data ? data.tasks : data)],
+  parse(data) {
+    const parsed = parseRecords(RemoteTask, Number.POSITIVE_INFINITY)(data);
+    return parsed && { value: pruneTasks(parsed.value), dropped: parsed.dropped };
+  },
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Keeps every unfinished task and only the newest finished ones. */
+export function pruneTasks(tasks: RemoteTaskRecord[], keep = MAX_KEPT_TERMINAL_TASKS) {
+  const finished = tasks
+    .filter((task) => isTerminal(task.state))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, keep);
+  const kept = new Set(finished.map((task) => task.id));
+  return tasks.filter((task) => !isTerminal(task.state) || kept.has(task.id));
+}
+
+type TargetTask = { record: RemoteTaskRecord; client?: SantaroClient; cancel?: AbortController };
 
 function santaroBackend(backend: z.infer<typeof Backend>): string {
   return backend === "claude-code" ? "claude" : backend === "antigravity" ? "agy" : backend;
 }
 
-function remoteChoices(env: NodeJS.ProcessEnv = process.env): RemoteChoice[] {
+export function remoteChoices(env: NodeJS.ProcessEnv = process.env): RemoteChoice[] {
   if (!santaroServer(env)) return [];
-  const found = availableAgentChoices(env);
+  // A CLI that isn't installed here is listed as unavailable; never advertise it as runnable.
+  const found = availableAgentChoices(env).filter((choice) => choice.available);
   const providers = new Set(found.map((choice) => choice.backend));
   const classifications = (() => {
     try {
@@ -193,6 +253,30 @@ function remoteChoices(env: NodeJS.ProcessEnv = process.env): RemoteChoice[] {
     });
 }
 
+/** Reads a JSON body of at most `max` bytes; rejects (without buffering the rest) when it is larger. */
+async function readJsonBounded(response: Response, max: number): Promise<unknown> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > max) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error("The response is too large.");
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return undefined;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      throw new Error("The response is too large.");
+    }
+    chunks.push(value);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
 function safeAddress(address: string) {
   return address.includes(":") && !address.startsWith("[") ? `[${address}]` : address;
 }
@@ -211,90 +295,131 @@ function eventAgent(backend: RemoteTaskRecord["backend"]): BatonEvent["agent"] {
         : "agy";
 }
 
+export type RemoteComputeOptions = {
+  /** Shows the OS notification for a new incoming pairing request. */
+  notify?: Notifier;
+  /** Where the local viewer is, for the notification. */
+  viewerUrl?: () => string;
+  /** Reads Tailscale's status; replaceable in tests. */
+  tailnet?: (env: NodeJS.ProcessEnv) => Promise<TailnetStatus>;
+  /** Calls a paired or candidate peer; replaceable in tests. */
+  fetch?: typeof fetch;
+  /** The clock for retry throttling; replaceable in tests. */
+  now?: () => number;
+  /** Starts the Tailscale listener (default: `server.listen` on the address); replaceable in tests. */
+  listen?: (server: FastifyInstance, address: string, port: number) => Promise<unknown>;
+  /** Starts the Santaro MCP client for a task; replaceable in tests. */
+  santaroClient?: (command: AgentCommand, env: NodeJS.ProcessEnv) => SantaroClient;
+  /** Measures this machine's resources (default: a rolling local sample); replaceable in tests. */
+  sampleResources?: () => Promise<ResourceSnapshot>;
+};
+
+/** What a remote task needs from the Santaro MCP client. */
+export type SantaroClient = Pick<SantaroMcpClient, "initialize" | "callTool" | "close">;
+
+const EMPTY_TAILNET: TailnetStatus = { running: false, peers: [] };
+const REFRESH_MS = 5000;
+const HELLO_TTL_MS = 20_000;
+
 /**
- * The opt-in shared-compute service. Its remote listener binds only to a local
- * Tailscale address. Every remote request is identity-signed and paired-peer checked.
+ * The opt-in shared-compute service (`baton start --remote`). Its remote
+ * listener binds only to a local Tailscale address. Every remote request is
+ * identity-signed and paired-peer checked.
  */
 export class RemoteCompute {
-  readonly identity;
-  readonly peers: RemotePeerStore;
   readonly #tasks = new Map<string, TargetTask>();
   readonly #controllers = new Map<string, AbortController>();
-  readonly #clients = new Map<string, SantaroMcpClient>();
-  readonly #root = process.env.BATON_SHARED_WORKSPACE_ROOT?.trim() || undefined;
-  readonly #workspaceId: string | undefined;
+  readonly #clients = new Map<string, SantaroClient>();
+  readonly #root: string | undefined;
   readonly #taskFile: string;
-  #remoteServer?: FastifyInstance;
+  readonly #pairLimiter = new SlidingWindowLimiter(MAX_PENDING_PAIR_REQUESTS_PER_MINUTE, 60_000);
+  readonly #requestLimiter = new SlidingWindowLimiter(MAX_REMOTE_REQUESTS_PER_MINUTE, 60_000);
+  readonly #hello = new Map<string, { runsBaton: boolean; at: number }>();
+  #workspaceId: string | undefined;
+  #remoteServer: FastifyInstance | undefined;
+  #boundAddress: string | undefined;
+  #lastBind?: { address: string; at: number };
   #poller?: ReturnType<typeof setInterval>;
+  #background?: ReturnType<typeof setInterval>;
+  #refreshing = false;
+  #closed = false;
   #seq = new Map<string, number>();
-  #lastTailnet?: ReturnType<typeof readTailscaleStatus>;
-  #lastTailnetAt = 0;
-  #lastWorkspace?: Record<string, unknown>;
+  #tailnet: TailnetStatus = EMPTY_TAILNET;
+  #lastWorkspace: Record<string, unknown> = { configured: false, ready: false };
   #lastWorkspaceAt = 0;
+  #savingTasks = false;
+  #taskChain: Promise<void> = Promise.resolve();
 
-  constructor(
+  private constructor(
     readonly stateDir: string,
     readonly sessions: LocalSessions,
     readonly logger: Logger,
-    readonly env: NodeJS.ProcessEnv = process.env,
+    readonly env: NodeJS.ProcessEnv,
+    readonly identity: MachineIdentity,
+    readonly peers: RemotePeerStore,
+    restored: RemoteTaskRecord[],
+    readonly options: RemoteComputeOptions,
   ) {
-    this.identity = loadMachineIdentity(join(stateDir, "remote-machine-identity.json"));
-    this.peers = new RemotePeerStore(join(stateDir, "remote-peers.json"));
+    this.#root = env.BATON_SHARED_WORKSPACE_ROOT?.trim() || undefined;
     this.#taskFile = join(stateDir, "remote-tasks.json");
+    this.#lastWorkspace = { configured: this.#root !== undefined, ready: false };
+    this.#restoreTasks(restored);
+  }
+
+  /**
+   * Loads the machine identity, the paired peers and the saved tasks. If any of
+   * them cannot be loaded, shared compute stays off (and says why in the log);
+   * the rest of the daemon is unaffected.
+   */
+  static async create(
+    stateDir: string,
+    sessions: LocalSessions,
+    logger: Logger,
+    env: NodeJS.ProcessEnv = process.env,
+    options: RemoteComputeOptions = {},
+  ): Promise<RemoteCompute | undefined> {
     try {
-      this.#workspaceId = this.#root
-        ? sharedWorkspaceId(this.#root, env.BATON_SHARED_WORKSPACE_ID)
-        : undefined;
-    } catch {
-      this.#workspaceId = undefined;
+      const identity = loadMachineIdentity(join(stateDir, "remote-machine-identity.json"));
+      const peers = await RemotePeerStore.load(join(stateDir, "remote-peers.json"), logger);
+      const tasks =
+        (await loadVersioned(join(stateDir, "remote-tasks.json"), REMOTE_TASKS_FILE, logger)) ?? [];
+      return new RemoteCompute(stateDir, sessions, logger, env, identity, peers, tasks, options);
+    } catch (error) {
+      logger.error(
+        { error },
+        "shared compute could not load its saved state and is disabled; the rest of Baton is unaffected",
+      );
+      return undefined;
     }
-    this.#loadTasks();
   }
 
   async start() {
-    const configured = this.#root !== undefined;
-    if (configured) {
+    if (this.#root !== undefined) {
       try {
-        verifySharedWorkspace(this.#root as string);
-      } catch (error) {
-        this.logger.warn(
-          { error },
-          "shared workspace is not ready; remote execution stays disabled",
-        );
-      }
-    }
-    const tailnet = readTailscaleStatus(this.env);
-    const address = tailnet.self?.addresses.find((item) => isTailscaleAddress(item));
-    if (tailnet.running && address) {
-      const server = Fastify({ logger: false, bodyLimit: 1_000_000 });
-      this.#registerRemoteRoutes(server);
-      try {
-        const port = Number(this.env.BATON_REMOTE_PORT ?? 7778);
-        if (!Number.isInteger(port) || port < 1 || port > 65535)
-          throw new Error("BATON_REMOTE_PORT must be a valid port.");
-        await server.listen({ host: address, port });
-        this.#remoteServer = server;
-        this.logger.info(
-          { address, port, workspaceConfigured: configured },
-          "remote compute listener bound to the Tailscale interface",
+        this.#workspaceId = await sharedWorkspaceIdAsync(
+          this.#root,
+          this.env.BATON_SHARED_WORKSPACE_ID,
         );
       } catch (error) {
-        await server.close().catch(() => {});
-        this.logger.warn(
-          { error, address },
-          "could not start the Tailscale remote compute listener",
-        );
+        this.logger.warn({ error }, "could not read the shared workspace root");
       }
     }
+    await this.#refreshTailnet();
+    await this.#syncListener();
+    void this.#refreshWorkspace();
     this.#poller = setInterval(() => {
       this.#expireApprovals();
       void this.#pollOutgoing();
     }, 2500);
     this.#poller.unref();
+    this.#background = setInterval(() => void this.#refresh(), REFRESH_MS);
+    this.#background.unref();
   }
 
   async close() {
+    this.#closed = true;
     if (this.#poller) clearInterval(this.#poller);
+    if (this.#background) clearInterval(this.#background);
     for (const [id, controller] of this.#controllers) {
       const item = this.#tasks.get(id);
       const client = this.#clients.get(id);
@@ -320,42 +445,192 @@ export class RemoteCompute {
         });
     }
     if (this.#remoteServer) await this.#remoteServer.close();
+    await this.#taskChain;
+    await this.peers.flush();
   }
 
-  status(): Record<string, unknown> {
-    const now = Date.now();
-    if (!this.#lastTailnet || now - this.#lastTailnetAt > 3000) {
-      this.#lastTailnet = readTailscaleStatus(this.env);
-      this.#lastTailnetAt = now;
+  #now() {
+    return (this.options.now ?? Date.now)();
+  }
+
+  #port() {
+    const port = Number(this.env.BATON_REMOTE_PORT ?? 7778);
+    if (!Number.isInteger(port) || port < 1 || port > 65535)
+      throw new Error("BATON_REMOTE_PORT must be a valid port.");
+    return port;
+  }
+
+  async #refreshTailnet() {
+    this.#tailnet = await (this.options.tailnet ?? readTailscaleStatus)(this.env);
+  }
+
+  /** Probes the shared workspace in the background; `status()` only ever reads the result. */
+  async #refreshWorkspace() {
+    const root = this.#root;
+    if (!root) return;
+    this.#lastWorkspaceAt = Date.now();
+    try {
+      this.#workspaceId ??= await sharedWorkspaceIdAsync(root, this.env.BATON_SHARED_WORKSPACE_ID);
+      this.#lastWorkspace = {
+        configured: true,
+        ready: true,
+        ...(await verifySharedWorkspaceAsync(root)),
+        id: this.#workspaceId,
+      };
+    } catch (error) {
+      this.#lastWorkspace = {
+        configured: true,
+        ready: false,
+        id: this.#workspaceId,
+        error: error instanceof Error ? error.message : String(error),
+      };
     }
-    const tailnet = this.#lastTailnet;
-    if (!this.#lastWorkspace || now - this.#lastWorkspaceAt > 10_000) {
-      this.#lastWorkspace = { configured: this.#root !== undefined, ready: false };
-      if (this.#root) {
-        try {
-          this.#lastWorkspace = {
-            configured: true,
-            ready: true,
-            ...verifySharedWorkspace(this.#root),
-            id: this.#workspaceId,
-          };
-        } catch (error) {
-          this.#lastWorkspace = {
-            configured: true,
-            ready: false,
-            id: this.#workspaceId,
-            error: error instanceof Error ? error.message : String(error),
-          };
-        }
+  }
+
+  /** Runs one background pass now (the interval does this every few seconds; tests call it directly). */
+  refreshNow(): Promise<void> {
+    return this.#refresh();
+  }
+
+  /** One background pass: Tailscale, listener, peer addresses, revoke notices, hello probes, workspace. */
+  async #refresh() {
+    if (this.#refreshing || this.#closed) return;
+    this.#refreshing = true;
+    try {
+      await this.#refreshTailnet();
+      await this.#syncListener();
+      this.#followPeers();
+      await Promise.all([
+        this.#retryRevokes(),
+        this.#probeHello(),
+        Date.now() - this.#lastWorkspaceAt > 10_000 ? this.#refreshWorkspace() : undefined,
+      ]);
+    } catch (error) {
+      this.logger.warn({ error }, "shared compute background refresh failed");
+    } finally {
+      this.#refreshing = false;
+    }
+  }
+
+  /** Binds the listener once a Tailscale address exists, and moves it when the address changes. */
+  async #syncListener() {
+    if (this.#closed) return;
+    const address = this.#tailnet.running
+      ? this.#tailnet.self?.addresses.find((item) => isTailscaleAddress(item))
+      : undefined;
+    if (!address || address === this.#boundAddress) return;
+    const now = this.#now();
+    if (this.#lastBind?.address === address && now - this.#lastBind.at < 15_000) return;
+    this.#lastBind = { address, at: now };
+    const previous = this.#remoteServer;
+    const server = Fastify({ logger: false, bodyLimit: 1_000_000 });
+    this.registerRemoteRoutes(server);
+    try {
+      if (previous) {
+        this.#remoteServer = undefined;
+        this.#boundAddress = undefined;
+        await previous.close();
       }
-      this.#lastWorkspaceAt = now;
+      const port = this.#port();
+      await (this.options.listen ?? ((s, host, p) => s.listen({ host, port: p })))(
+        server,
+        address,
+        port,
+      );
+      this.#remoteServer = server;
+      this.#boundAddress = address;
+      this.logger.info(
+        { address, port, workspaceConfigured: this.#root !== undefined },
+        "remote compute listener bound to the Tailscale interface",
+      );
+    } catch (error) {
+      await server.close().catch(() => {});
+      this.logger.warn({ error, address }, "could not start the Tailscale remote compute listener");
     }
-    const workspace = this.#lastWorkspace;
+  }
+
+  /** A paired machine keeps its identity when Tailscale gives it a new address; follow it by node ID. */
+  #followPeers() {
+    if (!this.#tailnet.running || !this.#tailnet.peers.length) return;
+    for (const peer of this.peers.snapshot().peers) {
+      const node =
+        (peer.tailnetId
+          ? this.#tailnet.peers.find((item) => item.id === peer.tailnetId)
+          : undefined) ?? this.#tailnet.peers.find((item) => item.addresses.includes(peer.address));
+      if (!node) continue;
+      const address = node.addresses.includes(peer.address) ? peer.address : node.addresses[0];
+      this.peers.updatePeerLocation(peer.identity.machineId, {
+        ...(address ? { address } : {}),
+        tailnetId: node.id,
+      });
+    }
+  }
+
+  /** Delivers revoke notices queued while the other machine was unreachable. */
+  async #retryRevokes() {
+    for (const notice of this.peers.revokeQueue()) {
+      const node = this.#tailnet.peers.find((item) => item.addresses.includes(notice.address));
+      if (!node?.online) continue;
+      await this.#sendRevoke(notice);
+    }
+  }
+
+  async #sendRevoke(notice: { machineId: string; address: string; identity: PublicIdentity }) {
+    try {
+      await this.#signedPost(
+        notice.address,
+        "/remote/v1/pair/revoke",
+        { type: "pair_revoke", machineId: this.identity.machineId },
+        notice.identity,
+      );
+    } catch (error) {
+      // The other side already forgot us: nothing left to tell it.
+      if (!(error instanceof Error && error.message.includes("not paired with Baton")))
+        return false;
+    }
+    this.peers.completeRevoke(notice.machineId);
+    return true;
+  }
+
+  /** Asks every online, unpaired Tailscale machine whether it runs Baton (unauthenticated hello). */
+  async #probeHello() {
+    if (!this.#tailnet.running) return;
+    const now = Date.now();
+    const candidates = this.#tailnet.peers
+      .filter((peer) => peer.online && peer.addresses.length > 0)
+      .filter((peer) => now - (this.#hello.get(peer.id)?.at ?? 0) > HELLO_TTL_MS)
+      .slice(0, 32);
+    await Promise.all(
+      candidates.map(async (peer) => {
+        const address = peer.addresses.find(isTailscaleAddress);
+        let runsBaton = false;
+        if (address) {
+          try {
+            const response = await (this.options.fetch ?? fetch)(
+              `${remoteUrl(address, this.#port())}/remote/v1/hello`,
+              { signal: AbortSignal.timeout(1500), redirect: "error" },
+            );
+            const body = Hello.safeParse(await response.json().catch(() => undefined));
+            runsBaton = response.ok && body.success;
+          } catch {
+            runsBaton = false;
+          }
+        }
+        this.#hello.set(peer.id, { runsBaton, at: Date.now() });
+      }),
+    );
+  }
+
+  /** Cached view: never touches Tailscale or the shared workspace itself. */
+  status(): Record<string, unknown> {
+    const tailnet = this.#tailnet;
     const paired = this.peers.snapshot();
-    const onlineAddresses = new Set(
-      tailnet.peers.filter((peer) => peer.online).flatMap((peer) => peer.addresses),
+    const pairedAddresses = new Set(paired.peers.map((item) => item.address));
+    const pairedIds = new Set(
+      paired.peers.flatMap((item) => (item.tailnetId ? [item.tailnetId] : [])),
     );
     return {
+      enabled: true,
       identity: (() => {
         const { privateKey: _privateKey, ...publicIdentity } = this.identity;
         return publicIdentity;
@@ -364,14 +639,12 @@ export class RemoteCompute {
         ...tailnet,
         peers: tailnet.peers.map((peer) => ({
           ...peer,
-          paired: paired.peers.some(
-            (item) =>
-              item.address === peer.addresses.find((address) => onlineAddresses.has(address)),
-          ),
+          paired: pairedIds.has(peer.id) || peer.addresses.some((a) => pairedAddresses.has(a)),
+          runsBaton: this.#hello.get(peer.id)?.runsBaton ?? null,
         })),
       },
       peers: paired,
-      workspace,
+      workspace: this.#lastWorkspace,
       listener: {
         running: Boolean(this.#remoteServer),
         port: Number(this.env.BATON_REMOTE_PORT ?? 7778),
@@ -391,7 +664,8 @@ export class RemoteCompute {
       const input = PairId.safeParse(req.body);
       if (!input.success)
         return reply.code(400).send({ error: "Select a discovered Tailscale peer." });
-      const tailnet = readTailscaleStatus(this.env);
+      await this.#refreshTailnet();
+      const tailnet = this.#tailnet;
       const peer = tailnet.peers.find((item) => item.id === input.data.id && item.online);
       const address = peer?.addresses.find(isTailscaleAddress);
       if (!tailnet.running || !peer || !address)
@@ -472,18 +746,14 @@ export class RemoteCompute {
       const peer = this.peers.find(req.params.id);
       if (!peer) return reply.code(404).send({ error: "Paired machine not found." });
       this.peers.revoke(peer.identity.machineId);
-      let remoteNotified = false;
-      try {
-        await this.#signedPost(
-          peer.address,
-          "/remote/v1/pair/revoke",
-          { type: "pair_revoke", machineId: this.identity.machineId },
-          peer.identity,
-        );
-        remoteNotified = true;
-      } catch {
-        // Local revocation is effective immediately; the peer may be offline.
-      }
+      // Local revocation is effective immediately. The signed notice is queued and retried
+      // until the peer is reachable, so it cannot keep believing it is still paired.
+      this.peers.queueRevoke(peer);
+      const remoteNotified = await this.#sendRevoke({
+        machineId: peer.identity.machineId,
+        address: peer.address,
+        identity: peer.identity,
+      });
       return reply.send({ ok: true, remoteNotified });
     });
     app.post("/local/remote/capabilities", async (req, reply) => {
@@ -515,12 +785,12 @@ export class RemoteCompute {
           .code(503)
           .send({ error: "Configure BATON_SHARED_WORKSPACE_ROOT on this machine first." });
       try {
-        verifySharedWorkspace(this.#root);
+        await verifySharedWorkspaceAsync(this.#root);
         if (body.data.workspaceId !== this.#workspaceId)
           return reply.code(409).send({
             error: "The workspace ID does not match this machine's mounted shared workspace.",
           });
-        resolveSharedPath(this.#root, body.data.workingDirectory);
+        await resolveSharedPathAsync(this.#root, body.data.workingDirectory);
       } catch (error) {
         return reply.code(409).send({
           error: error instanceof Error ? error.message : "The shared workspace is unavailable.",
@@ -660,7 +930,20 @@ export class RemoteCompute {
         });
         return reply.code(409).send({ task: this.#publicTask(item.record) });
       }
-      const current = await sampleRollingResources(() => sampleLocalResources(this.env));
+      // Claim the task before awaiting: a second click (or request) now sees "starting" and gets a 409.
+      this.#update(item, { state: "starting" });
+      let current: ResourceSnapshot;
+      try {
+        current = await this.#sample();
+      } catch (error) {
+        this.#update(item, {
+          state: "waiting_for_local_approval",
+          error: error instanceof Error ? error.message : "Resource sampling failed.",
+        });
+        return reply.code(503).send({ error: "Could not measure this machine's resources." });
+      }
+      if (stateOf(item) !== "starting")
+        return reply.code(409).send({ error: "This task changed while it was being approved." });
       const outcome = evaluateResourceApproval({
         decision: "yes",
         expiresAt: approvedAt,
@@ -730,7 +1013,8 @@ export class RemoteCompute {
     });
   }
 
-  #registerRemoteRoutes(app: FastifyInstance) {
+  /** The Tailscale-facing routes; public so tests can drive them without a Tailscale interface. */
+  registerRemoteRoutes(app: FastifyInstance) {
     const tailscaleOnly = async (
       req: { ip: string },
       reply: { code(status: number): { send(): unknown } },
@@ -738,9 +1022,19 @@ export class RemoteCompute {
       if (!isTailscaleAddress(req.ip)) return reply.code(404).send();
     };
     app.addHook("onRequest", tailscaleOnly);
+    // Every route is limited per source address, before any signature or disk work.
+    app.addHook("onRequest", async (req, reply) => {
+      if (!this.#requestLimiter.allow(req.ip, this.#now()))
+        return reply.code(429).send({ error: "Too many requests; slow down." });
+    });
+    // Says only that Baton is here, so the pairing list can show which Tailscale machines run it.
+    app.get("/remote/v1/hello", async () => ({ baton: true, protocol: REMOTE_PROTOCOL_VERSION }));
     app.post("/remote/v1/pair/request", async (req, reply) => {
+      if (!this.#pairLimiter.allow(req.ip, this.#now()))
+        return reply.code(429).send({ error: "Too many pairing requests; try again in a minute." });
       try {
         const result = this.peers.receiveRequest(req.body, req.ip, this.identity);
+        void this.#notifyPairing(result.requestId, result.name, result.repair);
         return reply.code(202).send({ ok: true, requestId: result.requestId });
       } catch (error) {
         return reply
@@ -770,7 +1064,13 @@ export class RemoteCompute {
     });
     app.post("/remote/v1/pair/commit", async (req, reply) => {
       try {
-        const complete = this.peers.commitIncoming(req.body, req.ip, this.identity);
+        const complete = this.peers.commitIncoming(
+          req.body,
+          req.ip,
+          this.identity,
+          this.#now(),
+          this.#tailnet.peers,
+        );
         return reply.send({ message: complete });
       } catch (error) {
         return reply
@@ -780,13 +1080,19 @@ export class RemoteCompute {
     });
     app.post("/remote/v1/pair/revoke", async (req, reply) => {
       try {
-        const authenticated = this.peers.authenticate(req.body, req.ip);
+        const authenticated = this.peers.authenticate(
+          req.body,
+          req.ip,
+          this.#now(),
+          this.#tailnet.peers,
+        );
         const payload = z
           .object({ type: z.literal("pair_revoke"), machineId: z.string() })
           .parse(authenticated.payload);
         if (payload.machineId !== authenticated.sender.machineId)
           throw new Error("Revocation identity mismatch.");
         this.peers.revoke(authenticated.sender.machineId);
+        this.peers.completeRevoke(authenticated.sender.machineId);
         return reply.send({
           message: signRemoteMessage(this.identity, {
             ok: true,
@@ -811,12 +1117,12 @@ export class RemoteCompute {
             signature: z.string(),
           })
           .parse(req.body);
-        this.peers.authenticate(request, req.ip);
+        this.peers.authenticate(request, req.ip, this.#now(), this.#tailnet.peers);
         const message = signRemoteMessage(this.identity, {
           type: "capabilities",
           machineId: this.identity.machineId,
           workspaceId: this.#workspaceId,
-          workspaceReady: this.#workspaceReady(),
+          workspaceReady: this.#lastWorkspace.ready === true,
           models: remoteChoices(this.env),
         });
         return reply.send({ message });
@@ -830,7 +1136,12 @@ export class RemoteCompute {
       let sender: ReturnType<RemotePeerStore["authenticate"]>["sender"];
       let payload: z.infer<typeof TaskEnvelope>;
       try {
-        const authenticated = this.peers.authenticate(req.body, req.ip);
+        const authenticated = this.peers.authenticate(
+          req.body,
+          req.ip,
+          this.#now(),
+          this.#tailnet.peers,
+        );
         sender = authenticated.sender;
         payload = TaskEnvelope.parse(authenticated.payload);
       } catch (error) {
@@ -843,15 +1154,17 @@ export class RemoteCompute {
           throw new Error("Shared workspace is not configured on this worker.");
         if (payload.workspaceId !== this.#workspaceId)
           throw new Error("The worker shared workspace ID does not match the request.");
-        verifySharedWorkspace(this.#root);
+        await verifySharedWorkspaceAsync(this.#root);
         if (this.#tasks.has(payload.id)) throw new Error("This remote task ID was already used.");
-        const workingDir = resolveSharedPath(this.#root, payload.workingDirectory);
-        if (!statSync(workingDir).isDirectory())
+        const workingDir = await resolveSharedPathAsync(this.#root, payload.workingDirectory);
+        if (
+          !(await withTimeout(stat(workingDir), 5000, "Reading the workspace folder")).isDirectory()
+        )
           throw new Error("The requested shared workspace path is not a directory.");
         const choice = remoteChoices(this.env).find((item) => item.id === payload.modelId);
         if (!choice) throw new Error("The requested model is not available on this worker.");
         for (const file of [...payload.files, ...payload.reads, ...payload.intents])
-          resolveSharedPath(workingDir, file);
+          await resolveSharedPathAsync(workingDir, file);
         const record: RemoteTaskRecord = {
           id: payload.id,
           direction: "incoming",
@@ -882,15 +1195,13 @@ export class RemoteCompute {
           item,
           `Remote task from ${sender.name}: ${payload.prompt}\nChecking worker resources.`,
         );
-        const resources = await sampleRollingResources(() => sampleLocalResources(this.env)).catch(
-          (error: unknown) => {
-            this.#update(item, {
-              state: "failed",
-              error: error instanceof Error ? error.message : "Worker resource sampling failed.",
-            });
-            throw error;
-          },
-        );
+        const resources = await this.#sample().catch((error: unknown) => {
+          this.#update(item, {
+            state: "failed",
+            error: error instanceof Error ? error.message : "Worker resource sampling failed.",
+          });
+          throw error;
+        });
         const state =
           needsResourceApproval(choice.classification) && overResourceThreshold(resources).length
             ? ("waiting_for_local_approval" as const)
@@ -937,7 +1248,12 @@ export class RemoteCompute {
     });
     app.post("/remote/v1/tasks/status", async (req, reply) => {
       try {
-        const authenticated = this.peers.authenticate(req.body, req.ip);
+        const authenticated = this.peers.authenticate(
+          req.body,
+          req.ip,
+          this.#now(),
+          this.#tailnet.peers,
+        );
         const query = TaskIdEnvelope.parse(authenticated.payload);
         if (query.type !== "task_status")
           return reply.code(400).send({ error: "Expected a task status request." });
@@ -972,7 +1288,12 @@ export class RemoteCompute {
     });
     app.post("/remote/v1/tasks/cancel", async (req, reply) => {
       try {
-        const authenticated = this.peers.authenticate(req.body, req.ip);
+        const authenticated = this.peers.authenticate(
+          req.body,
+          req.ip,
+          this.#now(),
+          this.#tailnet.peers,
+        );
         const query = TaskIdEnvelope.parse(authenticated.payload);
         if (query.type !== "task_cancel")
           return reply.code(400).send({ error: "Expected a task cancellation." });
@@ -994,21 +1315,32 @@ export class RemoteCompute {
     });
   }
 
-  #workspaceReady() {
-    if (!this.#root) return false;
+  async #notifyPairing(requestId: string, name: string, repair: boolean) {
+    const code = this.peers.snapshot().pending.find((item) => item.id === requestId)?.code;
     try {
-      verifySharedWorkspace(this.#root);
-      return true;
-    } catch {
-      return false;
+      await (this.options.notify ?? osNotify)({
+        title: repair ? `${name} wants to pair again` : `${name} wants to pair with Baton`,
+        body: `Shared compute pairing request${code ? ` · code ${code}` : ""}. Open Baton to compare the code and accept.`,
+        url: this.options.viewerUrl?.() ?? "http://127.0.0.1:7777",
+      });
+    } catch (error) {
+      this.logger.debug({ error }, "could not show the pairing notification");
     }
   }
 
   async #execute(item: TargetTask) {
+    // Already running (or being started) for this task: never launch a second model.
+    if (item.client || item.cancel || this.#controllers.has(item.record.id)) return;
     if (isTerminal(item.record.state)) return;
-    const workingDir = this.#root && resolveSharedPath(this.#root, item.record.workingDirectory);
+    const controller = new AbortController();
+    item.cancel = controller;
+    this.#controllers.set(item.record.id, controller);
+    const workingDir = await (this.#root
+      ? resolveSharedPathAsync(this.#root, item.record.workingDirectory).catch(() => undefined)
+      : undefined);
     const command = santaroServer(this.env);
     if (!workingDir || !command) {
+      this.#release(item);
       this.#update(item, {
         state: "failed",
         error: !workingDir
@@ -1018,20 +1350,25 @@ export class RemoteCompute {
       return;
     }
     try {
-      verifySharedWorkspace(this.#root as string);
+      await verifySharedWorkspaceAsync(this.#root as string);
     } catch (error) {
+      this.#release(item);
       this.#update(item, {
         state: "failed",
         error: error instanceof Error ? error.message : "Shared workspace check failed.",
       });
       return;
     }
+    if (controller.signal.aborted || isTerminal(item.record.state)) {
+      this.#release(item);
+      return;
+    }
     this.#update(item, { state: "starting" });
-    const controller = new AbortController();
-    const client = new SantaroMcpClient(command, this.env);
+    const client = (this.options.santaroClient ?? ((c, e) => new SantaroMcpClient(c, e)))(
+      command,
+      this.env,
+    );
     item.client = client;
-    item.cancel = controller;
-    this.#controllers.set(item.record.id, controller);
     this.#clients.set(item.record.id, client);
     try {
       await client.initialize(controller.signal);
@@ -1096,15 +1433,26 @@ export class RemoteCompute {
         });
     } finally {
       client.close(controller.signal.aborted);
-      this.#controllers.delete(item.record.id);
-      this.#clients.delete(item.record.id);
-      delete item.client;
-      delete item.cancel;
+      this.#release(item);
     }
   }
 
+  #sample(): Promise<ResourceSnapshot> {
+    return (
+      this.options.sampleResources?.() ??
+      sampleRollingResources(() => sampleLocalResources(this.env))
+    );
+  }
+
+  #release(item: TargetTask) {
+    this.#controllers.delete(item.record.id);
+    this.#clients.delete(item.record.id);
+    delete item.client;
+    delete item.cancel;
+  }
+
   async #checkBeforeLaunch(item: TargetTask): Promise<boolean> {
-    const current = await sampleRollingResources(() => sampleLocalResources(this.env));
+    const current = await this.#sample();
     const previouslyApproved = item.record.approvalEvents.at(-1)?.event === "accepted";
     if (previouslyApproved) {
       const expiresAt = item.record.approvalExpiresAt ?? 0;
@@ -1238,7 +1586,7 @@ export class RemoteCompute {
   }
 
   async #post(address: string, path: string, envelope: unknown) {
-    const response = await fetch(
+    const response = await (this.options.fetch ?? fetch)(
       `${remoteUrl(address, Number(this.env.BATON_REMOTE_PORT ?? 7778))}${path}`,
       {
         method: "POST",
@@ -1248,7 +1596,7 @@ export class RemoteCompute {
         redirect: "error",
       },
     );
-    const body = (await response.json().catch(() => ({}))) as {
+    const body = (await readJsonBounded(response, MAX_RESPONSE_BYTES).catch(() => ({}))) as {
       ok?: boolean;
       message?: unknown;
       error?: string;
@@ -1317,14 +1665,10 @@ export class RemoteCompute {
     const seq = (this.#seq.get(id) ?? 0) + 1;
     this.#seq.set(id, seq);
     const task = item.record;
-    let projectPath = task.workingDirectory;
-    if (this.#root) {
-      try {
-        projectPath = resolveSharedPath(this.#root, task.workingDirectory);
-      } catch {
-        /* Keep the safe relative path in the event. */
-      }
-    }
+    // Lexical only: the path was validated when the task arrived, and this runs on every state change.
+    const projectPath = this.#root
+      ? resolve(this.#root, task.workingDirectory)
+      : task.workingDirectory;
     const event: BatonEvent = {
       id: `remote-task:${id}:${seq}`,
       sessionId: `santaro-orchestrator:${id}`,
@@ -1353,48 +1697,53 @@ export class RemoteCompute {
     this.sessions.observe([event]);
   }
 
-  #loadTasks() {
-    try {
-      const saved = SavedTasks.parse(JSON.parse(readFileSync(this.#taskFile, "utf8")));
-      for (const raw of saved.tasks) {
-        const task = [
-          "waiting_for_worker",
-          "checking_resources",
-          "waiting_for_local_approval",
-          "queued",
-          "starting",
-          "running",
-        ].includes(raw.state)
-          ? {
-              ...raw,
-              state: "disconnected" as const,
-              error: "Baton restarted; active remote tasks are never resumed automatically.",
-              approvalExpiresAt: undefined,
-            }
-          : raw;
-        this.#tasks.set(task.id, { record: task });
-      }
-      this.#saveTasks();
-      for (const item of this.#tasks.values())
-        this.#emit(item, `Restored remote task as ${item.record.state.replaceAll("_", " ")}.`);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT")
-        throw new Error(
-          `Saved remote task state is invalid; refusing to resume work: ${String(error)}`,
-        );
+  #restoreTasks(records: RemoteTaskRecord[]) {
+    const interrupted: TargetTask[] = [];
+    for (const raw of records) {
+      const task = [
+        "waiting_for_worker",
+        "checking_resources",
+        "waiting_for_local_approval",
+        "queued",
+        "starting",
+        "running",
+      ].includes(raw.state)
+        ? {
+            ...raw,
+            state: "disconnected" as const,
+            error: "Baton restarted; active remote tasks are never resumed automatically.",
+            approvalExpiresAt: undefined,
+          }
+        : raw;
+      const item: TargetTask = { record: task };
+      this.#tasks.set(task.id, item);
+      if (task !== raw) interrupted.push(item);
     }
+    this.#saveTasks();
+    // Only tasks this restart cut off are news; the finished history stays quiet.
+    for (const item of interrupted)
+      this.#emit(item, `Restored remote task as ${item.record.state.replaceAll("_", " ")}.`);
   }
 
   #saveTasks() {
-    mkdirSync(dirname(this.#taskFile), { recursive: true });
-    const temporary = `${this.#taskFile}.${process.pid}.tmp`;
-    writeFileSync(
-      temporary,
-      JSON.stringify({ version: 1, tasks: [...this.#tasks.values()].map((item) => item.record) }),
-      { mode: 0o600, flush: true },
-    );
-    renameSync(temporary, this.#taskFile);
+    if (this.#savingTasks) return;
+    this.#savingTasks = true;
+    this.#taskChain = this.#taskChain.then(async () => {
+      this.#savingTasks = false;
+      const kept = pruneTasks([...this.#tasks.values()].map((item) => item.record));
+      const keptIds = new Set(kept.map((task) => task.id));
+      for (const id of this.#tasks.keys()) if (!keptIds.has(id)) this.#tasks.delete(id);
+      try {
+        await saveVersioned(this.#taskFile, REMOTE_TASKS_FILE.version, kept);
+      } catch (error) {
+        this.logger.warn({ error }, "could not save the remote tasks file");
+      }
+    });
   }
+}
+
+function stateOf(item: TargetTask): RemoteTaskRecord["state"] {
+  return item.record.state;
 }
 
 function isTerminal(state: RemoteTaskRecord["state"]) {

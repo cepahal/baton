@@ -16,20 +16,32 @@ namespace BatonDesktop {
         readonly WebView2 view = new WebView2();
         readonly Label status = new Label();
         readonly Uri origin;
+        readonly Uri sidebarUrl;
         // The opening animation plays from the built web app while the daemon starts.
         const string LoaderHost = "baton-app.local";
         bool pageReady, daemonReady;
         string failure;
 
-        public Window() {
-            int port;
-            if (!int.TryParse(Environment.GetEnvironmentVariable("BATON_PORT"), out port)) port = 7777;
-            origin = new Uri("http://127.0.0.1:" + port + "/");
-            Text = "Baton";
+        public Window(Uri sidebar = null) {
+            sidebarUrl = sidebar;
+            if (sidebar != null) {
+                origin = new Uri(sidebar.GetLeftPart(UriPartial.Authority) + "/");
+                Text = "Baton Sidebar";
+                var area = Screen.PrimaryScreen.WorkingArea;
+                int width = Math.Min(420, area.Width);
+                StartPosition = FormStartPosition.Manual;
+                MinimumSize = new Size(320, 400);
+                Bounds = new Rectangle(area.Right - width, area.Top, width, area.Height);
+            } else {
+                int port;
+                if (!int.TryParse(Environment.GetEnvironmentVariable("BATON_PORT"), out port)) port = 7777;
+                origin = new Uri("http://127.0.0.1:" + port + "/");
+                Text = "Baton";
+                ClientSize = new Size(1280, 800);
+                MinimumSize = new Size(640, 480);
+                StartPosition = FormStartPosition.CenterScreen;
+            }
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-            ClientSize = new Size(1280, 800);
-            MinimumSize = new Size(640, 480);
-            StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(23, 21, 22);
             status.Dock = DockStyle.Fill;
             status.ForeColor = Color.Wheat;
@@ -144,6 +156,11 @@ namespace BatonDesktop {
                     }
                 };
                 view.BringToFront();
+                if (sidebarUrl != null) {
+                    await StartDaemon();
+                    view.Source = sidebarUrl;
+                    return;
+                }
                 if (!loader) {
                     await StartDaemon();
                     view.Source = new Uri(origin,"?launch");
@@ -159,10 +176,33 @@ namespace BatonDesktop {
             }
         }
 
-        [STAThread] static void Main() {
+        static Uri ParseSidebarArg(string[] args) {
+            if (args == null) return null;
+            for (int i = 0; i < args.Length; i++) {
+                string raw = null;
+                if (args[i] == "--sidebar" && i + 1 < args.Length) {
+                    raw = args[i + 1];
+                    i++;
+                } else if (args[i].StartsWith("--sidebar=")) {
+                    raw = args[i].Substring("--sidebar=".Length);
+                }
+                if (string.IsNullOrEmpty(raw)) continue;
+                Uri candidate;
+                if (Uri.TryCreate(raw, UriKind.Absolute, out candidate) &&
+                    (candidate.Scheme == "http" || candidate.Scheme == "https") &&
+                    (candidate.Host == "127.0.0.1" || candidate.Host == "localhost" ||
+                     candidate.Host == "::1" || candidate.Host == "[::1]")) {
+                    return candidate;
+                }
+            }
+            return null;
+        }
+
+        [STAThread] static void Main(string[] args) {
+            Uri sidebar = ParseSidebarArg(args);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new Window());
+            Application.Run(new Window(sidebar));
         }
     }
 }

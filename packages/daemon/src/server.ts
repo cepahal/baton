@@ -51,6 +51,7 @@ import type { PairingStore } from "./pairing-store.js";
 import { buildProjectGraph, graphProjects, isGraphProject } from "./project-graph.js";
 import type { RemoteCompute } from "./remote-compute.js";
 import { registerReportRoute } from "./report-page.js";
+import { registerRevealRoute } from "./reveal-path.js";
 import { readSantaroClaims, readSantaroUsage } from "./santaro.js";
 
 /** Close code for a request the server refuses (RFC 6455 "policy violation"). */
@@ -289,6 +290,7 @@ export async function createServer(hub: Hub, logger: Logger, options: ServerOpti
   if (catalog) {
     options.remoteCompute?.registerLocalRoutes(app);
     registerDelegation(app, catalog);
+    registerRevealRoute(app, catalog);
     app.get("/local/santaro/usage", async (req, reply) => {
       if (!isDirectLoopback(req)) return reply.code(404).send();
       const usage = await readSantaroUsage();

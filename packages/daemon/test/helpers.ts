@@ -49,7 +49,7 @@ export async function tempProjects() {
     stateFile: join(root, "state.json"),
     transcript: (session: string) => join(project, `${session}.jsonl`),
     append: (file: string, data: string) => appendFile(file, data),
-    cleanup: () => rm(root, { recursive: true, force: true }),
+    cleanup: () => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }),
   };
 }
 

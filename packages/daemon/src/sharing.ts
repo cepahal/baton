@@ -3,7 +3,7 @@ import { posix, win32 } from "node:path";
 import { type BatonEvent, maskEventSecrets, type RepoInfo } from "@baton/core";
 import type { Logger } from "pino";
 import { z } from "zod";
-import { osDir } from "./paths.js";
+import { osDir, pathsFoldCase } from "./paths.js";
 import type { EventSink, PublishOptions } from "./sink.js";
 import { loadVersioned, saveVersioned, type VersionedSpec } from "./versioned-file.js";
 
@@ -41,15 +41,19 @@ export async function writeSharing(file: string, sharing: Sharing): Promise<void
   await saveVersioned(file, SHARING_FILE.version, sharing);
 }
 
-/** Whether `dir` is `folder` or inside it. Case-insensitive where the OS usually is. */
+/**
+ * Whether `dir` is `folder` or inside it. Case-insensitive on Windows, and on macOS when the
+ * volume ignores case (see `pathsFoldCase`); `probe` answers that, and tests replace it.
+ */
 export function isInside(
   folder: string,
   dir: string,
   platform: NodeJS.Platform = process.platform,
+  probe?: (dir: string) => boolean,
 ): boolean {
   const path = platform === "win32" ? win32 : posix;
-  const fold = (p: string) =>
-    platform === "win32" || platform === "darwin" ? path.resolve(p).toLowerCase() : path.resolve(p);
+  const folds = pathsFoldCase(platform, folder, probe);
+  const fold = (p: string) => (folds ? path.resolve(p).toLowerCase() : path.resolve(p));
   const rel = path.relative(fold(folder), fold(dir));
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }

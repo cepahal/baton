@@ -1,4 +1,4 @@
-import { relative, resolve, sep } from "node:path";
+import { posix, win32 } from "node:path";
 import {
   type BatonEvent,
   fileVisits,
@@ -10,16 +10,22 @@ import {
 /** How long after its last event a session still counts as crawling the project. */
 const ACTIVE_MS = 15 * 60_000;
 
-const norm = (path: string) => {
-  const p = resolve(path).replaceAll("\\", "/");
-  return process.platform === "win32" ? p.toLowerCase() : p;
+const norm = (path: string, platform: NodeJS.Platform) => {
+  const pathLib = platform === "win32" ? win32 : posix;
+  const p = pathLib.resolve(path).replaceAll("\\", "/");
+  return platform === "win32" || platform === "darwin" ? p.toLowerCase() : p;
 };
 
 /** `path` relative to `root` with `/` separators, or undefined when it lies outside. */
-export function inside(root: string, path: string): string | undefined {
-  const rel = relative(norm(root), norm(path));
-  if (rel.startsWith("..") || resolve(rel) === rel) return undefined;
-  return rel.split(sep).join("/");
+export function inside(
+  root: string,
+  path: string,
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  const pathLib = platform === "win32" ? win32 : posix;
+  const rel = pathLib.relative(norm(root, platform), norm(path, platform));
+  if (rel.startsWith("..") || pathLib.isAbsolute(rel)) return undefined;
+  return rel.split(/[\\/]/).join("/");
 }
 
 /**
@@ -33,12 +39,13 @@ export function graphAgents(
   history: (id: string) => readonly BatonEvent[],
   claims: SantaroClaims | undefined,
   now = Date.now(),
+  platform: NodeJS.Platform = process.platform,
 ): GraphAgents {
   const agents: GraphAgents["agents"] = [];
   const titles = new Map(sessions.map((s) => [s.sessionId, s]));
   const tasks = new Map<string, { visits: string[]; intends: string[]; isolated: boolean }>();
   for (const claim of claims?.claims ?? []) {
-    const rel = inside(root, claim.path);
+    const rel = inside(root, claim.path, platform);
     if (rel === undefined) continue;
     const task = tasks.get(claim.task_id) ?? { visits: [], intends: [], isolated: false };
     task.isolated ||= claim.isolated;
@@ -49,7 +56,9 @@ export function graphAgents(
   for (const [id, task] of tasks) {
     const session = titles.get(`santaro:${id}`);
     // A task's own session events show what it actually read, newest last.
-    const seen = session ? crawl(root, history(session.sessionId)) : { visits: [], changes: [] };
+    const seen = session
+      ? crawl(root, history(session.sessionId), platform)
+      : { visits: [], changes: [] };
     agents.push({
       id: `santaro:${id}`,
       label: session?.santaro?.title ?? `Task ${id.slice(0, 8)}`,
@@ -64,7 +73,7 @@ export function graphAgents(
     if (s.sessionId.startsWith("santaro") || tasks.has(s.sessionId.replace(/^santaro:/, "")))
       continue;
     if (now - Date.parse(s.lastActivity) > ACTIVE_MS) continue;
-    const seen = crawl(root, history(s.sessionId));
+    const seen = crawl(root, history(s.sessionId), platform);
     if (seen.visits.length === 0 && seen.changes.length === 0) continue;
     agents.push({
       id: s.sessionId,
@@ -80,12 +89,12 @@ export function graphAgents(
   return { agents: agents.slice(0, 100) };
 }
 
-function crawl(root: string, events: readonly BatonEvent[]) {
+function crawl(root: string, events: readonly BatonEvent[], platform: NodeJS.Platform) {
   const visits: string[] = [];
   const changes = new Set<string>();
   for (const event of events.slice(-600)) {
     for (const visit of fileVisits(event)) {
-      const rel = inside(root, visit.path);
+      const rel = inside(root, visit.path, platform);
       if (rel === undefined || rel === "") continue;
       visits.push(rel);
       if (visit.kind === "change") changes.add(rel);

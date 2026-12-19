@@ -26,6 +26,10 @@ export const AgentChoice = z.object({
   /** Unknown defaults to the target-side resource approval gate. */
   classification: ModelClassification.default("unknown"),
   efforts: z.array(z.string().min(1).max(32)).min(1).max(8),
+  /** False when a desktop app is installed without a usable CLI. */
+  available: z.boolean().default(true),
+  /** Guidance shown in the UI when the agent CLI is missing. */
+  installHint: z.string().max(256).optional(),
 });
 export type AgentChoice = z.infer<typeof AgentChoice>;
 
