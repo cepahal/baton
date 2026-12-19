@@ -12,10 +12,10 @@ import { LocalSessions } from "./local-sessions.js";
 import { logFilePath } from "./logging.js";
 import { modelsFor } from "./models.js";
 import { NoteStore } from "./note-store.js";
-import { RemoteCompute } from "./remote-compute.js";
 import { RepoResolver } from "./repo-info.js";
 import { RepoTaggingSink } from "./repo-sink.js";
 import { createServer } from "./server.js";
+import { SharedComputeHost } from "./shared-compute-host.js";
 import { logSources } from "./sources.js";
 import { StateStore } from "./state-store.js";
 import { TranscriptWatcher } from "./watcher.js";
@@ -93,20 +93,18 @@ export async function startDaemon(
     hub,
     join(dirname(config.stateFile), "published-sessions.json"),
   );
-  // Shared compute listens on the Tailscale interface, so it exists only when asked for
-  // (`baton start --remote`); `baton start` is otherwise 127.0.0.1-only.
-  const remoteCompute = config.sharedCompute
-    ? await RemoteCompute.create(
-        dirname(config.stateFile),
-        localSessions,
-        logger.child({ component: "remote-compute" }),
-        process.env,
-        { viewerUrl: () => `http://${HOST}:${port}` },
-      )
-    : undefined;
+  // Shared compute listens on the Tailscale interface, so it runs only when switched on
+  // in the app (saved in shared-compute.json) or forced with `baton start --remote`.
+  const sharedCompute = new SharedComputeHost(
+    dirname(config.stateFile),
+    localSessions,
+    logger.child({ component: "remote-compute" }),
+    config.sharedCompute === true,
+    { viewerUrl: () => `http://${HOST}:${port}` },
+  );
   const server = await createServer(hub, serverLogger, {
     localSessions,
-    ...(remoteCompute ? { remoteCompute } : {}),
+    sharedCompute,
     ...(webDir === undefined ? {} : { webDir }),
     handoffs: handoffs.service,
     notes: { blobs, blobsInUse: () => handoffs.service.attachmentsInUse() },
@@ -146,9 +144,9 @@ export async function startDaemon(
   try {
     await watcher.start();
     await localSessions.start(hubLogger);
-    await remoteCompute?.start();
+    await sharedCompute.start();
   } catch (err) {
-    await remoteCompute?.close();
+    await sharedCompute.close();
     await server.close();
     throw err;
   }
@@ -156,7 +154,7 @@ export async function startDaemon(
   let closing: Promise<void> | undefined;
   const close = () => {
     closing ??= (async () => {
-      await remoteCompute?.close();
+      await sharedCompute.close();
       await localSessions.close();
       await watcher.close();
       // Stop taking requests first, so writes they make are in the flush.

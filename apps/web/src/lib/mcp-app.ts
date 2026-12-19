@@ -318,7 +318,13 @@ export async function batonFetch(path: string, init?: RequestInit): Promise<Resp
   const [area, encoded, suffix] = path.split("?")[0]?.slice(1).split("/") ?? [];
   const id = encoded === undefined ? undefined : decodeURIComponent(encoded);
   let result: z.infer<typeof Envelope>;
-  if (path === "/local/delegation" && method === "POST") {
+  if (/^\/local\/(?:graph|remote|vault|santaro\/claims)(?:[/?]|$)/.test(path)) {
+    result = await tool(
+      "baton_sync_state",
+      { action: "local", id: path, body: { method, ...(body !== undefined ? { body } : {}) } },
+      signal,
+    );
+  } else if (path === "/local/delegation" && method === "POST") {
     result = await tool("baton_sync_state", { action: "delegate", body }, signal);
   } else if (path === "/local/agents" && method === "PUT") {
     result = await tool("baton_sync_state", { action: "agent_selection", body }, signal);

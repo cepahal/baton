@@ -20,7 +20,7 @@ Two step-by-step guides, written to hand to your coding agent:
   teammates.
 - **[setup-teammate.md](docs/setup-teammate.md)**: everyone else. Join the
   tailnet and open the viewer (part A), and optionally share your own
-  sessions (part B).
+  sessions (part B) and compute (part C).
 
 ## How it fits together
 

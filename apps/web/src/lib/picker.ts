@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /** Who asked: the desktop echoes it, so each picker only takes its own answer. */
-export const PickPurpose = z.enum(["attach", "vault"]);
+export const PickPurpose = z.enum(["attach", "vault", "workspace"]);
 export type PickPurpose = z.infer<typeof PickPurpose>;
 
 export const PickRequestSchema = z.discriminatedUnion("type", [

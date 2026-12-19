@@ -1,9 +1,8 @@
 import { type CanvasPoint, CanvasPositions, type DomainLabel, type MeResponse } from "@baton/core";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
-import { AgentSelectionPanel } from "./components/AgentSelection.js";
+import { AgentSelectionButton } from "./components/AgentSelection.js";
 import { Composer, type Conversation, Conversations } from "./components/Composer.js";
-import { ConnectionBadge } from "./components/ConnectionBadge.js";
 import { Canvas } from "./components/canvas/Canvas.js";
 import { NotePreview } from "./components/canvas/NotePreview.js";
 import { FeedColumn } from "./components/feed/FeedColumn.js";
@@ -17,6 +16,7 @@ import { PanelBoundary } from "./components/PanelBoundary.js";
 import { RemoteComputePanel } from "./components/RemoteComputePanel.js";
 import { SantaroUsage } from "./components/SantaroUsage.js";
 import { Sidebar } from "./components/Sidebar.js";
+import { StatusDot } from "./components/StatusDot.js";
 import { VaultBadge } from "./components/VaultBadge.js";
 import { useAgentCatalog } from "./hooks/useAgentCatalog.js";
 import { useCanvasPositions } from "./hooks/useCanvasPositions.js";
@@ -119,7 +119,7 @@ export function App({ me }: { me: MeResponse | undefined }) {
   const local = snapshot?.localSessions ?? localPoll;
   const sidebar = useMemo(() => dedupe([...sessions, ...local]), [sessions, local]);
   const byId = useMemo(() => new Map(sidebar.map((s) => [s.sessionId, s])), [sidebar]);
-  const [view, setView] = useState<"team" | "mine" | "files">(
+  const [view, setView] = useState<"team" | "mine" | "files" | "compute">(
     embedded || loopback ? "mine" : "team",
   );
   const personal = view === "mine";
@@ -136,7 +136,7 @@ export function App({ me }: { me: MeResponse | undefined }) {
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set(savedLayout.hidden));
   const [placed, setPlaced] = useState<ReadonlySet<string>>(() => new Set(savedLayout.placed));
   const localUsage = useLocalUsage(personal && !embedded);
-  const localClaims = useLocalClaims(loopback && !embedded);
+  const localClaims = useLocalClaims(loopback || embedded);
   const notes = personal ? personalNotes : teamNotes;
   const canvasHandoffs = snapshot?.handoffs ?? handoffs.handoffs;
   const [canvasRun, setCanvasRun] = useState(savedLayout.conversation);
@@ -428,19 +428,25 @@ export function App({ me }: { me: MeResponse | undefined }) {
   const mineTabRef = useRef<HTMLButtonElement>(null);
   const teamTabRef = useRef<HTMLButtonElement>(null);
   const filesTabRef = useRef<HTMLButtonElement>(null);
-  // The Files map reads the local disk through the daemon: desktop viewer only.
-  const filesTab = loopback && !embedded;
+  const computeTabRef = useRef<HTMLButtonElement>(null);
+  // Files and Shared compute talk to this machine's daemon: the desktop viewer
+  // reaches it directly, Claude's panel through Santaro's baton_sync_state.
+  const localTabs = loopback || embedded;
   const files = view === "files";
+  const compute = view === "compute";
 
   const handleTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
-    const order: (typeof view)[] = filesTab ? ["mine", "team", "files"] : ["mine", "team"];
+    const order: (typeof view)[] = localTabs
+      ? ["mine", "team", "files", "compute"]
+      : ["mine", "team"];
     const at = Math.max(0, order.indexOf(view));
     const next =
       order[(at + (event.key === "ArrowRight" ? 1 : order.length - 1)) % order.length] ?? "mine";
     setView(next);
-    (next === "mine" ? mineTabRef : next === "team" ? teamTabRef : filesTabRef).current?.focus();
+    const refs = { mine: mineTabRef, team: teamTabRef, files: filesTabRef, compute: computeTabRef };
+    refs[next].current?.focus();
   };
 
   return (
@@ -453,7 +459,13 @@ export function App({ me }: { me: MeResponse | undefined }) {
         {embedded && (
           <header className="mcp-header">
             <strong>Baton</strong>
-            <ConnectionBadge state={connection.state} now={now} onRetry={connection.retryNow} />
+            <StatusDot
+              connection={connection.state}
+              now={now}
+              onRetry={connection.retryNow}
+              teamError={snapshot?.teamError}
+              local
+            />
             <HandoffTray
               handoffs={snapshot?.handoffs ?? []}
               me={snapshot?.me}
@@ -492,6 +504,8 @@ export function App({ me }: { me: MeResponse | undefined }) {
           now={now}
           connection={connection.state}
           onRetry={connection.retryNow}
+          teamError={snapshot?.teamError}
+          local={loopback || embedded}
         />
         <nav className="workspace-tabs" aria-label="Session views">
           <div
@@ -531,7 +545,7 @@ export function App({ me }: { me: MeResponse | undefined }) {
             >
               Team Sessions
             </button>
-            {filesTab && (
+            {localTabs && (
               <button
                 ref={filesTabRef}
                 type="button"
@@ -546,8 +560,20 @@ export function App({ me }: { me: MeResponse | undefined }) {
                 ) : null}
               </button>
             )}
+            {localTabs && (
+              <button
+                ref={computeTabRef}
+                type="button"
+                role="tab"
+                aria-selected={compute}
+                tabIndex={compute ? 0 : -1}
+                onClick={() => setView("compute")}
+              >
+                Shared compute
+              </button>
+            )}
           </div>
-          {!files && personal && delegation && (
+          {!files && !compute && personal && delegation && (
             <select
               className="canvas-filter"
               aria-label="Canvas conversation"
@@ -564,7 +590,7 @@ export function App({ me }: { me: MeResponse | undefined }) {
               ))}
             </select>
           )}
-          {!files && (
+          {!files && !compute && (
             <button
               type="button"
               className="canvas-clear"
@@ -581,25 +607,21 @@ export function App({ me }: { me: MeResponse | undefined }) {
               {armedClear ? "Click again to clear" : "Clear canvas"}
             </button>
           )}
-          {loopback && !embedded && <VaultBadge />}
+          {(loopback || embedded) && <VaultBadge />}
         </nav>
         {files ? (
           <section className="workspace-surface files-surface" aria-label="Files">
             <FilesView claims={localClaims} sessions={local} />
+          </section>
+        ) : compute ? (
+          <section className="workspace-surface compute-surface" aria-label="Shared compute">
+            <RemoteComputePanel />
           </section>
         ) : (
           <section
             className="workspace-surface"
             aria-label={personal ? "My Sessions" : "Team Sessions"}
           >
-            {!embedded && loopback && !personal && <RemoteComputePanel />}
-            {embedded && (
-              <AgentSelectionPanel
-                catalog={agentSettings.catalog ?? snapshot?.agentCatalog}
-                error={agentSettings.error}
-                onToggle={toggleSelectedAgent}
-              />
-            )}
             {embedded && (
               <details className="mcp-team">
                 <summary>{personal ? "Local sessions" : "Shared sessions"}</summary>
@@ -614,27 +636,36 @@ export function App({ me }: { me: MeResponse | undefined }) {
                 />
               </details>
             )}
-            <Canvas
-              key={`canvas-${personal ? runFilter : view}`}
-              model={personal ? personalModel : model}
-              fitOnPopulate
-              shareable={personal}
-              now={now}
-              openId={shownId}
-              onOpen={open}
-              onRemove={personal ? removePersonal : removeCard}
-              onDomain={setDomain}
-              onMove={personal ? movePersonal : move}
-              onDropSession={personal ? dropPersonal : drop}
-              onHandoff={requestHandoff}
-              notes={notes.notes}
-              onNoteCreate={noteCreate}
-              onNoteMove={noteMove}
-              onNoteText={noteText}
-              {...(!personal ? { onNoteFiles: noteFiles } : {})}
-              onNotePreview={setPreviewId}
-              {...(personal ? { emptyMessage: "" } : {})}
-            />
+            <div className="canvas-wrap">
+              <Canvas
+                key={`canvas-${personal ? runFilter : view}`}
+                model={personal ? personalModel : model}
+                fitOnPopulate
+                shareable={personal}
+                now={now}
+                openId={shownId}
+                onOpen={open}
+                onRemove={personal ? removePersonal : removeCard}
+                onDomain={setDomain}
+                onMove={personal ? movePersonal : move}
+                onDropSession={personal ? dropPersonal : drop}
+                onHandoff={requestHandoff}
+                notes={notes.notes}
+                onNoteCreate={noteCreate}
+                onNoteMove={noteMove}
+                onNoteText={noteText}
+                {...(!personal ? { onNoteFiles: noteFiles } : {})}
+                onNotePreview={setPreviewId}
+                {...(personal ? { emptyMessage: "" } : {})}
+              />
+              {personal && (embedded || loopback) && (
+                <AgentSelectionButton
+                  catalog={agentSettings.catalog ?? snapshot?.agentCatalog}
+                  {...(agentSettings.error ? { error: agentSettings.error } : {})}
+                  onToggle={toggleSelectedAgent}
+                />
+              )}
+            </div>
             {!embedded &&
               personal &&
               delegation &&

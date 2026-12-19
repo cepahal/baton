@@ -71,9 +71,11 @@ described in [docs/team.md](docs/team.md).
 - `baton start` binds `127.0.0.1` only and refuses non-local `Host`/`Origin`.
   Don't loosen that in v0. Only `baton serve` listens beyond localhost, and
   every route there but `/health` and `/login` requires the team token.
-  The one other exception is opt-in shared compute: `baton start --remote`
-  (or `BATON_REMOTE=1`) adds a listener on the Tailscale address only.
-  `RemoteCompute` must not be constructed without it, and every route there
+  The one other exception is opt-in shared compute: switched on in the app's
+  Shared compute tab (saved in `shared-compute.json`), or forced with
+  `baton start --remote` / `BATON_REMOTE=1`, it adds a listener on the
+  Tailscale address only. Only `SharedComputeHost` constructs `RemoteCompute`,
+  and only when one of those opt-ins is on; every route there
   but `/remote/v1/hello` needs a signed message from a paired machine
   ([docs/shared-compute-mvp.md](docs/shared-compute-mvp.md)).
 - The parser must never throw on bad input. Skip unknown record types and

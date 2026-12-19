@@ -408,7 +408,7 @@ export function orchestratorInstructions(
     ...(agentRoster.length ? agentRoster : ["- No delegated coding agents are selected."]),
     "Choose a worker by task fit, expected quality, and latency. Do not favor the current orchestrator or its provider; compare the full available roster for every task, and use a different agent when it is a better fit.",
     "When the user asks for a recommendation, suggest the best selected agent and give a short reason. For autonomous work, include the selected worker and reason in progress updates without pausing for approval.",
-    'For a small, well-specified task, use Claude Haiku when it appears in the roster (preferred_model="claude", model="haiku"). For local work, use the listed OpenCode model and preferred_model="opencode".',
+    ...localFanOut(agents.availableAgents ?? []),
     "Include this selected roster in the task prompt whenever you route to the lightweight local router so it knows its available agents. If a local model handles a differential equation or large arithmetic result, check it by exact substitution/differentiation and arbitrary-precision integer arithmetic. If a check fails or the local model is uncertain, reload it by starting a fresh run_local task with the exact check; if it still fails, route the work to another selected agent.",
   ].join("\n");
   return [
@@ -428,6 +428,39 @@ export function orchestratorInstructions(
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+/** How many OpenCode (large local model) tasks may run at once; Santaro enforces it too. */
+export const MAX_LARGE_LOCAL = 2;
+
+/**
+ * Fan-out orders for big jobs: many small, well-defined tasks, sent to the
+ * local models first. The small local model takes mechanical work; OpenCode's
+ * configured (large) local model takes bigger, still well-defined pieces.
+ */
+export function localFanOut(available: AgentChoiceData[]): string[] {
+  const small = available.filter((choice) => choice.local);
+  const large = available.find((choice) => choice.backend === "opencode" && !choice.local);
+  const lines = [
+    "Large projects: never hand the whole job to one worker. Split it into many small, well-defined tasks (one feature, file group, test suite or fix each, with exact files and a clear done-check) and delegate each one, round after round, until the project is finished. Keep routing new tasks as earlier ones finish.",
+  ];
+  if (small.length)
+    lines.push(
+      `Small local model (${small.map((choice) => `preferred_model="opencode", model="${choice.model ?? ""}"`).join(" or ")}): send it every mechanical, tightly specified task: renames, boilerplate, single-function edits, adding tests for given behaviour, formatting, doc updates, summarising files. Run several of these in parallel; it is free.`,
+    );
+  if (large)
+    lines.push(
+      `Large local model (${large.label}, preferred_model="opencode" with no model): send it well-defined tasks that need more reasoning: a multi-file change with a clear spec, a module implementation, a bug fix with a known reproduction. Run at most ${MAX_LARGE_LOCAL} of these at once; Santaro queues any extra until a slot frees, so plan the rest for small local or other workers.`,
+    );
+  if (small.length || large)
+    lines.push(
+      'Use cloud agents only for planning, ambiguous design, or work a local model failed twice. For a small, well-specified task with no local model selected, use Claude Haiku when it appears in the roster (preferred_model="claude", model="haiku").',
+    );
+  else
+    lines.push(
+      'For a small, well-specified task, use Claude Haiku when it appears in the roster (preferred_model="claude", model="haiku").',
+    );
+  return lines;
 }
 
 function conversationPrompt(run: Run, message: string, events: BatonEvent[]): string {

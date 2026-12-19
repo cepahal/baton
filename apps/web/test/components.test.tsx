@@ -1,8 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ConnectionBadge } from "../src/components/ConnectionBadge.js";
 import { Markdown } from "../src/components/events/Markdown.js";
+import { StatusDot } from "../src/components/StatusDot.js";
 import type { ConnectionState } from "../src/lib/connection.js";
 
 describe("Markdown", () => {
@@ -16,14 +16,25 @@ describe("Markdown", () => {
   });
 });
 
-describe("ConnectionBadge", () => {
-  const render = (state: ConnectionState) =>
-    renderToStaticMarkup(createElement(ConnectionBadge, { state, now: 0, onRetry: () => {} }));
+describe("StatusDot", () => {
+  const render = (state: ConnectionState, teamError?: string) =>
+    renderToStaticMarkup(
+      createElement(StatusDot, {
+        connection: state,
+        now: 0,
+        onRetry: () => {},
+        teamError,
+        local: false,
+      }),
+    );
 
-  it("offers Retry only while waiting out backoff", () => {
-    const waiting = render({ status: "reconnecting", attempt: 1, gaps: 0, retryAt: 2000 });
-    const opening = render({ status: "reconnecting", attempt: 1, gaps: 0 });
-    expect(waiting).toContain("Retry");
-    expect(opening).not.toContain("Retry");
+  it("is green when connected and red with the cause when not", () => {
+    const ok = render({ status: "open", attempt: 0, gaps: 0 });
+    expect(ok).toContain("is-ok");
+    const down = render({ status: "reconnecting", attempt: 1, gaps: 0, retryAt: 2000 });
+    expect(down).toContain("is-bad");
+    expect(down).toContain("Daemon: reconnecting in 2s");
+    const team = render({ status: "open", attempt: 0, gaps: 0 }, "hub offline");
+    expect(team).toContain("Team hub: hub offline");
   });
 });

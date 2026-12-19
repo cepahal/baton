@@ -65,7 +65,7 @@ http://127.0.0.1:<port>, or with --server sends them to a team server.
   --active-minutes <n>  How recent a change makes a session active (default 120)
   --recent <n>          Also show each agent's n most recent sessions, however old (default ${DEFAULT_RECENT})
   --poll                Poll files instead of using native file events
-  --remote              Shared compute: also listen on this machine's Tailscale address (or BATON_REMOTE=1)
+  --remote              Force shared compute on (or BATON_REMOTE=1); normally switched on in the app
   --web-dir <dir>       Built viewer to serve at / (default apps/web/dist)
   --server <url>        Team server (ws://host:port); the token comes from BATON_TOKEN
   --name <name>         Name teammates see for this machine (default OS username)

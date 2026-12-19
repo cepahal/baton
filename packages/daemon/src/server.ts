@@ -53,6 +53,7 @@ import type { RemoteCompute } from "./remote-compute.js";
 import { registerReportRoute } from "./report-page.js";
 import { registerRevealRoute } from "./reveal-path.js";
 import { readSantaroClaims, readSantaroUsage } from "./santaro.js";
+import type { SharedComputeHost } from "./shared-compute-host.js";
 
 /** Close code for a request the server refuses (RFC 6455 "policy violation"). */
 const CLOSE_POLICY = 1008;
@@ -77,6 +78,8 @@ export type ServerOptions = {
   webDir?: string;
   localSessions?: LocalSessions;
   remoteCompute?: RemoteCompute;
+  /** Shared compute switched on/off from the app; takes the place of `remoteCompute`. */
+  sharedCompute?: SharedComputeHost;
   mcpTeam?: McpTeam;
   /** Default `local`. */
   access?: Access;
@@ -288,7 +291,8 @@ export async function createServer(hub: Hub, logger: Logger, options: ServerOpti
 
   const catalog = options.localSessions;
   if (catalog) {
-    options.remoteCompute?.registerLocalRoutes(app);
+    if (options.sharedCompute) options.sharedCompute.registerLocalRoutes(app);
+    else options.remoteCompute?.registerLocalRoutes(app);
     registerDelegation(app, catalog);
     registerRevealRoute(app, catalog);
     app.get("/local/santaro/usage", async (req, reply) => {

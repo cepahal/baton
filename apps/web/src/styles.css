@@ -2503,8 +2503,15 @@ button.scard-grip {
   gap: 12px;
   overflow: auto;
 }
-.workspace-surface > .canvas {
+.workspace-surface > .canvas-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
   flex: 1 0 340px;
+  min-height: 0;
+}
+.canvas-wrap > .canvas {
+  flex: 1 1 auto;
 }
 .my-session-detail {
   min-height: 0;
@@ -2931,10 +2938,10 @@ button.scard-grip {
     flex: none;
     overflow: visible;
   }
-  .mcp-app .workspace-surface > .canvas {
+  .mcp-app .workspace-surface > .canvas-wrap > .canvas {
     flex-basis: clamp(280px, 52vh, 460px);
   }
-  .mcp-app.mcp-canvas-expanded .workspace-surface > .canvas {
+  .mcp-app.mcp-canvas-expanded .workspace-surface > .canvas-wrap > .canvas {
     flex-basis: max(340px, 70vh);
   }
   .mcp-header {
@@ -3039,7 +3046,7 @@ body {
   border-color: #725040;
   border-bottom-color: var(--clay);
 }
-.workspace-surface > .canvas {
+.workspace-surface > .canvas-wrap > .canvas {
   min-height: 180px;
   flex: 1 1 340px;
   background: radial-gradient(ellipse at 50% 52%, #30242755, transparent 65%), #171516;
@@ -3492,20 +3499,6 @@ body {
   color: var(--ink);
   border-color: #725040;
 }
-.vault-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #8b7d78;
-}
-.vault-badge.is-connected .vault-dot {
-  background: #8fd3a8;
-  box-shadow: 0 0 6px #8fd3a880;
-}
-.vault-badge.is-partial .vault-dot {
-  background: #e7c07a;
-}
 .vault-badge.is-missing button {
   color: #ffc09e;
   border-style: dashed;
@@ -3602,7 +3595,7 @@ body {
   align-self: center;
   margin-bottom: 6px;
 }
-.workspace-surface > .canvas {
+.workspace-surface > .canvas-wrap > .canvas {
   border-top-left-radius: 0;
 }
 
@@ -4091,4 +4084,161 @@ body {
   overflow: auto;
   white-space: pre-wrap;
   font-size: 10px;
+}
+
+/* ---- single status dot next to the logo ---- */
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.mcp-header {
+  align-items: center;
+}
+.status-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--coral, #e9677a);
+  box-shadow: 0 0 8px rgba(233, 103, 122, 0.75);
+  cursor: help;
+}
+.status-dot.is-ok {
+  background: var(--leaf, #4cc77a);
+  box-shadow: 0 0 8px rgba(76, 199, 122, 0.8);
+}
+.status-dot.is-warn {
+  background: #e9677a;
+}
+
+/* ---- tabs are the top edge of the surface below them ---- */
+.workspace-tabs {
+  margin-bottom: 0;
+  position: relative;
+  z-index: 2;
+}
+.app > .workspace-surface {
+  margin-top: -13px;
+  padding: 12px;
+  background: #171516;
+  border: 1px solid #3b3031;
+  border-radius: 0 12px 12px 12px;
+}
+.mcp-app > .workspace-surface {
+  margin-top: -11px;
+}
+.workspace-tablist [role="tab"][aria-selected="true"] {
+  margin-bottom: -1px;
+  padding-bottom: 11px;
+  background: #171516;
+  border-color: #3b3031;
+  border-bottom: 1px solid #171516;
+}
+.workspace-surface > .canvas-wrap > .canvas {
+  border-top-left-radius: var(--radius-lg);
+}
+
+/* ---- agent picker behind a + in the canvas corner ---- */
+.agent-fab {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 5;
+}
+.agent-fab > summary {
+  list-style: none;
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid #725040;
+  background: #241d1e;
+  color: var(--aqua, #ffab78);
+  font: 700 22px / 1 var(--mono, monospace);
+  cursor: pointer;
+  box-shadow: 0 4px 14px #0008;
+}
+.agent-fab > summary::-webkit-details-marker {
+  display: none;
+}
+.agent-fab[open] > summary {
+  transform: rotate(45deg);
+}
+.agent-fab-count {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 16px;
+  padding: 1px 4px;
+  border-radius: 999px;
+  background: #725040;
+  color: #fff;
+  font-size: 10px;
+  transform: none;
+}
+.agent-fab[open] .agent-fab-count {
+  display: none;
+}
+.agent-fab > .mcp-agent-selector {
+  position: absolute;
+  right: 0;
+  bottom: 48px;
+  width: min(560px, calc(100vw - 48px));
+  max-height: 60vh;
+  overflow: auto;
+  margin: 0;
+  box-shadow: 0 10px 30px #000a;
+}
+.compute-surface {
+  overflow: auto;
+}
+
+/* ---- shared compute settings ---- */
+.remote-settings {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.remote-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.remote-switch small {
+  color: var(--ink-faint);
+}
+.remote-mode {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 12px 12px;
+}
+.remote-classes {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+.remote-classes label {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.remote-status {
+  display: flex;
+  gap: 12px;
+  font-size: 12px;
+}
+.remote-settings .remote-row input {
+  flex: 1;
+  min-width: 0;
 }

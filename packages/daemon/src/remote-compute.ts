@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { stat } from "node:fs/promises";
+import { mkdir, stat } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { type BatonEvent, SantaroClaims } from "@baton/core";
@@ -45,6 +45,17 @@ import {
   saveVersioned,
   type VersionedSpec,
 } from "./versioned-file.js";
+import {
+  applyPushed,
+  bundleForPull,
+  checkoutPulled,
+  MAX_BUNDLE_BYTES,
+  MAX_PATCH_BYTES,
+  mirrorHead,
+  relativeWorkspacePath,
+  removeTaskTree,
+  taskPatch,
+} from "./workspace-sync.js";
 
 /** Spoken by `/remote/v1/hello`; bump when remote machines of different builds can no longer talk. */
 export const REMOTE_PROTOCOL_VERSION = 1;
@@ -129,6 +140,8 @@ const RemoteTask = z.object({
     .max(64),
   santaroTaskId: z.string().optional(),
   claims: SantaroClaims.optional(),
+  /** Admin-workspace mode: the branch the admin put this task's changes on, or why not. */
+  integration: z.string().max(2000).optional(),
   result: z.string().max(256_000).optional(),
   error: z.string().max(4000).optional(),
 });
@@ -165,6 +178,24 @@ const TaskAck = z.object({
   state: TaskState,
   resources: RemoteTask.shape.resources.optional(),
   approvalExpiresAt: z.number().optional(),
+});
+const PullEnvelope = z.object({
+  type: z.literal("workspace_pull"),
+  path: z.string().min(1).max(2048),
+  have: z.string().max(64).optional(),
+});
+const PullReply = z.object({
+  repo: z.string().max(2048),
+  commit: z.string().regex(/^[0-9a-f]{40,64}$/),
+  bundle: z.string(),
+});
+const PushEnvelope = z.object({
+  type: z.literal("workspace_push"),
+  taskId: z.uuid(),
+  repo: z.string().max(2048),
+  base: z.string().regex(/^[0-9a-f]{40,64}$/),
+  patch: z.string().max(MAX_PATCH_BYTES),
+  message: z.string().max(4000),
 });
 const TaskIdEnvelope = z.object({ type: z.enum(["task_status", "task_cancel"]), id: z.uuid() });
 /** A Tailscale StableNodeID such as `n7nRw1xH7J11CNTRL`; it must still match an online peer. */
@@ -331,6 +362,9 @@ export class RemoteCompute {
   readonly #controllers = new Map<string, AbortController>();
   readonly #clients = new Map<string, SantaroClient>();
   readonly #root: string | undefined;
+  /** Admin-workspace mode: the admin's machine ID when this machine follows one. */
+  readonly #admin: string | undefined;
+  readonly #isAdmin: boolean;
   readonly #taskFile: string;
   readonly #pairLimiter = new SlidingWindowLimiter(MAX_PENDING_PAIR_REQUESTS_PER_MINUTE, 60_000);
   readonly #requestLimiter = new SlidingWindowLimiter(MAX_REMOTE_REQUESTS_PER_MINUTE, 60_000);
@@ -360,7 +394,12 @@ export class RemoteCompute {
     restored: RemoteTaskRecord[],
     readonly options: RemoteComputeOptions,
   ) {
-    this.#root = env.BATON_SHARED_WORKSPACE_ROOT?.trim() || undefined;
+    this.#admin = env.BATON_WORKSPACE_ADMIN?.trim() || undefined;
+    this.#isAdmin = env.BATON_WORKSPACE_ROLE === "admin";
+    // A follower's root is its local mirror of the admin's repositories.
+    this.#root =
+      env.BATON_SHARED_WORKSPACE_ROOT?.trim() ||
+      (this.#admin ? join(stateDir, "workspace-mirror") : undefined);
     this.#taskFile = join(stateDir, "remote-tasks.json");
     this.#lastWorkspace = { configured: this.#root !== undefined, ready: false };
     this.#restoreTasks(restored);
@@ -396,10 +435,7 @@ export class RemoteCompute {
   async start() {
     if (this.#root !== undefined) {
       try {
-        this.#workspaceId = await sharedWorkspaceIdAsync(
-          this.#root,
-          this.env.BATON_SHARED_WORKSPACE_ID,
-        );
+        this.#workspaceId = await this.#readWorkspaceId(this.#root);
       } catch (error) {
         this.logger.warn({ error }, "could not read the shared workspace root");
       }
@@ -464,13 +500,23 @@ export class RemoteCompute {
     this.#tailnet = await (this.options.tailnet ?? readTailscaleStatus)(this.env);
   }
 
+  /** In admin mode every machine names the workspace after its admin, so no ID needs typing. */
+  async #readWorkspaceId(root: string) {
+    if (this.#isAdmin) return `admin:${this.identity.machineId}`;
+    if (this.#admin) {
+      await mkdir(root, { recursive: true });
+      return `admin:${this.#admin}`;
+    }
+    return sharedWorkspaceIdAsync(root, this.env.BATON_SHARED_WORKSPACE_ID);
+  }
+
   /** Probes the shared workspace in the background; `status()` only ever reads the result. */
   async #refreshWorkspace() {
     const root = this.#root;
     if (!root) return;
     this.#lastWorkspaceAt = Date.now();
     try {
-      this.#workspaceId ??= await sharedWorkspaceIdAsync(root, this.env.BATON_SHARED_WORKSPACE_ID);
+      this.#workspaceId ??= await this.#readWorkspaceId(root);
       this.#lastWorkspace = {
         configured: true,
         ready: true,
@@ -644,7 +690,11 @@ export class RemoteCompute {
         })),
       },
       peers: paired,
-      workspace: this.#lastWorkspace,
+      workspace: {
+        ...this.#lastWorkspace,
+        mode: this.#isAdmin ? "admin" : this.#admin ? "follower" : this.#root ? "mounted" : "none",
+        ...(this.#admin ? { admin: this.#admin } : {}),
+      },
       listener: {
         running: Boolean(this.#remoteServer),
         port: Number(this.env.BATON_REMOTE_PORT ?? 7778),
@@ -790,7 +840,8 @@ export class RemoteCompute {
           return reply.code(409).send({
             error: "The workspace ID does not match this machine's mounted shared workspace.",
           });
-        await resolveSharedPathAsync(this.#root, body.data.workingDirectory);
+        if (this.#admin) relativeWorkspacePath(body.data.workingDirectory);
+        else await resolveSharedPathAsync(this.#root, body.data.workingDirectory);
       } catch (error) {
         return reply.code(409).send({
           error: error instanceof Error ? error.message : "The shared workspace is unavailable.",
@@ -1156,15 +1207,22 @@ export class RemoteCompute {
           throw new Error("The worker shared workspace ID does not match the request.");
         await verifySharedWorkspaceAsync(this.#root);
         if (this.#tasks.has(payload.id)) throw new Error("This remote task ID was already used.");
-        const workingDir = await resolveSharedPathAsync(this.#root, payload.workingDirectory);
-        if (
-          !(await withTimeout(stat(workingDir), 5000, "Reading the workspace folder")).isDirectory()
-        )
-          throw new Error("The requested shared workspace path is not a directory.");
+        if (this.#admin) {
+          // Followers pull the folder from the admin when the task starts.
+          relativeWorkspacePath(payload.workingDirectory);
+        } else {
+          const workingDir = await resolveSharedPathAsync(this.#root, payload.workingDirectory);
+          if (
+            !(
+              await withTimeout(stat(workingDir), 5000, "Reading the workspace folder")
+            ).isDirectory()
+          )
+            throw new Error("The requested shared workspace path is not a directory.");
+          for (const file of [...payload.files, ...payload.reads, ...payload.intents])
+            await resolveSharedPathAsync(workingDir, file);
+        }
         const choice = remoteChoices(this.env).find((item) => item.id === payload.modelId);
         if (!choice) throw new Error("The requested model is not available on this worker.");
-        for (const file of [...payload.files, ...payload.reads, ...payload.intents])
-          await resolveSharedPathAsync(workingDir, file);
         const record: RemoteTaskRecord = {
           id: payload.id,
           direction: "incoming",
@@ -1246,6 +1304,62 @@ export class RemoteCompute {
         });
       }
     });
+    app.post("/remote/v1/workspace/pull", async (req, reply) => {
+      try {
+        const { payload } = this.peers.authenticate(
+          req.body,
+          req.ip,
+          this.#now(),
+          this.#tailnet.peers,
+        );
+        const pull = PullEnvelope.parse(payload);
+        if (!this.#isAdmin || !this.#root)
+          return reply.code(409).send({ error: "This machine is not the workspace admin." });
+        const pulled = await bundleForPull(this.#root, pull.path, pull.have);
+        return reply.send({ message: signRemoteMessage(this.identity, pulled) });
+      } catch (error) {
+        return reply
+          .code(409)
+          .send({ error: error instanceof Error ? error.message : "Invalid pull request." });
+      }
+    });
+    app.post(
+      "/remote/v1/workspace/push",
+      { bodyLimit: Math.ceil(MAX_PATCH_BYTES * 1.4) + 65_536 },
+      async (req, reply) => {
+        try {
+          const { payload, sender } = this.peers.authenticate(
+            req.body,
+            req.ip,
+            this.#now(),
+            this.#tailnet.peers,
+          );
+          const push = PushEnvelope.parse(payload);
+          if (!this.#isAdmin || !this.#root)
+            return reply.code(409).send({ error: "This machine is not the workspace admin." });
+          const result = await applyPushed(
+            this.#root,
+            push.repo,
+            push.base,
+            push.patch,
+            push.taskId,
+            `${push.message}\n\nFrom ${sender.name} via Baton shared compute.`,
+          );
+          return reply.send({
+            message: signRemoteMessage(
+              this.identity,
+              "reason" in result
+                ? { reason: result.reason }
+                : { branch: result.branch, commit: result.commit },
+            ),
+          });
+        } catch (error) {
+          return reply
+            .code(409)
+            .send({ error: error instanceof Error ? error.message : "Invalid push." });
+        }
+      },
+    );
     app.post("/remote/v1/tasks/status", async (req, reply) => {
       try {
         const authenticated = this.peers.authenticate(
@@ -1335,9 +1449,26 @@ export class RemoteCompute {
     const controller = new AbortController();
     item.cancel = controller;
     this.#controllers.set(item.record.id, controller);
-    const workingDir = await (this.#root
-      ? resolveSharedPathAsync(this.#root, item.record.workingDirectory).catch(() => undefined)
-      : undefined);
+    let pulled: { repo: string; commit: string } | undefined;
+    let workingDir: string | undefined;
+    if (this.#admin && this.#root) {
+      try {
+        const sync = await this.#pullFromAdmin(item);
+        pulled = sync;
+        workingDir = sync.workingDir;
+      } catch (error) {
+        this.#release(item);
+        this.#update(item, {
+          state: "failed",
+          error: `Could not pull from the admin machine: ${error instanceof Error ? error.message : String(error)}`,
+        });
+        return;
+      }
+    } else {
+      workingDir = await (this.#root
+        ? resolveSharedPathAsync(this.#root, item.record.workingDirectory).catch(() => undefined)
+        : undefined);
+    }
     const command = santaroServer(this.env);
     if (!workingDir || !command) {
       this.#release(item);
@@ -1424,6 +1555,7 @@ export class RemoteCompute {
       }
       if (controller.signal.aborted && !isTerminal(item.record.state))
         this.#update(item, { state: "cancelled" });
+      if (pulled && item.record.state === "completed") await this.#pushToAdmin(item, pulled);
     } catch (error) {
       if (controller.signal.aborted) this.#update(item, { state: "cancelled" });
       else
@@ -1434,6 +1566,70 @@ export class RemoteCompute {
     } finally {
       client.close(controller.signal.aborted);
       this.#release(item);
+      if (pulled && this.#root)
+        await removeTaskTree(this.#root, pulled.repo, item.record.id).catch(() => undefined);
+    }
+  }
+
+  /** Follower: fetch the task's folder from the admin into a fresh worktree. */
+  async #pullFromAdmin(item: TargetTask) {
+    const root = this.#root as string;
+    const admin = this.peers.find(this.#admin as string);
+    if (!admin) throw new Error("the admin machine is not paired with this one.");
+    const path = relativeWorkspacePath(item.record.workingDirectory);
+    const repoGuess = path.split("/")[0] ?? "";
+    const have = await mirrorHead(root, repoGuess).catch(() => undefined);
+    this.#emit(item, `Pulling ${path} from ${admin.identity.name}.`);
+    const reply = PullReply.parse(
+      await this.#signedPost(
+        admin.address,
+        "/remote/v1/workspace/pull",
+        { type: "workspace_pull", path, ...(have ? { have } : {}) },
+        admin.identity,
+        { maxBytes: Math.ceil(MAX_BUNDLE_BYTES * 1.4) + 65_536, timeoutMs: 300_000 },
+      ),
+    );
+    const tree = await checkoutPulled(root, reply, item.record.id);
+    const sub = path.slice(reply.repo.length).replace(/^\/+/, "");
+    return { repo: reply.repo, commit: reply.commit, workingDir: sub ? join(tree, sub) : tree };
+  }
+
+  /** Follower: send the task's changes back; the admin puts them on a branch. */
+  async #pushToAdmin(item: TargetTask, pulled: { repo: string; commit: string }) {
+    const admin = this.peers.find(this.#admin as string);
+    if (!admin || !this.#root) return;
+    try {
+      const tree = join(this.#root, ".baton-tasks", item.record.id);
+      const patch = await taskPatch(tree, pulled.commit);
+      if (!patch.trim()) {
+        this.#update(item, { integration: "No file changes to send back." });
+        return;
+      }
+      const result = await this.#signedPost(
+        admin.address,
+        "/remote/v1/workspace/push",
+        {
+          type: "workspace_push",
+          taskId: item.record.id,
+          repo: pulled.repo,
+          base: pulled.commit,
+          patch,
+          message: `Remote task ${item.record.id.slice(0, 8)}: ${item.record.prompt.slice(0, 200)}`,
+        },
+        admin.identity,
+        { timeoutMs: 120_000 },
+      );
+      const branch = typeof result.branch === "string" ? result.branch : undefined;
+      this.#update(item, {
+        integration: branch
+          ? `Changes are on branch ${branch} on ${admin.identity.name}.`
+          : `The admin did not accept the changes: ${String(result.reason ?? "unknown reason")}`,
+      });
+      this.#emit(item, item.record.integration ?? "");
+    } catch (error) {
+      this.#update(item, {
+        integration: `Could not send changes to the admin: ${error instanceof Error ? error.message : String(error)}`,
+      });
     }
   }
 
@@ -1585,18 +1781,25 @@ export class RemoteCompute {
     }
   }
 
-  async #post(address: string, path: string, envelope: unknown) {
+  async #post(
+    address: string,
+    path: string,
+    envelope: unknown,
+    limits: { maxBytes?: number; timeoutMs?: number } = {},
+  ) {
     const response = await (this.options.fetch ?? fetch)(
       `${remoteUrl(address, Number(this.env.BATON_REMOTE_PORT ?? 7778))}${path}`,
       {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(envelope),
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(limits.timeoutMs ?? 5000),
         redirect: "error",
       },
     );
-    const body = (await readJsonBounded(response, MAX_RESPONSE_BYTES).catch(() => ({}))) as {
+    const body = (await readJsonBounded(response, limits.maxBytes ?? MAX_RESPONSE_BYTES).catch(
+      () => ({}),
+    )) as {
       ok?: boolean;
       message?: unknown;
       error?: string;
@@ -1617,9 +1820,10 @@ export class RemoteCompute {
       arch: string;
       publicKey: string;
     },
+    limits: { maxBytes?: number; timeoutMs?: number } = {},
   ) {
     const request = signRemoteMessage(this.identity, payload);
-    const response = await this.#post(address, path, request);
+    const response = await this.#post(address, path, request, limits);
     if (!response.message) throw new Error("The paired worker returned an unsigned response.");
     const verified = verifyRemoteMessage(response.message, { expectedPeer: expected });
     return verified.payload as Record<string, unknown>;

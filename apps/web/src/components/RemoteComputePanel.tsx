@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { z } from "zod";
 import { useLocalPoll } from "../hooks/useLocalSessions.js";
 import { batonFetch } from "../lib/mcp-app.js";
+import { SharedComputeSettings } from "./SharedComputeSettings.js";
 
 const Identity = z.object({
   machineId: z.string(),
@@ -54,6 +55,7 @@ const RemoteTask = z.object({
   approvalExpiresAt: z.number().optional(),
   result: z.string().optional(),
   error: z.string().optional(),
+  integration: z.string().optional(),
 });
 const PendingPairing = z.object({
   id: z.string(),
@@ -92,6 +94,7 @@ const RemoteOverview = z.object({
     ready: z.boolean(),
     id: z.string().optional(),
     error: z.string().optional(),
+    mode: z.enum(["admin", "follower", "mounted", "none"]).optional(),
   }),
   listener: z.object({ running: z.boolean(), port: z.number() }),
   models: z.array(RemoteModel),
@@ -131,7 +134,7 @@ export function RemoteComputePanel() {
   const [peerId, setPeerId] = useState("");
   const [models, setModels] = useState<RemoteModel[]>([]);
   const [modelId, setModelId] = useState("");
-  const [workingDirectory, setWorkingDirectory] = useState(".");
+  const [workingDirectory, setWorkingDirectory] = useState("");
   const [files, setFiles] = useState("");
   const [reads, setReads] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -206,21 +209,24 @@ export function RemoteComputePanel() {
     }
   }
 
-  if (!status)
-    return (
-      <p className="remote-muted">
-        Shared compute is off or still starting. Start Baton with <code>baton start --remote</code>{" "}
-        to enable it.
-      </p>
-    );
+  const settings = (
+    <SharedComputeSettings
+      peers={paired.map((peer) => ({
+        machineId: peer.identity.machineId,
+        name: peer.identity.name,
+      }))}
+      models={status?.models ?? []}
+    />
+  );
+  if (!status) return <div className="remote-compute">{settings}</div>;
 
   return (
-    <details className="remote-compute">
-      <summary>
-        Remote compute{" "}
-        <span>{status?.tailnet.running ? "Tailscale online" : "Tailscale offline"}</span>
-        <span>{status?.workspace.ready ? "Workspace ready" : "Workspace not ready"}</span>
-      </summary>
+    <div className="remote-compute">
+      {settings}
+      <h3 className="remote-status">
+        <span>{status.tailnet.running ? "Tailscale online" : "Tailscale offline"}</span>
+        <span>{status.workspace.ready ? "Workspace ready" : "Workspace not ready"}</span>
+      </h3>
       <div className="remote-compute-body">
         {!status?.tailnet.running && (
           <p className="remote-muted">Start Tailscale on this machine to discover workers.</p>
@@ -231,10 +237,10 @@ export function RemoteComputePanel() {
           </p>
         )}
         <p className="remote-muted">
-          Machine {status?.identity.name ?? "…"} · {paired.length} paired · Shared workspace{" "}
+          Machine {status?.identity.name ?? "…"} · {paired.length} paired · Workspace{" "}
           {status?.workspace.ready
-            ? status.workspace.id
-            : (status?.workspace.error ?? "not configured")}
+            ? `${status.workspace.mode === "follower" ? "pulled from admin" : status.workspace.mode === "admin" ? "hosted here (admin)" : "mounted"}`
+            : (status?.workspace.error ?? "not chosen yet")}
         </p>
 
         <div className="remote-pairings">
@@ -423,7 +429,7 @@ export function RemoteComputePanel() {
             <input
               value={workingDirectory}
               onChange={(event) => setWorkingDirectory(event.target.value)}
-              placeholder="."
+              placeholder="Repository folder in the workspace, e.g. my-app"
             />
           </label>
           <label>
@@ -543,6 +549,7 @@ export function RemoteComputePanel() {
                     </div>
                   )}
                   {task.error && <p className="remote-error">{task.error}</p>}
+                  {task.integration && <p className="remote-muted">{task.integration}</p>}
                   {task.result && (
                     <details>
                       <summary>Worker result</summary>
@@ -570,6 +577,6 @@ export function RemoteComputePanel() {
           </p>
         )}
       </div>
-    </details>
+    </div>
   );
 }

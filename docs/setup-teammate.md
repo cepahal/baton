@@ -206,3 +206,27 @@ Something not working? Run `baton report` and file an issue with its output
 at <https://github.com/cepahal/baton/issues/new?template=bug.md>. The
 [beta script](beta-script.md) lists what to try, and
 [known-limitations.md](known-limitations.md) what's already known.
+
+## Part C: shared compute (optional)
+
+Lends this machine's agents to paired teammates, or borrows theirs. Everything
+after the prerequisites is done in the app; there is no CLI step.
+
+1. Prerequisites: Tailscale signed in (Part A), git (Part B1), and
+   [Santaro](https://github.com/cepahal/santaro) installed and started once so
+   it registers in `~/.agentlink/services/`. On macOS, Xcode Command Line Tools
+   provide git: `xcode-select --install`.
+2. Start Baton normally (`baton start`, or open Baton.app) and open
+   `http://127.0.0.1:7777/`, or open Baton from Claude Desktop.
+3. Open the **Shared compute** tab and tick **Share compute with my paired
+   machines**. Baton then listens on this machine's Tailscale address only.
+4. Pair: pick the other machine under **Pair machines**, check that both
+   screens show the same six-digit code, tick "The codes match", and accept on
+   both machines.
+5. Workspace: on the machine that holds the repositories choose **This
+   machine is the admin** and pick that folder. On every other machine choose
+   **Pull files from an admin machine** and select the admin. Save.
+6. Agent check: the tab shows "Workspace ready". Send a small task to a paired
+   machine with the repository folder name (for example `my-app`); when it
+   completes, the task line names the `baton/remote-<task>` branch on the admin.
+   Merge or delete that branch like any other.

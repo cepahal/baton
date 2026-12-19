@@ -31,6 +31,7 @@ const Action = z
       "accept",
       "decline",
       "agent_selection",
+      "local",
     ]),
     id: z.string().min(1).max(1024).nullish(),
     body: z.unknown().optional(),
@@ -74,7 +75,20 @@ function hubState(hub: Hub, options: ServerOptions, cursor: z.infer<typeof Curso
   };
 }
 
+/** Local routes the embedded panel may reach: Files map, shared compute, vault, claims. */
+const LOCAL_ROUTE = /^\/local\/(?:graph|remote|vault|santaro\/claims)(?:[/?]|$)/;
+const LocalRequest = z.object({
+  method: z.enum(["GET", "POST", "PUT", "DELETE"]).default("GET"),
+  body: z.unknown().optional(),
+});
+
 function route(action: z.infer<typeof Action>) {
+  if (action.action === "local") {
+    const request = LocalRequest.safeParse(action.body ?? {});
+    if (!request.success || !action.id || !LOCAL_ROUTE.test(action.id) || action.id.includes(".."))
+      return undefined;
+    return [request.data.method, action.id] as const;
+  }
   const id = action.id && ![".", ".."].includes(action.id) ? encodeURIComponent(action.id) : "";
   switch (action.action) {
     case "delegate":
@@ -188,8 +202,10 @@ export function registerMcpAppRoutes(app: BatonApp, hub: Hub, options: ServerOpt
         return reply.code(400).send({ error: "Invalid personal note action." });
       }
       const url = command.personal ? `/local${targetUrl}` : targetUrl;
+      const inner =
+        command.action === "local" ? LocalRequest.parse(command.body ?? {}).body : command.body;
       let body: string | Uint8Array<ArrayBuffer> | undefined =
-        command.body == null ? undefined : JSON.stringify(command.body);
+        inner == null ? undefined : JSON.stringify(inner);
       let contentType = "application/json";
       if (command.action === "blob_upload") {
         const encoded = z.base64().safeParse(command.body);

@@ -6,8 +6,8 @@ import { embedded } from "../lib/mcp-app.js";
 import { groupBySource } from "../lib/session-groups.js";
 import { formatAgo, isLive } from "../lib/time.js";
 import { AgentIcon } from "./AgentIcon.js";
-import { ConnectionBadge } from "./ConnectionBadge.js";
 import { LiveDot } from "./LiveDot.js";
+import { StatusDot } from "./StatusDot.js";
 
 type Props = {
   sessions: SessionInfo[];
@@ -18,6 +18,9 @@ type Props = {
   now: number;
   connection: ConnectionState;
   onRetry(): void;
+  teamError?: string | undefined;
+  /** Whether the viewer can reach this machine's daemon (vault status). */
+  local?: boolean;
 };
 
 export function Sidebar(props: Props) {
@@ -28,8 +31,14 @@ export function Sidebar(props: Props) {
         <h1>
           <img className="brand-logo" src={wordmark} alt="Baton" />
         </h1>
+        <StatusDot
+          connection={props.connection}
+          now={now}
+          onRetry={props.onRetry}
+          teamError={props.teamError}
+          local={props.local ?? false}
+        />
       </div>
-      <ConnectionBadge state={props.connection} now={now} onRetry={props.onRetry} />
       <h2 className="sidebar-heading">
         Sessions <span className="count">{sessions.length}</span>
       </h2>

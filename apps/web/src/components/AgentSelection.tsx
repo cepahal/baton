@@ -38,6 +38,23 @@ export function AgentCheckboxes({
   );
 }
 
+/** A "+" button in the canvas corner that opens the agent picker. */
+export function AgentSelectionButton(props: {
+  catalog: AgentCatalogData | undefined;
+  error?: string;
+  onToggle(id: string, checked: boolean): void;
+}) {
+  const selected = props.catalog?.selected.length ?? 0;
+  return (
+    <details className="agent-fab">
+      <summary aria-label="Choose agents this chat can delegate to" title="Agents for this chat">
+        +{selected > 0 && <span className="agent-fab-count">{selected}</span>}
+      </summary>
+      <AgentSelectionPanel {...props} />
+    </details>
+  );
+}
+
 export function AgentSelectionPanel({
   catalog,
   error,

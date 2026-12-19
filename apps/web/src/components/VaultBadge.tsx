@@ -73,7 +73,6 @@ export function VaultBadge() {
     return (
       <div className="vault-badge is-missing">
         <button type="button" onClick={pick} title="The orchestrator reads project notes from it">
-          <span className="vault-dot" aria-hidden="true" />
           Choose reference vault
         </button>
         {error && <small role="alert">{error}</small>}
@@ -92,7 +91,6 @@ export function VaultBadge() {
         title={`${status.vault}\n${detail}\nClick to choose a different vault.`}
         aria-label={`Reference vault ${name}. ${detail}. Choose a different vault.`}
       >
-        <span className="vault-dot" aria-hidden="true" />
         {name}
         <span className="vault-meta">{status.graph ? "graph" : "notes"}</span>
       </button>
