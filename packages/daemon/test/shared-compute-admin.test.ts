@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { localFanOut, MAX_LARGE_LOCAL } from "../src/delegation.js";
+import { agentTier, localFanOut, localModelBillions, MAX_LARGE_LOCAL } from "../src/delegation.js";
 import { MemoryEventLog } from "../src/event-log.js";
 import { Hub } from "../src/hub.js";
 import { LocalSessions } from "../src/local-sessions.js";
@@ -177,7 +177,35 @@ describe("local fan-out orders", () => {
       },
     ]).join("\n");
     expect(text).toContain('model="ollama/qwen"');
+    expect(text).toContain("Strong local models (OpenCode");
     expect(text).toContain(`at most ${MAX_LARGE_LOCAL}`);
     expect(text).toContain("round after round");
+  });
+});
+
+describe("agent tiers", () => {
+  const local = (model: string, canOrchestrate: boolean) => ({
+    id: `x:${model}`,
+    backend: "opencode" as const,
+    label: `Local · ${model}`,
+    model,
+    local: true,
+    canOrchestrate,
+    available: true,
+    classification: "unknown" as const,
+    efforts: [],
+  });
+  it("ranks local models by size and works without OpenCode", () => {
+    expect(localModelBillions("ollama/qwen3.5:27b")).toBe(27);
+    expect(localModelBillions("ollama/qwen3.5-ats:4b")).toBe(4);
+    expect(agentTier(local("ollama/qwen3.5:27b", false))).toBe("strong");
+    expect(agentTier(local("ollama/qwen3:0.6b", false))).toBe("weak");
+    const text = localFanOut([
+      local("ollama/qwen3.5:27b", false),
+      local("ollama/qwen3:4b", false),
+    ]).join("\n");
+    expect(text).toContain("OpenCode is not installed");
+    expect(text).toContain("Strong local models (Local · ollama/qwen3.5:27b via run_local");
+    expect(text).toContain("Weak local models (Local · ollama/qwen3:4b via run_local");
   });
 });

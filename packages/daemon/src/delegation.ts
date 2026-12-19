@@ -12,6 +12,7 @@ import { isDirectLoopback } from "./auth.js";
 import type { Run } from "./conversation-store.js";
 import type { BatonApp } from "./handoff-routes.js";
 import type { LocalSessions } from "./local-sessions.js";
+import { NETWORK_SERVER, NETWORK_TOOLS, networkServer } from "./network-mcp.js";
 import {
   buildLaunchPlan,
   finalReply,
@@ -195,6 +196,7 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
     const instructions = orchestratorInstructions(run, reference, {
       orchestrator: choice,
       availableAgents: selectedChoices,
+      network: networkServer() !== undefined,
     });
     const fileBase = join(tmpdir(), `baton-${run.id}-${randomUUID()}`);
     const plan = buildLaunchPlan({
@@ -209,12 +211,7 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
         config: `${fileBase}.json`,
         prompt: `${fileBase}.md`,
       },
-      ...(reference.graph
-        ? {
-            extraServers: { [KEEGAN_SERVER]: reference.graph },
-            extraAllowedTools: KEEGAN_TOOLS,
-          }
-        : {}),
+      ...extraServers(reference),
     });
     const temporaryFiles = [
       ...plan.files.map((file) => file.path),
@@ -389,7 +386,12 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
 export function orchestratorInstructions(
   run: Pick<Run, "id" | "cwd">,
   reference: Reference,
-  agents: { orchestrator?: AgentChoiceData; availableAgents?: AgentChoiceData[] } = {},
+  agents: {
+    orchestrator?: AgentChoiceData;
+    availableAgents?: AgentChoiceData[];
+    /** Whether the Baton network tools are attached (Network tab on). */
+    network?: boolean;
+  } = {},
 ): string {
   const agentRoster = (agents.availableAgents ?? []).map((choice) => {
     const preferredModel = {
@@ -400,7 +402,7 @@ export function orchestratorInstructions(
       opencode: "opencode",
       antigravity: "agy",
     }[choice.backend];
-    return `- ${choice.label} (preferred_model="${preferredModel}"${choice.model ? `, model="${choice.model}"` : ""}; effort: ${choice.efforts.join(", ")})${choice.local ? " [local]" : ""}`;
+    return `- ${choice.label} (preferred_model="${preferredModel}"${choice.model ? `, model="${choice.model}"` : ""}; effort: ${choice.efforts.join(", ")})${choice.local ? " [local]" : ""} [${agentTier(choice)}]`;
   });
   const roster = [
     `Current orchestrator: ${agents.orchestrator?.label ?? "the host chat agent"}.`,
@@ -409,6 +411,7 @@ export function orchestratorInstructions(
     "Choose a worker by task fit, expected quality, and latency. Do not favor the current orchestrator or its provider; compare the full available roster for every task, and use a different agent when it is a better fit.",
     "When the user asks for a recommendation, suggest the best selected agent and give a short reason. For autonomous work, include the selected worker and reason in progress updates without pausing for approval.",
     ...localFanOut(agents.availableAgents ?? []),
+    ...(agents.network ? NETWORK_ORDERS : []),
     "Include this selected roster in the task prompt whenever you route to the lightweight local router so it knows its available agents. If a local model handles a differential equation or large arithmetic result, check it by exact substitution/differentiation and arbitrary-precision integer arithmetic. If a check fails or the local model is uncertain, reload it by starting a fresh run_local task with the exact check; if it still fails, route the work to another selected agent.",
   ].join("\n");
   return [
@@ -430,36 +433,96 @@ export function orchestratorInstructions(
     .join("\n");
 }
 
-/** How many OpenCode (large local model) tasks may run at once; Santaro enforces it too. */
+/** Orders for the baton_network tools: other machines' agents and local models. */
+const NETWORK_ORDERS = [
+  "Other machines: the baton_network tools reach agents and local models on paired machines. Call network_workers once to see them (each model is tagged strong or weak). Send well-defined tasks there with network_route_task when this machine's workers are busy or a remote model fits better; working_directory is the repository folder name in the shared workspace. Collect results with network_wait, calling it again until all_finished is true. Each finished remote task lands on branch baton/remote-<task> on the admin machine: merge it into the working tree with run_local (`git merge --no-edit baton/remote-<task>`) before building on it.",
+];
+
+/** Santaro is always attached; Keegan when a graph exists; the network when the tab is on. */
+function extraServers(reference: Reference) {
+  const servers: Record<string, AgentCommand> = {};
+  const tools: string[] = [];
+  if (reference.graph) {
+    servers[KEEGAN_SERVER] = reference.graph;
+    tools.push(...KEEGAN_TOOLS);
+  }
+  const network = networkServer();
+  if (network) {
+    servers[NETWORK_SERVER] = network;
+    tools.push(...NETWORK_TOOLS);
+  }
+  return tools.length ? { extraServers: servers, extraAllowedTools: tools } : {};
+}
+
+/** How many tasks on the strong local model may run at once (Santaro caps OpenCode too). */
 export const MAX_LARGE_LOCAL = 2;
+/** Local models at least this many billion parameters count as strong. */
+const STRONG_LOCAL_BILLIONS = 14;
+
+/** Billions of parameters from a model name such as `qwen3.5:27b` or `gemma4-ats:12b`. */
+export function localModelBillions(name: string | undefined): number | undefined {
+  const match = name
+    ?.toLowerCase()
+    .match(/(\d+(?:\.\d+)?)b(?![a-z])/g)
+    ?.at(-1);
+  return match ? Number(match.slice(0, -1)) : undefined;
+}
 
 /**
- * Fan-out orders for big jobs: many small, well-defined tasks, sent to the
- * local models first. The small local model takes mechanical work; OpenCode's
- * configured (large) local model takes bigger, still well-defined pieces.
+ * Strong agents take reasoning-heavy work, weak ones take mechanical work.
+ * Cloud CLIs are strong except Haiku; OpenCode's configured model is strong;
+ * a local model is strong from 14B parameters up.
+ */
+export function agentTier(choice: AgentChoiceData): "strong" | "weak" {
+  if (choice.local) {
+    const size = localModelBillions(choice.model ?? choice.label);
+    return size !== undefined && size >= STRONG_LOCAL_BILLIONS ? "strong" : "weak";
+  }
+  if (choice.backend === "claude-code" && /haiku/i.test(`${choice.model ?? ""} ${choice.label}`))
+    return "weak";
+  return "strong";
+}
+
+function localRoute(choice: AgentChoiceData): string {
+  // Without OpenCode, Santaro reaches local models only through run_local.
+  return choice.canOrchestrate
+    ? `route_task preferred_model="opencode", model="${choice.model ?? ""}"`
+    : "run_local (Santaro's configured local model)";
+}
+
+/**
+ * Fan-out orders for big jobs: many small, well-defined tasks, sent to local
+ * models first. Works with or without OpenCode installed.
  */
 export function localFanOut(available: AgentChoiceData[]): string[] {
-  const small = available.filter((choice) => choice.local);
-  const large = available.find((choice) => choice.backend === "opencode" && !choice.local);
+  const locals = available.filter((choice) => choice.local);
+  const opencode = available.find((choice) => choice.backend === "opencode" && !choice.local);
+  const weakLocal = locals.filter((choice) => agentTier(choice) === "weak");
+  const strongLocal = [
+    ...(opencode ? [opencode] : []),
+    ...locals.filter((choice) => agentTier(choice) === "strong"),
+  ];
   const lines = [
     "Large projects: never hand the whole job to one worker. Split it into many small, well-defined tasks (one feature, file group, test suite or fix each, with exact files and a clear done-check) and delegate each one, round after round, until the project is finished. Keep routing new tasks as earlier ones finish.",
+    "Tiers: each roster entry is tagged [strong] or [weak]. Give weak agents mechanical, tightly specified work; give strong agents work that needs reasoning. Never send a weak agent a task that needs design decisions.",
   ];
-  if (small.length)
+  if (weakLocal.length)
     lines.push(
-      `Small local model (${small.map((choice) => `preferred_model="opencode", model="${choice.model ?? ""}"`).join(" or ")}): send it every mechanical, tightly specified task: renames, boilerplate, single-function edits, adding tests for given behaviour, formatting, doc updates, summarising files. Run several of these in parallel; it is free.`,
+      `Weak local models (${weakLocal.map((choice) => `${choice.label} via ${localRoute(choice)}`).join("; ")}): send them every mechanical task: renames, boilerplate, single-function edits, tests for given behaviour, formatting, doc updates, summaries. Run several in parallel; they are free.`,
     );
-  if (large)
+  if (strongLocal.length)
     lines.push(
-      `Large local model (${large.label}, preferred_model="opencode" with no model): send it well-defined tasks that need more reasoning: a multi-file change with a clear spec, a module implementation, a bug fix with a known reproduction. Run at most ${MAX_LARGE_LOCAL} of these at once; Santaro queues any extra until a slot frees, so plan the rest for small local or other workers.`,
+      `Strong local models (${strongLocal.map((choice) => `${choice.label} via ${choice === opencode ? 'route_task preferred_model="opencode" with no model' : localRoute(choice)}`).join("; ")}): send them well-defined tasks that need more reasoning: a multi-file change with a clear spec, a module implementation, a bug fix with a known reproduction. Run at most ${MAX_LARGE_LOCAL} strong-local tasks at once; queue the rest or give them to other workers.`,
     );
-  if (small.length || large)
+  if (locals.length && !opencode)
     lines.push(
-      'Use cloud agents only for planning, ambiguous design, or work a local model failed twice. For a small, well-specified task with no local model selected, use Claude Haiku when it appears in the roster (preferred_model="claude", model="haiku").',
+      "OpenCode is not installed: local models run only through run_local, one goal per call. Pick the strong or weak tier by the task and say which model you meant in baton.title.",
     );
-  else
-    lines.push(
-      'For a small, well-specified task, use Claude Haiku when it appears in the roster (preferred_model="claude", model="haiku").',
-    );
+  lines.push(
+    locals.length || opencode
+      ? "Use strong cloud agents only for planning, ambiguous design, or work a local model failed twice; use weak cloud agents (such as Haiku) for small tasks when no local model fits."
+      : "With no local model selected, use weak cloud agents (such as Haiku) for small, well-specified tasks and strong ones for the rest.",
+  );
   return lines;
 }
 

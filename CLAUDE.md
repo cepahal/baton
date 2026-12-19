@@ -72,7 +72,7 @@ described in [docs/team.md](docs/team.md).
   Don't loosen that in v0. Only `baton serve` listens beyond localhost, and
   every route there but `/health` and `/login` requires the team token.
   The one other exception is opt-in shared compute: switched on in the app's
-  Shared compute tab (saved in `shared-compute.json`), or forced with
+  Network tab (saved in `shared-compute.json`), or forced with
   `baton start --remote` / `BATON_REMOTE=1`, it adds a listener on the
   Tailscale address only. Only `SharedComputeHost` constructs `RemoteCompute`,
   and only when one of those opt-ins is on; every route there

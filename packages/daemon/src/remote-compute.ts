@@ -66,7 +66,7 @@ const MAX_REMOTE_REQUESTS_PER_MINUTE = 300;
 /** A peer's reply is never larger than this; a bigger body is refused rather than buffered. */
 export const MAX_RESPONSE_BYTES = 1_000_000;
 
-const Backend = z.enum(["claude-code", "codex", "antigravity", "opencode"]);
+const Backend = z.enum(["claude-code", "codex", "antigravity", "opencode", "local"]);
 const RemoteChoiceSchema = z.object({
   id: z.string(),
   label: z.string(),
@@ -273,8 +273,14 @@ export function remoteChoices(env: NodeJS.ProcessEnv = process.env): RemoteChoic
       },
       { backend: "opencode", label: "OpenCode · Santaro configured model", efforts: ["default"] },
     ];
+  // Santaro's run_local drives this machine's own local model (Ollama, LM Studio, …).
+  candidates.push({
+    backend: "local",
+    label: "Local model · Santaro run_local",
+    efforts: ["default"],
+  });
   return candidates
-    .filter(({ backend }) => providers.has(backend))
+    .filter(({ backend }) => backend === "local" || providers.has(backend))
     .map(({ backend, label, efforts }) => {
       const id = `remote:${backend}`;
       const configured = classifications[id] ?? classifications[`${backend}:default`];
@@ -1504,21 +1510,33 @@ export class RemoteCompute {
     try {
       await client.initialize(controller.signal);
       if (!(await this.#checkBeforeLaunch(item))) return;
+      const baton = { orchestrator_id: item.record.id, title: `Remote · ${item.record.modelId}` };
       const start = mcpPayload(
-        await client.callTool(
-          "route_task",
-          {
-            prompt: item.record.prompt,
-            working_dir: workingDir,
-            preferred_model: santaroBackend(item.record.backend),
-            async_mode: true,
-            baton: { orchestrator_id: item.record.id, title: `Remote · ${item.record.modelId}` },
-            files: item.record.files,
-            reads: item.record.reads,
-            intents: item.record.intents,
-          },
-          controller.signal,
-        ),
+        item.record.backend === "local"
+          ? await client.callTool(
+              "run_local",
+              {
+                goal: item.record.prompt,
+                working_dir: workingDir,
+                async_mode: true,
+                baton,
+              },
+              controller.signal,
+            )
+          : await client.callTool(
+              "route_task",
+              {
+                prompt: item.record.prompt,
+                working_dir: workingDir,
+                preferred_model: santaroBackend(item.record.backend),
+                async_mode: true,
+                baton,
+                files: item.record.files,
+                reads: item.record.reads,
+                intents: item.record.intents,
+              },
+              controller.signal,
+            ),
       );
       if (start.status !== "accepted" || typeof start.task_id !== "string") {
         throw new Error(

@@ -569,7 +569,7 @@ export function App({ me }: { me: MeResponse | undefined }) {
                 tabIndex={compute ? 0 : -1}
                 onClick={() => setView("compute")}
               >
-                Shared compute
+                Network
               </button>
             )}
           </div>
@@ -614,7 +614,7 @@ export function App({ me }: { me: MeResponse | undefined }) {
             <FilesView claims={localClaims} sessions={local} />
           </section>
         ) : compute ? (
-          <section className="workspace-surface compute-surface" aria-label="Shared compute">
+          <section className="workspace-surface compute-surface" aria-label="Network">
             <RemoteComputePanel />
           </section>
         ) : (

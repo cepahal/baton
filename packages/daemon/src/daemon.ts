@@ -11,6 +11,7 @@ import { Hub } from "./hub.js";
 import { LocalSessions } from "./local-sessions.js";
 import { logFilePath } from "./logging.js";
 import { modelsFor } from "./models.js";
+import { setNetworkEndpoint } from "./network-mcp.js";
 import { NoteStore } from "./note-store.js";
 import { RepoResolver } from "./repo-info.js";
 import { RepoTaggingSink } from "./repo-sink.js";
@@ -117,6 +118,8 @@ export async function startDaemon(
   await server.listen({ host: HOST, port: config.port });
   const address = server.server.address();
   port = typeof address === "object" && address ? address.port : config.port;
+  // Orchestrators get the network tools while the Network tab is on.
+  setNetworkEndpoint({ port: () => port, enabled: () => Boolean(sharedCompute.compute) });
 
   const watcher = new TranscriptWatcher({
     watchMissingRoots: true,

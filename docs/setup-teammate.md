@@ -218,7 +218,7 @@ after the prerequisites is done in the app; there is no CLI step.
    provide git: `xcode-select --install`.
 2. Start Baton normally (`baton start`, or open Baton.app) and open
    `http://127.0.0.1:7777/`, or open Baton from Claude Desktop.
-3. Open the **Shared compute** tab and tick **Share compute with my paired
+3. Open the **Network** tab and tick **Share compute with my paired
    machines**. Baton then listens on this machine's Tailscale address only.
 4. Pair: pick the other machine under **Pair machines**, check that both
    screens show the same six-digit code, tick "The codes match", and accept on
