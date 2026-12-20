@@ -89,7 +89,7 @@ async function initialize(): Promise<McpApp> {
     "@modelcontextprotocol/ext-apps/app-with-deps"
   );
   const app = new App(
-    { name: "Baton", version: "1.0.0" },
+    { name: "Baton", version: "1.0.1" },
     {
       availableDisplayModes: ["inline", "fullscreen"],
     },

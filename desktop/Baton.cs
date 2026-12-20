@@ -97,7 +97,9 @@ namespace BatonDesktop {
         async Task Open() {
             try {
                 var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Baton","Desktop");
-                var env = await CoreWebView2Environment.CreateAsync(null,data);
+                // No rubber-band overscroll: the window should stay put when a scroll hits an edge.
+                var options = new CoreWebView2EnvironmentOptions("--disable-features=ElasticOverscroll");
+                var env = await CoreWebView2Environment.CreateAsync(null,data,options);
                 view.DefaultBackgroundColor = Color.Black;
                 view.Dock = DockStyle.Fill;
                 Controls.Add(view);

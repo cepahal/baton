@@ -17,7 +17,6 @@ import { PanelBoundary } from "./components/PanelBoundary.js";
 import { RemoteComputePanel } from "./components/RemoteComputePanel.js";
 import { SantaroUsage } from "./components/SantaroUsage.js";
 import { Sidebar } from "./components/Sidebar.js";
-import { StatusDot } from "./components/StatusDot.js";
 import { VaultBadge } from "./components/VaultBadge.js";
 import { useAgentCatalog } from "./hooks/useAgentCatalog.js";
 import { useCanvasPositions } from "./hooks/useCanvasPositions.js";
@@ -435,7 +434,6 @@ export function App({ me }: { me: MeResponse | undefined }) {
   // Files and Shared compute talk to this machine's daemon: the desktop viewer
   // reaches it directly, Claude's panel through Santaro's baton_sync_state.
   const localTabs = loopback || embedded;
-  const desktopSettings = loopback && !embedded;
   const files = view === "files";
   const compute = view === "compute";
   const settings = view === "settings";
@@ -447,7 +445,7 @@ export function App({ me }: { me: MeResponse | undefined }) {
     const order: (typeof view)[] = localTabs
       ? ["mine", "team", "files", "compute"]
       : ["mine", "team"];
-    if (desktopSettings) order.push("settings");
+    if (localTabs) order.push("settings");
     const at = Math.max(0, order.indexOf(view));
     const next =
       order[(at + (event.key === "ArrowRight" ? 1 : order.length - 1)) % order.length] ?? "mine";
@@ -469,46 +467,6 @@ export function App({ me }: { me: MeResponse | undefined }) {
         inert={opening}
         className={`app${panelId ? " has-panel" : ""}${embedded ? " mcp-app" : ""}${compactCanvas ? " mcp-canvas-expanded" : ""}`}
       >
-        {embedded && (
-          <header className="mcp-header">
-            <strong>Baton</strong>
-            <StatusDot
-              connection={connection.state}
-              now={now}
-              onRetry={connection.retryNow}
-              teamError={snapshot?.teamError}
-              local
-            />
-            <HandoffTray
-              handoffs={snapshot?.handoffs ?? []}
-              me={snapshot?.me}
-              daemonName={snapshot?.daemonName}
-              now={now}
-              onReview={setReviewId}
-            />
-            <button
-              type="button"
-              onClick={() => {
-                setDisplayError(undefined);
-                if (compactCanvas) {
-                  setCanvasExpanded(false);
-                  return;
-                }
-                if (!exitFullscreen) setCanvasExpanded(true);
-                void expandBaton(exitFullscreen ? "inline" : "fullscreen").catch(
-                  (error: unknown) => {
-                    if (!narrow)
-                      setDisplayError(
-                        error instanceof Error ? error.message : "Unable to expand Baton.",
-                      );
-                  },
-                );
-              }}
-            >
-              {compactCanvas ? "Session list" : exitFullscreen ? "Exit fullscreen" : "Expand"}
-            </button>
-          </header>
-        )}
         <Sidebar
           sessions={sidebar}
           error={error}
@@ -585,7 +543,7 @@ export function App({ me }: { me: MeResponse | undefined }) {
                 Network
               </button>
             )}
-            {desktopSettings && (
+            {localTabs && (
               <button
                 ref={settingsTabRef}
                 type="button"
@@ -633,6 +591,39 @@ export function App({ me }: { me: MeResponse | undefined }) {
             </button>
           )}
           {(loopback || embedded) && <VaultBadge />}
+          {embedded && (
+            <HandoffTray
+              handoffs={snapshot?.handoffs ?? []}
+              me={snapshot?.me}
+              daemonName={snapshot?.daemonName}
+              now={now}
+              onReview={setReviewId}
+            />
+          )}
+          {embedded && (
+            <button
+              className="mcp-expand"
+              type="button"
+              onClick={() => {
+                setDisplayError(undefined);
+                if (compactCanvas) {
+                  setCanvasExpanded(false);
+                  return;
+                }
+                if (!exitFullscreen) setCanvasExpanded(true);
+                void expandBaton(exitFullscreen ? "inline" : "fullscreen").catch(
+                  (error: unknown) => {
+                    if (!narrow)
+                      setDisplayError(
+                        error instanceof Error ? error.message : "Unable to expand Baton.",
+                      );
+                  },
+                );
+              }}
+            >
+              {compactCanvas ? "Session list" : exitFullscreen ? "Exit fullscreen" : "Expand"}
+            </button>
+          )}
         </nav>
         {files ? (
           <section className="workspace-surface files-surface" aria-label="Files">

@@ -241,7 +241,15 @@ try {
         Push-Location $santaroInfo.Repo
         try {
             Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
-            & cargo build --release
+            # cargo reports progress on stderr. Windows PowerShell 5.1 turns each stderr line
+            # into an error record, which 'Stop' makes fatal, so only the exit code decides here.
+            $prevPreference = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                & cargo build --release 2>&1 | ForEach-Object { "$_" }
+            } finally {
+                $ErrorActionPreference = $prevPreference
+            }
             if ($LASTEXITCODE -ne 0) {
                 throw "Santaro cargo build --release failed with exit code $LASTEXITCODE."
             }
@@ -328,7 +336,11 @@ try {
     }
 
     if ($santaroInfo) {
-        if ([IO.Path]::GetFullPath($santaroBuiltExe) -ne [IO.Path]::GetFullPath($santaroInfo.McpExe)) {
+        # The host may run the router itself or the santaro launcher beside it, which loads it.
+        $builtFull = [IO.Path]::GetFullPath($santaroBuiltExe)
+        $launcherFull = Join-Path (Split-Path $builtFull) 'santaro.exe'
+        $mcpFull = [IO.Path]::GetFullPath($santaroInfo.McpExe)
+        if ($mcpFull -ne $builtFull -and $mcpFull -ne $launcherFull) {
             throw "The agentlink registry runs Santaro from $($santaroInfo.McpExe), not the build at $santaroBuiltExe, so the new build would never load. Point the host's Santaro MCP entry at the repo's target\release\santaro-router.exe."
         }
         $updated += "Santaro -> built $santaroBuiltExe; running sessions reload it within a few seconds"

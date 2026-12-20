@@ -246,7 +246,7 @@ export async function handleMessage(
         protocolVersion:
           typeof params?.protocolVersion === "string" ? params.protocolVersion : "2025-06-18",
         capabilities: { tools: {} },
-        serverInfo: { name: NETWORK_SERVER, version: "1.0.0" },
+        serverInfo: { name: NETWORK_SERVER, version: "1.0.1" },
       });
     case "ping":
       return reply({});

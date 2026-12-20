@@ -34,7 +34,7 @@ export class SantaroMcpClient {
       {
         protocolVersion: "2025-06-18",
         capabilities: {},
-        clientInfo: { name: "Baton remote worker", version: "1.0.0" },
+        clientInfo: { name: "Baton remote worker", version: "1.0.1" },
       },
       signal,
     );

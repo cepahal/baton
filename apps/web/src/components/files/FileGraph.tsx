@@ -2,6 +2,7 @@ import type { GraphAgents, ProjectGraph } from "@baton/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { openOsPath } from "../../lib/paths.js";
 import { hash, type Layout, layoutGraph, type Placed } from "./layout.js";
+import { nextSpider } from "./spider-focus.js";
 
 type Agent = GraphAgents["agents"][number];
 
@@ -41,6 +42,10 @@ export function FileGraph({ graph, agents }: { graph: ProjectGraph; agents: Agen
   const agentsRef = useRef(agents);
   agentsRef.current = agents;
   const motionsRef = useRef(new Map<string, AgentMotion>());
+  // Tab centres a spider: the latest positions drawn, the one followed, and the glide target.
+  const crawlRef = useRef<Crawl[]>([]);
+  const followedRef = useRef<string | undefined>(undefined);
+  const glideRef = useRef<{ x: number; y: number } | undefined>(undefined);
 
   // Path → node, for agents' visits (a folder visit lands on the folder's centre).
   const byPath = useMemo(() => {
@@ -80,6 +85,8 @@ export function FileGraph({ graph, agents }: { graph: ProjectGraph; agents: Agen
     if (!canvas) return;
     let drag: { x: number; y: number; vx: number; vy: number } | undefined;
     const down = (e: PointerEvent) => {
+      glideRef.current = undefined;
+      followedRef.current = undefined;
       drag = { x: e.clientX, y: e.clientY, vx: view.current.x, vy: view.current.y };
       canvas.setPointerCapture(e.pointerId);
       canvas.classList.add("is-dragging");
@@ -107,6 +114,7 @@ export function FileGraph({ graph, agents }: { graph: ProjectGraph; agents: Agen
     };
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
+      glideRef.current = undefined;
       const rect = canvas.getBoundingClientRect();
       const v = view.current;
       const mx = e.clientX - rect.left;
@@ -148,6 +156,32 @@ export function FileGraph({ graph, agents }: { graph: ProjectGraph; agents: Agen
     };
   }, [layout, fit, graph.root]);
 
+  // Tab centres the spider nearest the middle of the view; each further Tab
+  // moves on to the next active spider (Shift+Tab goes back).
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Tab" || e.ctrlKey || e.altKey || e.metaKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const v = view.current;
+      const centre = {
+        x: (canvas.clientWidth / 2 - v.x) / v.k,
+        y: (canvas.clientHeight / 2 - v.y) / v.k,
+      };
+      const spiders = crawlRef.current.map((c) => ({ id: c.agent.id, x: c.x, y: c.y }));
+      const next = nextSpider(spiders, centre, followedRef.current, e.shiftKey);
+      if (!next) return;
+      e.preventDefault();
+      followedRef.current = next.id;
+      glideRef.current = { x: next.x, y: next.y };
+      if (v.k < 1) zoomBy(v, canvas, 1 / v.k);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+
   // The render loop: hulls, links, nodes, then the crawling agents on top.
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -171,6 +205,19 @@ export function FileGraph({ graph, agents }: { graph: ProjectGraph; agents: Agen
       ctx.setTransform(dpr * v.k, 0, 0, dpr * v.k, dpr * v.x, dpr * v.y);
       const t = now - start;
       const crawl = agentPositions(agentsRef.current, byPath, now, fileIndex, motionsRef.current);
+      crawlRef.current = crawl;
+      const glide = glideRef.current;
+      if (glide) {
+        // Ease the view towards the Tab-selected spider, keeping it centred while it walks.
+        const followed = crawl.find((c) => c.agent.id === followedRef.current);
+        if (followed) glideRef.current = { x: followed.x, y: followed.y };
+        const target = glideRef.current ?? glide;
+        const tx = w / 2 - target.x * v.k;
+        const ty = h / 2 - target.y * v.k;
+        v.x += (tx - v.x) * 0.18;
+        v.y += (ty - v.y) * 0.18;
+        ctx.setTransform(dpr * v.k, 0, 0, dpr * v.k, dpr * v.x, dpr * v.y);
+      }
       const stopped = new Set<string>();
       const intended = new Set<string>();
       const trail = new Map<string, number>();
