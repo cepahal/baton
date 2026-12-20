@@ -41,6 +41,8 @@ These caps come from `packages/core/src/notes/schema.ts`: 500 notes, 20,000
 characters of text and 12 files per note, 10 MB per file, and 1 GB of files per
 hub. Past a cap the hub answers 409 (notes) or 507 (files).
 
+A note may carry an optional `canvas`: the canvas conversation it was placed in (`new`, `all`, or a delegation run id). Absent means the shared/team canvas or an older note; the personal canvas shows those only under "all".
+
 ## HTTP and socket
 
 | Route                | Body / answer                                                                    |

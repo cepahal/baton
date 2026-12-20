@@ -12,7 +12,9 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { resolveOverlap } from "../../lib/canvas-layout.js";
 import type { CanvasLink, CanvasModel } from "../../lib/canvas-model.js";
+import { CARD_H, CARD_W } from "../../lib/canvas-model.js";
 import { type HandoffDrag, SESSION_DRAG_TYPE } from "../../lib/drag.js";
 import { LinkEdge, type LinkEdgeType } from "./LinkEdge.js";
 import { NoteNode, type NoteNodeType } from "./NoteNode.js";
@@ -176,6 +178,21 @@ function CanvasFlow(props: Props) {
         const p = flow.getInternalNode(id)?.internals.positionAbsolute;
         if (p) moved[id] = { x: Math.round(p.x), y: Math.round(p.y) };
       }
+      const fixed = nodes
+        .filter((n) => n.type === "session" && moved[n.id] === undefined)
+        .flatMap((n) => {
+          const p = flow.getInternalNode(n.id)?.internals.positionAbsolute;
+          return p ? [{ x: p.x, y: p.y }] : [];
+        });
+      const placed: { x: number; y: number }[] = [...fixed];
+      for (const id of Object.keys(moved)) {
+        const m = moved[id];
+        if (!m) continue;
+        if (nodes.find((n) => n.id === id)?.type !== "session") continue;
+        const free = resolveOverlap(m, placed, { w: CARD_W, h: CARD_H }, CARD_GAP);
+        moved[id] = free;
+        placed.push(free);
+      }
       if (Object.keys(moved).length > 0) onMove(moved);
     },
     [nodes, flow, onMove, notes, sessionUnder, onHandoff, onNoteMove, props.shareable],
@@ -324,6 +341,7 @@ export function toNodes(model: CanvasModel, h: Handlers, noteTarget?: string): C
   return nodes;
 }
 
+const CARD_GAP = 16;
 const NO_NOTES: readonly Note[] = [];
 const NOTE_PREFIX = "note:";
 

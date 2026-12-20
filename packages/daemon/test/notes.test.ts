@@ -305,6 +305,12 @@ describe("NoteStore", () => {
     expect(store.remove(n.id)?.id).toBe(n.id);
     expect(store.all()).toEqual([]);
   });
+
+  it("keeps the canvas conversation a note was created in", () => {
+    const store = new NoteStore();
+    expect(store.create({ x: 0, y: 0, color: "yellow", canvas: "run1" })?.canvas).toBe("run1");
+    expect(store.create({ x: 0, y: 0, color: "yellow" })?.canvas).toBeUndefined();
+  });
 });
 
 describe("BlobStore", () => {

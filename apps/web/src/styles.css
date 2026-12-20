@@ -3410,7 +3410,53 @@ body {
   font-size: 11px;
 }
 .mcp-agent-selector .agent-choice-list {
-  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  grid-template-columns: 1fr;
+}
+.provider-row {
+  position: relative;
+}
+.provider-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 7px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--ink);
+  font: 12px var(--font);
+  text-align: start;
+  cursor: pointer;
+}
+.provider-trigger:hover,
+.provider-trigger:focus-visible,
+.provider-row:focus-within > .provider-trigger {
+  background: var(--clay-2);
+}
+.provider-trigger svg {
+  flex: none;
+}
+.provider-flyout {
+  display: none;
+  position: absolute;
+  top: 0;
+  left: 100%;
+  z-index: 20;
+  min-width: 200px;
+  max-height: 60vh;
+  overflow-y: auto;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  background: var(--gloss), var(--clay);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.provider-row:hover > .provider-flyout,
+.provider-row:focus-within > .provider-flyout {
+  display: grid;
+  gap: 3px;
 }
 .attach-chips {
   display: flex;

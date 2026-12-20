@@ -6,7 +6,12 @@ import Fastify from "fastify";
 import pino from "pino";
 import { describe, expect, it } from "vitest";
 import type { LocalSessions } from "../src/local-sessions.js";
-import { REMOTE_TASKS_FILE, RemoteCompute, remoteChoices } from "../src/remote-compute.js";
+import {
+  REMOTE_TASKS_FILE,
+  RemoteCompute,
+  remoteChoices,
+  remoteModelName,
+} from "../src/remote-compute.js";
 import {
   loadMachineIdentity,
   type MachineIdentity,
@@ -394,5 +399,32 @@ describe("remoteChoices", () => {
     const backends = remoteChoices(env).map((choice) => choice.backend);
     expect(backends).toContain("claude-code");
     expect(backends).not.toContain("codex");
+  });
+
+  it("lists each available codex model via Santaro, and derives model_name from the id", () => {
+    const dir = tmp("baton-flow-");
+    const bin = join(dir, "fake-binary");
+    writeFileSync(bin, "");
+    const env = {
+      SANTARO_BINARY: bin,
+      BATON_CLAUDE_BINARY: bin,
+      BATON_CODEX_BINARY: bin,
+      LOCALAPPDATA: dir,
+      USERPROFILE: dir,
+      HOME: dir,
+    };
+    const choices = remoteChoices(env);
+    const codex = choices.filter((c) => c.backend === "codex");
+    if (codex.length > 0) {
+      expect(codex.map((c) => c.id)).toContain("remote:codex");
+      const named = codex.filter((c) => c.id.startsWith("remote:codex:"));
+      expect(named.length).toBeGreaterThan(0);
+      for (const c of named) {
+        expect(c.label.endsWith(" · via Santaro")).toBe(true);
+        expect(c.efforts).toEqual(["default"]);
+      }
+    }
+    expect(remoteModelName("remote:codex:astra")).toBe("astra");
+    expect(remoteModelName("remote:codex")).toBeUndefined();
   });
 });

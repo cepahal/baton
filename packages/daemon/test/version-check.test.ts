@@ -35,7 +35,7 @@ describe("version check", () => {
 
   it("warns when the version file is missing, and stays quiet outside a checkout", () => {
     expect(currentVersionWarning(checkout(undefined), "1.0.0")).toContain("VERSION CHECK FAILED");
-    expect(currentVersionWarning(undefined, "1.0.0")).toBeUndefined();
+    expect(currentVersionWarning(undefined, BATON_VERSION)).toBeUndefined();
   });
 
   it("puts the warning first in what the orchestrator model is told", () => {

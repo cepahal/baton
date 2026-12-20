@@ -309,12 +309,13 @@ export function App({ me }: { me: MeResponse | undefined }) {
         x: point.x,
         y: point.y,
         color: randomNoteColor(),
+        ...(personal ? { canvas: canvasRun } : {}),
         ...(author ? { author } : {}),
       }).then((note) => {
         if (!personal && note && files && files.length > 0) void attachNote(note.id, files);
       });
     },
-    [createNote, attachNote, personal],
+    [createNote, attachNote, personal, canvasRun],
   );
   const noteMove = useCallback(
     (id: string, p: CanvasPoint) => updateNote(id, { x: p.x, y: p.y }),
@@ -650,7 +651,11 @@ export function App({ me }: { me: MeResponse | undefined }) {
                 onMove={personal ? movePersonal : move}
                 onDropSession={personal ? dropPersonal : drop}
                 onHandoff={requestHandoff}
-                notes={notes.notes}
+                notes={
+                  personal && canvasRun !== "all"
+                    ? notes.notes.filter((note) => note.canvas === canvasRun)
+                    : notes.notes
+                }
                 onNoteCreate={noteCreate}
                 onNoteMove={noteMove}
                 onNoteText={noteText}
@@ -658,7 +663,7 @@ export function App({ me }: { me: MeResponse | undefined }) {
                 onNotePreview={setPreviewId}
                 {...(personal ? { emptyMessage: "" } : {})}
               />
-              {personal && (embedded || loopback) && (
+              {personal && embedded && (
                 <AgentSelectionButton
                   catalog={agentSettings.catalog ?? snapshot?.agentCatalog}
                   {...(agentSettings.error ? { error: agentSettings.error } : {})}

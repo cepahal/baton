@@ -279,7 +279,7 @@ export function remoteChoices(env: NodeJS.ProcessEnv = process.env): RemoteChoic
     label: "Local model · Santaro run_local",
     efforts: ["default"],
   });
-  return candidates
+  const configuredChoices: RemoteChoice[] = candidates
     .filter(({ backend }) => backend === "local" || providers.has(backend))
     .map(({ backend, label, efforts }) => {
       const id = `remote:${backend}`;
@@ -288,6 +288,34 @@ export function remoteChoices(env: NodeJS.ProcessEnv = process.env): RemoteChoic
         configured === "open" || configured === "non-open" ? configured : "unknown";
       return { id, label, backend, classification, efforts };
     });
+  // Each concrete model this machine knows for a backend Santaro can route to by name.
+  const namedChoices: RemoteChoice[] = [];
+  for (const choice of found) {
+    if (!choice.model) continue;
+    if (
+      choice.backend !== "claude-code" &&
+      choice.backend !== "codex" &&
+      choice.backend !== "opencode"
+    ) {
+      continue;
+    }
+    const id = `remote:${choice.backend}:${choice.model}`;
+    const configured = classifications[id] ?? classifications[choice.id];
+    namedChoices.push({
+      id,
+      label: `${choice.label} · via Santaro`,
+      backend: choice.backend,
+      classification: configured === "open" || configured === "non-open" ? configured : "unknown",
+      efforts: ["default"],
+    });
+  }
+  return [...configuredChoices, ...namedChoices];
+}
+
+/** The model name in a `remote:<backend>:<model>` id, or undefined for `remote:<backend>`. */
+export function remoteModelName(modelId: string): string | undefined {
+  const match = /^remote:[^:]+:(.+)$/.exec(modelId);
+  return match?.[1];
 }
 
 /** Reads a JSON body of at most `max` bytes; rejects (without buffering the rest) when it is larger. */
@@ -1529,6 +1557,9 @@ export class RemoteCompute {
                 prompt: item.record.prompt,
                 working_dir: workingDir,
                 preferred_model: santaroBackend(item.record.backend),
+                ...(remoteModelName(item.record.modelId)
+                  ? { model_name: remoteModelName(item.record.modelId) }
+                  : {}),
                 async_mode: true,
                 baton,
                 files: item.record.files,

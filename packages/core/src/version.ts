@@ -3,7 +3,7 @@
  * reports. Keep it equal to `docs/version.md` (a test checks); a running daemon compares the two
  * and warns the model it launches when they differ.
  */
-export const BATON_VERSION = "1.0.0";
+export const BATON_VERSION = "1.0.1";
 
 /**
  * Version of the daemon ↔ team server protocol (`/ingest`). Bump it whenever a

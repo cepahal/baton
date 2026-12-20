@@ -80,6 +80,7 @@ export class NoteStore {
       text: body.text ?? "",
       files: [],
       ...(body.sessionId === undefined ? {} : { sessionId: body.sessionId }),
+      ...(body.canvas === undefined ? {} : { canvas: body.canvas }),
       ...(body.author === undefined ? {} : { author: body.author }),
       createdAt: at,
       updatedAt: at,
