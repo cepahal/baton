@@ -103,4 +103,20 @@ describe("orchestrator instructions", () => {
     expect(text).toContain("arbitrary-precision integer arithmetic");
     expect(text).toContain("starting a fresh run_local task");
   });
+
+  it("passes the configured slot order into the roster and nested delegation instructions", () => {
+    const choices = buildAgentChoices(["claude", "codex", "agy"], []);
+    const agy = choices.find((choice) => choice.id === "antigravity:default");
+    const codex = choices.find((choice) => choice.id === "codex:default");
+    if (!agy || !codex) throw new Error("Expected both configured worker models.");
+    const text = orchestratorInstructions(
+      { id: "00000000-0000-4000-8000-000000000000", cwd: "C:\\repo" },
+      { source: "none", projects: [] },
+      { availableAgents: choices, order: [agy.id, codex.id] },
+    );
+    expect(text).toContain(`Orchestrator -> ${agy.label} -> ${codex.label} -> Local`);
+    expect(text.indexOf('preferred_model="agy"')).toBeLessThan(
+      text.indexOf('preferred_model="codex"'),
+    );
+  });
 });

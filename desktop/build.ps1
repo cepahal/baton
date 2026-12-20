@@ -35,7 +35,7 @@ try {
     Get-ChildItem $sdk -Filter '*LICENSE*' -File | Copy-Item -Destination "$out/runtime/"
     $nodeLicense = Join-Path (Split-Path (Get-Command node.exe).Source) 'LICENSE'
     if (Test-Path $nodeLicense) { Copy-Item $nodeLicense "$out/runtime/NODE-LICENSE" }
-    & "$env:windir/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /platform:x64 "/out:$out/Baton.exe" /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll "/r:$out/Microsoft.Web.WebView2.Core.dll" "/r:$out/Microsoft.Web.WebView2.WinForms.dll" (Join-Path $root 'desktop\Baton.cs')
+    & "$env:windir/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /platform:x64 "/out:$out/Baton.exe" "/win32icon:$(Join-Path $root 'desktop\baton.ico')" /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll "/r:$out/Microsoft.Web.WebView2.Core.dll" "/r:$out/Microsoft.Web.WebView2.WinForms.dll" (Join-Path $root 'desktop\Baton.cs')
     if ($LASTEXITCODE) { throw "Desktop build failed." }
 
     $release = New-Item -ItemType Directory -Force (Join-Path $root 'dist')

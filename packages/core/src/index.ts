@@ -43,6 +43,11 @@ export {
 } from "./contracts/schema.js";
 export { type CursorParserOptions, createCursorParser, cursorTimestamp } from "./cursor/parser.js";
 export {
+  assignDelegationSlot,
+  DEFAULT_DELEGATION_ORDER,
+  delegationWorkers,
+} from "./delegation-order.js";
+export {
   type ClassifyOptions,
   classifyDomain,
   DOMAIN_WINDOW,
@@ -170,6 +175,8 @@ export {
   CanvasResponse,
   ClientMessage,
   DaemonName,
+  DelegationOrder,
+  DelegationOrderResponse,
   DomainOverrideBody,
   ErrorMessage,
   EventMessage,

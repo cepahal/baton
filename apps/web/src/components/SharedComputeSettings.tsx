@@ -163,15 +163,22 @@ export function SharedComputeSettings({ peers, models }: { peers: Peer[]; models
                 : "Legacy mode: mount the same SMB share on every machine (see docs/shared-compute-mvp.md)."}
           </p>
           {models.length > 0 && (
-            <div className="remote-classes">
-              <span>Model openness (busy machines ask before running non-open models):</span>
+            <details className="remote-classes">
+              <summary>Model openness</summary>
+              <p className="remote-muted">Busy machines ask before running non-open models.</p>
               {models.map((model) => {
-                const key = `remote:${model.backend}`;
+                // Each model is its own row: `remote:<backend>:<model>` ids are classified one by
+                // one, falling back to the backend-wide `remote:<backend>` setting.
+                const key = model.id;
                 return (
                   <label key={model.id}>
                     {model.label}
                     <select
-                      value={current.classifications[key] ?? "non-open"}
+                      value={
+                        current.classifications[key] ??
+                        current.classifications[`remote:${model.backend}`] ??
+                        "non-open"
+                      }
                       onChange={(event) =>
                         edit({
                           classifications: {
@@ -187,7 +194,7 @@ export function SharedComputeSettings({ peers, models }: { peers: Peer[]; models
                   </label>
                 );
               })}
-            </div>
+            </details>
           )}
           {draft && (
             <button type="button" onClick={() => void save({ ...current, enabled: true })}>

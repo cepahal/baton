@@ -5,6 +5,7 @@ import { AgentSelectionButton } from "./components/AgentSelection.js";
 import { Composer, type Conversation, Conversations } from "./components/Composer.js";
 import { Canvas } from "./components/canvas/Canvas.js";
 import { NotePreview } from "./components/canvas/NotePreview.js";
+import { DelegationSettings } from "./components/DelegationSettings.js";
 import { FeedColumn } from "./components/feed/FeedColumn.js";
 import { FilesView } from "./components/files/FilesView.js";
 import { HandoffDialog } from "./components/handoff/HandoffDialog.js";
@@ -119,7 +120,7 @@ export function App({ me }: { me: MeResponse | undefined }) {
   const local = snapshot?.localSessions ?? localPoll;
   const sidebar = useMemo(() => dedupe([...sessions, ...local]), [sessions, local]);
   const byId = useMemo(() => new Map(sidebar.map((s) => [s.sessionId, s])), [sidebar]);
-  const [view, setView] = useState<"team" | "mine" | "files" | "compute">(
+  const [view, setView] = useState<"team" | "mine" | "files" | "compute" | "settings">(
     embedded || loopback ? "mine" : "team",
   );
   const personal = view === "mine";
@@ -430,11 +431,15 @@ export function App({ me }: { me: MeResponse | undefined }) {
   const teamTabRef = useRef<HTMLButtonElement>(null);
   const filesTabRef = useRef<HTMLButtonElement>(null);
   const computeTabRef = useRef<HTMLButtonElement>(null);
+  const settingsTabRef = useRef<HTMLButtonElement>(null);
   // Files and Shared compute talk to this machine's daemon: the desktop viewer
   // reaches it directly, Claude's panel through Santaro's baton_sync_state.
   const localTabs = loopback || embedded;
+  const desktopSettings = loopback && !embedded;
   const files = view === "files";
   const compute = view === "compute";
+  const settings = view === "settings";
+  const canvasView = !files && !compute && !settings;
 
   const handleTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -442,11 +447,18 @@ export function App({ me }: { me: MeResponse | undefined }) {
     const order: (typeof view)[] = localTabs
       ? ["mine", "team", "files", "compute"]
       : ["mine", "team"];
+    if (desktopSettings) order.push("settings");
     const at = Math.max(0, order.indexOf(view));
     const next =
       order[(at + (event.key === "ArrowRight" ? 1 : order.length - 1)) % order.length] ?? "mine";
     setView(next);
-    const refs = { mine: mineTabRef, team: teamTabRef, files: filesTabRef, compute: computeTabRef };
+    const refs = {
+      mine: mineTabRef,
+      team: teamTabRef,
+      files: filesTabRef,
+      compute: computeTabRef,
+      settings: settingsTabRef,
+    };
     refs[next].current?.focus();
   };
 
@@ -573,8 +585,20 @@ export function App({ me }: { me: MeResponse | undefined }) {
                 Network
               </button>
             )}
+            {desktopSettings && (
+              <button
+                ref={settingsTabRef}
+                type="button"
+                role="tab"
+                aria-selected={settings}
+                tabIndex={settings ? 0 : -1}
+                onClick={() => setView("settings")}
+              >
+                Settings
+              </button>
+            )}
           </div>
-          {!files && !compute && personal && delegation && (
+          {canvasView && personal && delegation && (
             <select
               className="canvas-filter"
               aria-label="Canvas conversation"
@@ -591,7 +615,7 @@ export function App({ me }: { me: MeResponse | undefined }) {
               ))}
             </select>
           )}
-          {!files && !compute && (
+          {canvasView && (
             <button
               type="button"
               className="canvas-clear"
@@ -617,6 +641,17 @@ export function App({ me }: { me: MeResponse | undefined }) {
         ) : compute ? (
           <section className="workspace-surface compute-surface" aria-label="Network">
             <RemoteComputePanel />
+          </section>
+        ) : settings ? (
+          <section
+            className="workspace-surface settings-surface"
+            role="tabpanel"
+            aria-label="Settings"
+          >
+            <DelegationSettings
+              catalog={agentSettings.catalog}
+              catalogError={agentSettings.error}
+            />
           </section>
         ) : (
           <section

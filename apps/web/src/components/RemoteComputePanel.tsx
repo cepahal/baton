@@ -100,6 +100,7 @@ const RemoteOverview = z.object({
   models: z.array(RemoteModel),
   tasks: z.array(RemoteTask),
 });
+const RemoteDisabled = z.object({ enabled: z.literal(false) });
 const Capabilities = z.object({ models: z.array(RemoteModel).default([]) });
 const ErrorBody = z.object({ error: z.string().optional() });
 type RemoteModel = z.infer<typeof RemoteModel>;
@@ -218,7 +219,26 @@ export function RemoteComputePanel() {
       models={status?.models ?? []}
     />
   );
-  if (!status) return <div className="remote-compute">{settings}</div>;
+  if (!status) {
+    const disabled = RemoteDisabled.safeParse(raw).success;
+    return (
+      <div className="remote-compute">
+        {settings}
+        <section className="remote-compute-body">
+          <h3>Pair machines</h3>
+          {disabled ? (
+            <p className="remote-muted">Turn on shared compute to pair machines.</p>
+          ) : raw === undefined ? (
+            <p className="remote-muted">Loading Network status…</p>
+          ) : (
+            <p role="alert" className="remote-error">
+              Could not read the Network status from the daemon.
+            </p>
+          )}
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="remote-compute">

@@ -2461,10 +2461,12 @@ button.scard-grip {
 .workspace-tabs {
   grid-column: 2 / -1;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: flex-end;
   gap: 8px;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
   border-bottom: 1px solid var(--line);
 }
 .workspace-tablist {
@@ -2472,6 +2474,7 @@ button.scard-grip {
   align-items: flex-end;
   gap: 2px;
   margin-bottom: -1px;
+  white-space: nowrap;
 }
 .workspace-tablist [role="tab"] {
   border: 1px solid transparent;
@@ -3641,6 +3644,12 @@ body {
   align-self: center;
   margin-bottom: 6px;
 }
+.workspace-tabs > .canvas-filter {
+  min-width: min(38%, 8rem);
+}
+.workspace-tabs > .vault-badge {
+  margin-left: auto;
+}
 .workspace-surface > .canvas-wrap > .canvas {
   border-top-left-radius: 0;
 }
@@ -4240,8 +4249,56 @@ body {
   margin: 0;
   box-shadow: 0 10px 30px #000a;
 }
-.compute-surface {
+.compute-surface,
+.settings-surface {
   overflow: auto;
+}
+
+.delegation-settings {
+  margin: 0 auto;
+  max-width: 820px;
+  padding: 24px;
+}
+
+.delegation-slots {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.delegation-slot {
+  display: flex;
+  min-width: 0;
+  margin: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.delegation-slot select {
+  min-width: 0;
+  width: 100%;
+}
+
+.delegation-models {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+}
+
+.delegation-models li {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
+.delegation-drag[draggable="true"] {
+  cursor: grab;
 }
 
 /* ---- shared compute settings ---- */

@@ -15,6 +15,17 @@ import { Note, NoteId } from "./notes/schema.js";
 /** Wire protocol between a Baton hub and its viewers. See docs/spec.md. */
 export const PROTOCOL_VERSION = 2;
 
+const DelegationAgentId = z.string().min(1).max(256);
+export const DelegationOrder = z
+  .tuple([DelegationAgentId, DelegationAgentId])
+  .refine(([first, second]) => first !== second, "Choose two distinct agent models.");
+export type DelegationOrder = z.infer<typeof DelegationOrder>;
+
+export const DelegationOrderResponse = z.object({
+  version: z.literal(1),
+  order: DelegationOrder,
+});
+
 /** Hub sequence number: monotonic across all sessions within one hub epoch. */
 const HubSeq = z.number().int().nonnegative();
 

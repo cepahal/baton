@@ -25,7 +25,7 @@ export const SharedComputeSettings = z.object({
   admin: z.string().max(128).optional(),
   workspaceId: z.string().max(256).optional(),
   /** `remote:<backend>` → openness, gating non-open models on busy machines. */
-  classifications: z.record(z.string().max(64), z.enum(["open", "non-open"])).default({}),
+  classifications: z.record(z.string().max(256), z.enum(["open", "non-open"])).default({}),
 });
 export type SharedComputeSettings = z.infer<typeof SharedComputeSettings>;
 
