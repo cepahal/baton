@@ -1,6 +1,6 @@
 {
   "name": "@baton/core",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "BatonEvent types and transcript parser. Pure: no I/O.",

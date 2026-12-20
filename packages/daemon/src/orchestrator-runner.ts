@@ -47,8 +47,13 @@ export function buildLaunchPlan(options: {
   extraAllowedTools?: string[];
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
+  /** Put first in the instructions, so the model sees a stale build before anything else. */
+  versionWarning?: string;
 }): LaunchPlan {
-  const { run, choice, router, instructions, message, command, files } = options;
+  const { run, choice, router, message, command, files } = options;
+  const instructions = options.versionWarning
+    ? `${options.versionWarning}\n\n${options.instructions}`
+    : options.instructions;
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...options.env,

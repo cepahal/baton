@@ -254,4 +254,9 @@ export {
   type UserContentLabel,
   type UserTextSegment,
 } from "./transcript/user-content.js";
-export { BATON_VERSION, INGEST_PROTOCOL_VERSION } from "./version.js";
+export {
+  BATON_VERSION,
+  INGEST_PROTOCOL_VERSION,
+  parseVersionFile,
+  versionWarning,
+} from "./version.js";

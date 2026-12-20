@@ -34,6 +34,19 @@ const CLAUDE_EFFORTS: Record<string, string[]> = {
   opus: ["low", "medium", "high", "xhigh", "max"],
 };
 const CODEX_EFFORTS = ["minimal", "low", "medium", "high", "xhigh"];
+export const CODEX_MODELS = [
+  "gpt-6.3-astra",
+  "gpt-6.2-astra",
+  "gpt-6.2-sol",
+  "gpt-6.1-terra",
+  "gpt-6.1-sol",
+  "gpt-6-astra",
+  "gpt-6-sol",
+  "gpt-6-luna",
+  "gpt-5.6-sol",
+  "gpt-5.6-terra",
+  "gpt-5.6-luna",
+] as const;
 const OPENCODE_EFFORTS = ["default", "low", "medium", "high", "xhigh", "max"];
 const ANTIGRAVITY_EFFORTS = ["default", "low", "medium", "high", "xhigh", "max"];
 
@@ -142,6 +155,19 @@ export function buildAgentChoices(
       classification: "unknown",
       efforts: CODEX_EFFORTS,
     });
+    for (const model of CODEX_MODELS) {
+      choices.push({
+        id: `codex:${model}`,
+        backend: "codex",
+        label: `Codex · ${model}`,
+        model,
+        local: false,
+        canOrchestrate: true,
+        available: true,
+        classification: "unknown",
+        efforts: CODEX_EFFORTS,
+      });
+    }
   } else if (desktopApps.has("codex")) {
     const info = DESKTOP_APP_UNAVAILABLE.codex;
     choices.push({

@@ -35,3 +35,9 @@ The local service stores state and logs under `~/.local/state/baton` (or `$XDG_S
 Opening Baton once registers it in the agentlink registry, including an optional `desktop` launcher when the packaged app is present (or `BATON_DESKTOP_APP` is set). Install Santaro, add it to your MCP Apps host, and use **open_baton**: Santaro finds the sidebar, daemon, port, and desktop launcher from that entry. The desktop window can be closed while the sidebar is in use.
 
 Both `Baton.exe` and `Baton.app/Contents/MacOS/Baton` accept `--sidebar <url>` (loopback `http`/`https` URLs only) to open a narrow window docked to the right edge of the primary screen.
+
+## Auto-update
+
+On Windows, `scripts/update-local.ps1` rebuilds and updates the local Baton desktop install (`%LOCALAPPDATA%\Programs\Baton`), Santaro, and Keegan from their local repositories (discovered through the agentlink registry, or `SANTARO_REPO` / `KEEGAN_REPO` overrides). It builds everything before stopping running processes and logs to `%LOCALAPPDATA%\baton\update.log`. Use `-Only baton|santaro|keegan`, `-NoRestart`, or `-Quiet` as needed; Santaro builds in place and running sessions reload it on their own; after a Keegan update, reconnect its MCP server in Claude Desktop/Code.
+
+To run the updater automatically in the background after commits in any of the three repositories, install the git `post-commit` hooks with `scripts/install-update-hooks.ps1` (pass `-Uninstall` to remove them).

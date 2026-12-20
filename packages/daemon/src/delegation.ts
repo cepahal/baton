@@ -26,6 +26,7 @@ import {
   ReferenceVault,
   vaultInstructions,
 } from "./vault.js";
+import { currentVersionWarning } from "./version-check.js";
 
 const Turn = z.object({
   message: z.string().trim().min(1).max(32000),
@@ -212,6 +213,7 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
         prompt: `${fileBase}.md`,
       },
       ...extraServers(reference),
+      ...versionField(),
     });
     const temporaryFiles = [
       ...plan.files.map((file) => file.path),
@@ -539,4 +541,10 @@ function conversationPrompt(run: Run, message: string, events: BatonEvent[]): st
     .map((event) => `${event.kind === "prompt" ? "User" : "Assistant"}: ${event.text}`)
     .join("\n\n");
   return `Previous conversation:\n${transcript.slice(-40_000)}\n\nUser: ${message}`;
+}
+
+/** A stale-build warning for the orchestrator's instructions, when there is one. */
+function versionField(): { versionWarning?: string } {
+  const warning = currentVersionWarning();
+  return warning === undefined ? {} : { versionWarning: warning };
 }

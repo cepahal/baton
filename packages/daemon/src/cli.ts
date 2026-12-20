@@ -30,6 +30,7 @@ import { startQuickTunnel } from "./quick-tunnel.js";
 import { type ReplayOptions, runReplay } from "./replay.js";
 import { type Close, runService } from "./run-service.js";
 import { startTeamServer } from "./team-server.js";
+import { currentVersionWarning } from "./version-check.js";
 
 export const USAGE = `Usage:
   baton start [options]           Stream this machine's sessions (locally, or to a team server)
@@ -627,6 +628,8 @@ async function startCommand(
     };
   }
   const daemon = await startDaemon(config, logger);
+  const stale = currentVersionWarning();
+  if (stale !== undefined) logger.warn(stale);
   const unregister = register(daemon.url, logger);
   logger.info(
     {

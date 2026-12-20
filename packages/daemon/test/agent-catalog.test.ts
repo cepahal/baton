@@ -7,6 +7,7 @@ import {
   AgentPreferenceStore,
   agentCommand,
   buildAgentChoices,
+  CODEX_MODELS,
   commandOnPath,
 } from "../src/agent-catalog.js";
 
@@ -33,6 +34,7 @@ describe("installed agent catalog", () => {
       "claude-code:sonnet",
       "claude-code:opus",
       "codex:default",
+      ...CODEX_MODELS.map((model) => `codex:${model}`),
       "cursor:default",
       "amp:default",
       "opencode:default",
@@ -46,7 +48,10 @@ describe("installed agent catalog", () => {
     expect(choices.find((choice) => choice.id === "claude-code:opus")?.efforts).toContain("max");
     expect(choices.find((choice) => choice.id === "codex:default")?.efforts).toContain("xhigh");
     expect(choices.at(-1)).toMatchObject({ local: true, canOrchestrate: true });
-    expect(buildAgentChoices(["codex"]).map((choice) => choice.id)).toEqual(["codex:default"]);
+    expect(buildAgentChoices(["codex"]).map((choice) => choice.id)).toEqual([
+      "codex:default",
+      ...CODEX_MODELS.map((model) => `codex:${model}`),
+    ]);
     const antigravity = buildAgentChoices(["agy"])[0];
     expect(antigravity).toMatchObject({
       id: "antigravity:default",
@@ -69,6 +74,31 @@ describe("installed agent catalog", () => {
       local: true,
       canOrchestrate: false,
     });
+  });
+
+  it("includes the default Codex choice followed by one choice per CODEX_MODELS entry", () => {
+    const codexChoices = buildAgentChoices(["codex"]);
+    expect(codexChoices).toHaveLength(1 + CODEX_MODELS.length);
+    expect(codexChoices[0]).toMatchObject({
+      id: "codex:default",
+      backend: "codex",
+      label: "Codex · configured model",
+    });
+    expect(codexChoices[0]?.model).toBeUndefined();
+
+    for (const [index, model] of CODEX_MODELS.entries()) {
+      expect(codexChoices[index + 1]).toMatchObject({
+        id: `codex:${model}`,
+        backend: "codex",
+        label: `Codex · ${model}`,
+        model,
+        local: false,
+        canOrchestrate: true,
+        available: true,
+        classification: "unknown",
+        efforts: codexChoices[0]?.efforts,
+      });
+    }
   });
 
   it("keeps the orchestrator inside the selected set and auto-selects new installs", () => {
