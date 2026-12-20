@@ -214,6 +214,18 @@ describe("Santaro session graph", () => {
     expect(link && toEdge(link).style).toMatchObject({ stroke: "#ff7900", strokeWidth: 3 });
   });
 
+  it("hangs delegated runs under the chat whose session id is the orchestrator id", () => {
+    const chat = session("7c3b7f10-879d-4d71-9155-454ce5efcde3");
+    const worker = session("santaro:worker", {
+      santaro: { role: "subagent", parentSessionId: `santaro-orchestrator:${chat.sessionId}` },
+    });
+    const graph = buildCanvas([chat, worker], personalLayout([chat, worker]), { personal: true });
+    expect(graph.links.map((link) => [link.source, link.target])).toContainEqual([
+      `session:${chat.sessionId}`,
+      "session:santaro:worker",
+    ]);
+  });
+
   it("does not link unrelated runs to each other", () => {
     const other = session("santaro:other", {
       santaro: { role: "subagent", parentSessionId: "santaro-orchestrator:elsewhere" },

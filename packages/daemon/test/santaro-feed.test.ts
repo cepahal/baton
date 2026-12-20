@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -52,8 +52,10 @@ afterEach(async () => {
   if (dir) await rm(dir, { recursive: true, force: true });
 });
 
-describe("Santaro feed", () => {
-  it("turns a delegated run's stream into the same events as a session log", async () => {
+type Register = (dir: string, port: number) => Promise<void>;
+
+async function feedEvents(register: Register): Promise<BatonEvent[]> {
+  {
     // Split one JSON line across two chunks, as checkpoints do.
     const cut = 40;
     const rows = [
@@ -74,14 +76,7 @@ describe("Santaro feed", () => {
     await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
     const address = server.address();
     const port = typeof address === "object" && address ? address.port : 0;
-    writeService(
-      {
-        name: "santaro",
-        http: { url: `http://127.0.0.1:${port}`, token: TOKEN },
-        info: { stateDir: "/state" },
-      },
-      dir,
-    );
+    await register(dir, port);
 
     const events: BatonEvent[] = [];
     const stop = watchSantaro(
@@ -98,7 +93,22 @@ describe("Santaro feed", () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     await stop();
+    return events;
+  }
+}
 
+describe("Santaro feed", () => {
+  it("turns a delegated run's stream into the same events as a session log", async () => {
+    const events = await feedEvents(async (home, port) => {
+      writeService(
+        {
+          name: "santaro",
+          http: { url: `http://127.0.0.1:${port}`, token: TOKEN },
+          info: { stateDir: "/state" },
+        },
+        home,
+      );
+    });
     const run = events.filter((e) => e.sessionId === `santaro:${TASK}`);
     expect(run.map((e) => e.kind)).toEqual([
       "system",
@@ -115,5 +125,19 @@ describe("Santaro feed", () => {
     const seqs = run.map((e) => e.seq);
     expect([...seqs].sort((a, b) => a - b)).toEqual(seqs);
     expect(new Set(run.map((e) => e.id)).size).toBe(run.length);
+  });
+
+  it("finds a router that wrote only runtime.json in its state directory", async () => {
+    // Older routers (still held open by Claude Desktop) never put `http` in the registry.
+    const events = await feedEvents(async (home, port) => {
+      const state = join(home, "state");
+      await mkdir(state);
+      await writeFile(
+        join(state, "runtime.json"),
+        JSON.stringify({ version: 1, port, token: TOKEN }),
+      );
+      writeService({ name: "santaro", pid: null, info: { stateDir: state } }, home);
+    });
+    expect(events.some((e) => e.sessionId === `santaro:${TASK}` && e.kind === "prompt")).toBe(true);
   });
 });

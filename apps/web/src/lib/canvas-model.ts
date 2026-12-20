@@ -108,8 +108,8 @@ export function buildCanvas(
     out.push({ key, title: g.title, subtitle: g.subtitle, cards: g.cards, ...groupBox(g.cards) });
   }
   const links = out.flatMap((group) => linksIn(group.cards));
-  const runs = out.flatMap((group) => group.cards.filter((card) => isSantaro(card.session)));
-  return { groups: out, links: [...links, ...santaroLinks(runs, options)] };
+  const cards = out.flatMap((group) => group.cards);
+  return { groups: out, links: [...links, ...santaroLinks(cards, options)] };
 }
 
 /** The box around a group's cards, leaving room for the header. */
@@ -299,8 +299,11 @@ function linksIn(cards: readonly CanvasCard[]): CanvasLink[] {
   return links;
 }
 
-function santaroLinks(cards: readonly CanvasCard[], options: CanvasOptions): CanvasLink[] {
-  const byId = new Map(cards.map((card) => [card.session.sessionId, card]));
+/** Links between Santaro runs, and from a run to the chat that orchestrated it. */
+function santaroLinks(all: readonly CanvasCard[], options: CanvasOptions): CanvasLink[] {
+  const byId = new Map(all.map((card) => [card.session.sessionId, card]));
+  const cards = all.filter((card) => isSantaro(card.session));
+  const runById = new Map(cards.map((card) => [card.session.sessionId, card]));
   const links = new Map<string, CanvasLink>();
   const add = (
     source: CanvasCard,
@@ -324,19 +327,22 @@ function santaroLinks(cards: readonly CanvasCard[], options: CanvasOptions): Can
     });
   };
   for (const card of cards) {
-    const parent = byId.get(card.session.santaro?.parentSessionId ?? "");
+    const parentId = card.session.santaro?.parentSessionId ?? "";
+    // An orchestrator that used its own chat's session id as baton.orchestrator_id is that chat.
+    const parent =
+      byId.get(parentId.replace(/^santaro-orchestrator:/, "")) ?? runById.get(parentId);
     // The arrow already says the orchestrator handed the work down; a label would repeat it.
     const verifying = card.session.agent === "local";
     for (const id of card.session.santaro?.dependencies ?? []) {
-      const dependency = byId.get(id);
+      const dependency = runById.get(id);
       if (dependency) add(dependency, card, verifying ? "Verifies" : "Depends on", true);
     }
     if (parent) add(parent, card, "", true);
   }
   for (const handoff of options.handoffs ?? []) {
     if (handoff.status !== "accepted" || !handoff.from.sessionId || !handoff.to.sessionId) continue;
-    const from = byId.get(handoff.from.sessionId);
-    const to = byId.get(handoff.to.sessionId);
+    const from = runById.get(handoff.from.sessionId);
+    const to = runById.get(handoff.to.sessionId);
     if (from && to) add(from, to, "Handoff", true);
   }
   const writers = new Map<string, CanvasCard[]>();

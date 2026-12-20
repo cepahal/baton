@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { TextDecoder } from "node:util";
 import {
   type BatonEvent,
@@ -44,13 +46,36 @@ const Context = z.object({
 
 type Endpoint = { url: string; token: string; identity: string };
 
-/** Santaro's live feed endpoint from the agentlink registry, while the router runs. */
+const Runtime = z.object({
+  version: z.literal(1),
+  port: z.number().int().min(1).max(65535),
+  token: z.string().min(1),
+});
+
+/**
+ * Santaro's live feed endpoint, while the router runs: the registry's `http`, else the
+ * `runtime.json` the router writes in its advertised state directory. Routers built before
+ * they registered `http` (still held open by Claude Desktop) only write the latter.
+ */
 function endpoint(home: string): Endpoint | undefined {
   const service = readService("santaro", home);
-  const live = loopbackEndpoint(service);
-  if (!live) return undefined;
   const stateDir = service?.info.stateDir;
-  return { ...live, identity: typeof stateDir === "string" ? stateDir : "" };
+  const identity = typeof stateDir === "string" ? stateDir : "";
+  const live = loopbackEndpoint(service);
+  if (live) return { ...live, identity };
+  if (!identity) return undefined;
+  try {
+    const runtime = Runtime.safeParse(
+      JSON.parse(readFileSync(join(identity, "runtime.json"), "utf8")),
+    );
+    if (runtime.success) {
+      const { port, token } = runtime.data;
+      return { url: `http://127.0.0.1:${port}`, token, identity };
+    }
+  } catch {
+    // No router has run, or it is rewriting the file.
+  }
+  return undefined;
 }
 
 function fetchSantaro(endpoint: Endpoint, path: string, signal?: AbortSignal) {
