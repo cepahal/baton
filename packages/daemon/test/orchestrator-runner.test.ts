@@ -8,6 +8,38 @@ import { buildLaunchPlan, finalReply } from "../src/orchestrator-runner.js";
 const router = { command: "santaro", args: ["mcp"], env: { ROUTER_TOKEN: "test" } };
 
 describe("orchestrator launch plans", () => {
+  it("runs the orchestrator without a router when delegation is off", () => {
+    const choice = buildAgentChoices(["claude"]).find((item) => item.model === "haiku");
+    if (!choice) throw new Error("Haiku should appear in this deterministic catalog.");
+    const plan = buildLaunchPlan({
+      run: {
+        id: "00000000-0000-4000-8000-000000000001",
+        title: "Small task",
+        cwd: "C:/repo",
+        agent: "claude-code",
+        model: "haiku",
+        effort: "high",
+        selectedAgents: ["claude-code:haiku"],
+        state: "ready",
+        resumed: false,
+        orchestratorOnly: true,
+      },
+      choice,
+      router: undefined,
+      instructions: "Work directly.",
+      message: "Simplify this function.",
+      command: "claude",
+      files: {
+        result: join(mkdtempSync(join(tmpdir(), "baton-runner-")), "result.txt"),
+        config: "unused.json",
+        prompt: "unused.md",
+      },
+    });
+
+    expect(plan.args.join(" ")).not.toContain("santaro");
+    expect(plan.args.join(" ")).not.toContain("route_task");
+  });
+
   it("launches Claude Haiku as a selectable orchestrator with its requested effort", () => {
     const choice = buildAgentChoices(["claude"]).find((item) => item.model === "haiku");
     if (!choice) throw new Error("Haiku should appear in this deterministic catalog.");

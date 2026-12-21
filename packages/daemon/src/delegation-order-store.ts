@@ -27,7 +27,10 @@ export function registerDelegationOrder(
 
   app.get("/local/delegation-order", async (req, reply) => {
     if (!isDirectLoopback(req)) return reply.code(404).send();
-    return reply.header("cache-control", "no-store").send({ version: 1, order });
+    return reply
+      .header("X-Baton-Composer", "1")
+      .header("cache-control", "no-store")
+      .send({ version: 1, order });
   });
 
   app.put("/local/delegation-order", async (req, reply) => {

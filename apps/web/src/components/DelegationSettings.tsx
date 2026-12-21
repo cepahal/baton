@@ -23,8 +23,9 @@ export function DelegationSettings({
   const [order, setOrder] = useState<DelegationOrder>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [over, setOver] = useState<number>();
   const choices = [
-    { id: "ollama:qwen3.5:4b", label: "Local · Qwen 3.5 4B" },
+    { id: "ollama:qwen3.5:4b", label: "Qwen 3.5 4B" },
     ...(catalog?.available.filter(
       (choice) =>
         catalog.selected.includes(choice.id) &&
@@ -69,6 +70,7 @@ export function DelegationSettings({
   }
 
   async function save(next: DelegationOrder) {
+    if (saving || next.length > 64) return;
     setSaving(true);
     setError("");
     try {
@@ -77,7 +79,21 @@ export function DelegationSettings({
         headers: { "content-type": "application/json" },
         body: JSON.stringify(next),
       });
-      if (!response.ok) throw new Error("Could not save delegation order.");
+      if (!response.ok) {
+        const reason = (await response.json().catch(() => null))?.error;
+        if (reason === "Invalid delegation order." && next.length !== 2) {
+          setError(
+            "This daemon rejected the list. Older versions require exactly two workers. Update the Baton daemon to use more or fewer.",
+          );
+        } else {
+          setError(
+            typeof reason === "string"
+              ? reason
+              : `Could not save delegation order (HTTP ${response.status}).`,
+          );
+        }
+        return;
+      }
       setOrder(DelegationOrderResponse.parse(await response.json()).order);
     } catch {
       setError("Could not save delegation order.");
@@ -91,93 +107,133 @@ export function DelegationSettings({
     event.dataTransfer.setData(AGENT_DRAG_TYPE, id);
   }
 
+  function dropTarget(index: number) {
+    return {
+      "data-over": over === index,
+      onDragOver(event: React.DragEvent) {
+        if (saving || !event.dataTransfer.types.includes(AGENT_DRAG_TYPE)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        setOver(index);
+      },
+      onDragLeave(event: React.DragEvent) {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(undefined);
+      },
+      onDrop(event: React.DragEvent) {
+        setOver(undefined);
+        const dataId = event.dataTransfer.getData(AGENT_DRAG_TYPE);
+        if (
+          !order ||
+          saving ||
+          !dataId ||
+          (!order.includes(dataId) && !choices.some((c) => c.id === dataId))
+        )
+          return;
+        event.preventDefault();
+        const original = order.indexOf(dataId);
+        if (original === index) return;
+        const next = order.filter((id) => id !== dataId);
+        next.splice(index, 0, dataId);
+        void save(next);
+      },
+    };
+  }
+  const local = (id: string) =>
+    id.startsWith("ollama:") || !!catalog?.available.find((c) => c.id === id)?.local;
+  const available = choices.filter((c) => !order?.includes(c.id));
   function middleSlot(order: DelegationOrder, slot: number) {
     const id = order[slot]!;
-    const slotLabel = `Slot ${slot + 1}`;
+    const slotLabel = "Layer " + (slot + 1);
     return (
-      <fieldset
-        key={id}
-        className="delegation-slot delegation-drag"
-        draggable={!saving}
-        onDragStart={(event) => dragAgent(event, id)}
-        onDragOver={(event) => {
-          if (!saving && event.dataTransfer.types.includes(AGENT_DRAG_TYPE)) {
-            event.preventDefault();
-            event.dataTransfer.dropEffect = "move";
-          }
-        }}
-        onDrop={(event) => {
-          if (!event.dataTransfer.types.includes(AGENT_DRAG_TYPE)) return;
-          event.preventDefault();
-          void assign(slot, event.dataTransfer.getData(AGENT_DRAG_TYPE));
-        }}
-      >
-        <span title="Drag to swap slots" aria-hidden="true">
-          ⠿
-        </span>
-        <select
-          aria-label={slotLabel}
-          value={id}
-          disabled={saving || !catalog}
-          onChange={(event) => void assign(slot, event.currentTarget.value)}
+      <li key={id}>
+        {slot > 0 && (
+          <svg className="delegation-arrow" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M12 3v17m-6-6 6 6 6-6"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        )}
+        <div
+          className="delegation-slot"
+          draggable={!saving}
+          onDragStart={(event) => dragAgent(event, id)}
+          onDragEnd={() => setOver(undefined)}
+          {...dropTarget(slot)}
         >
-          {!choices.some((choice) => choice.id === id) && <option value={id}>{label(id)}</option>}
-          {choices.map((choice) => (
-            <option key={choice.id} value={choice.id}>
-              {choice.label}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          aria-label={"Remove " + slotLabel}
-          disabled={saving || order.length === 1}
-          onClick={() => void save(order.filter((x) => x !== id))}
-        >
-          ×
-        </button>
-      </fieldset>
+          <span className="delegation-grip" title="Drag to reorder" aria-hidden="true">
+            ⠿
+          </span>
+          <span className="delegation-number">{slot + 1}</span>
+          <select
+            aria-label={slotLabel}
+            value={id}
+            disabled={saving}
+            onChange={(event) => void assign(slot, event.currentTarget.value)}
+          >
+            {!choices.some((choice) => choice.id === id) && <option value={id}>{label(id)}</option>}
+            {choices.map((choice) => (
+              <option key={choice.id} value={choice.id}>
+                {choice.label.replace(/^Local \u00b7 /, "")}
+              </option>
+            ))}
+          </select>
+
+          {local(id) && <span className="delegation-local">Local</span>}
+          <button
+            type="button"
+            className="delegation-remove"
+            aria-label={`Remove agent from ${slotLabel}`}
+            disabled={saving || order.length === 1}
+            onClick={() => void save(order.filter((x) => x !== id))}
+          >
+            ×
+          </button>
+        </div>
+      </li>
     );
   }
-
   return (
     <div className="delegation-settings">
       <h2>Delegation order</h2>
-      <p>
-        Project tasks try workers from left to right until one succeeds. Include only local workers
-        to keep tasks on this computer. Choose a project folder in the composer to use this order.
-      </p>
+      <p>Project tasks start at the top. If a worker can’t finish, the next one takes over.</p>
       {order && (
-        <div className="delegation-slots">
-          {order.map((_, i) => middleSlot(order, i))}
-          <button
-            type="button"
-            disabled={saving || !choices.some((c) => !order.includes(c.id))}
-            onClick={() => {
-              const next = choices.find((c) => !order.includes(c.id));
-              if (next) void save([...order, next.id]);
-            }}
-          >
-            + Add worker
-          </button>
-        </div>
+        <>
+          <ol className="delegation-slots">{order.map((_, i) => middleSlot(order, i))}</ol>
+          <div className="delegation-add" {...dropTarget(order.length)}>
+            Drop a worker here to place it last
+          </div>
+        </>
       )}
       {!order && !error && <p role="status">Loading delegation order…</p>}
-      <h3>Selected agent models</h3>
-      {catalog && choices.length === 0 && <p>No agent models selected.</p>}
+      <h3>Available workers</h3>
+      <p>
+        {available.length
+          ? "Drag a worker into the order or click to add it at the end."
+          : "All selected workers are in the order."}
+      </p>
       <ul className="delegation-models">
-        {choices.map((choice) => (
-          <li
-            className="delegation-drag"
-            key={choice.id}
-            draggable={!!order && !saving}
-            onDragStart={(event) => dragAgent(event, choice.id)}
-          >
-            {choice.label}
+        {available.map((c) => (
+          <li key={c.id}>
+            <button
+              type="button"
+              disabled={!order || saving}
+              draggable={!!order && !saving}
+              onDragStart={(event) => dragAgent(event, c.id)}
+              onDragEnd={() => setOver(undefined)}
+              onClick={() => order && void save([...order, c.id])}
+            >
+              <span aria-hidden="true">＋</span>
+              {c.label.replace(/^Local \u00b7 /, "")}
+              {local(c.id) && <span className="delegation-local">Local</span>}
+            </button>
           </li>
         ))}
       </ul>
-      {saving && <p role="status">Saving delegation order…</p>}
+      {saving && <p role="status">Saving order…</p>}
       {(error || catalogError) && <p role="alert">{error || catalogError}</p>}
     </div>
   );

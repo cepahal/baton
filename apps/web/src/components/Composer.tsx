@@ -19,7 +19,17 @@ export function useConversation(id: string) {
 }
 
 export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id: string): void }) {
-  const [folder, setFolder] = useState("");
+  const [delegation, setDelegation] = useState(false);
+  const [folders, setFolders] = useState<string[]>([]);
+  const automatic = !run && delegation;
+  const folder = automatic ? (folders.at(-1) ?? "") : "";
+  const needsFolder = automatic && !folder;
+  useEffect(() => {
+    setFiles("");
+    setReads("");
+    setTest("");
+    setError("");
+  }, [folder]);
   const [files, setFiles] = useState("");
   const [reads, setReads] = useState("");
   const [test, setTest] = useState("");
@@ -40,36 +50,58 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
       setEffort(currentChoice.efforts[0] ?? "default");
     }
   }, [currentChoice, effort, run]);
-  const handleAddPaths = useCallback((newPaths: string[]) => {
-    setAttachedPaths((prev) => {
-      const seen = new Set(prev);
-      const added = newPaths.filter((p) => p && !seen.has(p));
-      return added.length > 0 ? [...prev, ...added] : prev;
-    });
-  }, []);
+  const handleAddPaths = useCallback(
+    (newPaths: string[], kind: "files" | "folder") => {
+      if (kind === "folder") {
+        setFolders((prev) =>
+          automatic
+            ? newPaths.slice(-1)
+            : [...prev.filter((p) => !newPaths.includes(p)), ...newPaths],
+        );
+        return;
+      }
+      setAttachedPaths((prev) => {
+        const seen = new Set(prev);
+        const added = newPaths.filter((p) => p && !seen.has(p));
+        return added.length > 0 ? [...prev, ...added] : prev;
+      });
+    },
+    [automatic],
+  );
   const handleRemovePath = useCallback((target: string) => {
+    setFolders((prev) => prev.filter((p) => p !== target));
     setAttachedPaths((prev) => prev.filter((p) => p !== target));
   }, []);
   async function send() {
-    if (!message.trim() || busy) return;
+    if (!message.trim() || busy || needsFolder || (!run && !automatic && !currentChoice)) return;
     setPending(true);
     setError("");
     try {
-      const fullMessage = appendAttachedPaths(message, attachedPaths);
+      if (!run) {
+        if (automatic && !/^(?:[a-z]:[\\/]|\/|\\\\)/i.test(folder))
+          throw new Error("Select the project folder in Baton Desktop to provide its full path.");
+        const support = await batonFetch("/local/delegation-order", { cache: "no-store" });
+        if (!support.ok || support.headers.get("X-Baton-Composer") !== "1")
+          throw new Error("Update the Baton daemon to use the new prompt modes. No task was sent.");
+      }
+      const fullMessage = appendAttachedPaths(
+        message,
+        automatic ? attachedPaths : [...new Set([...folders, ...attachedPaths])],
+      );
       const response = await batonFetch("/local/delegation", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           message: fullMessage,
-          project:
-            !run && folder.trim()
-              ? {
-                  directory: folder.trim(),
-                  files: files.trim() || undefined,
-                  reads: reads.trim() || undefined,
-                  test: test.trim() || undefined,
-                }
-              : undefined,
+          orchestratorOnly: !run && !automatic ? true : undefined,
+          project: automatic
+            ? {
+                directory: folder,
+                files: files.trim() || undefined,
+                reads: reads.trim() || undefined,
+                test: test.trim() || undefined,
+              }
+            : undefined,
           agent: currentChoice?.backend,
           model: currentChoice?.model ?? "default",
           effort,
@@ -81,6 +113,7 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
       if (onStarted) onStarted((await response.json()).id);
       setMessage("");
       setAttachedPaths([]);
+      setFolders([]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not reach Baton.");
     } finally {
@@ -91,7 +124,9 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
     ? run.state === "waiting"
       ? "Answer the orchestrator"
       : "Send a follow-up"
-    : "Delegate a task";
+    : automatic
+      ? "Delegate a task"
+      : "Message the orchestrator";
   async function toggleAgent(id: string, checked: boolean) {
     if (!catalog) return;
     const selected = checked
@@ -125,7 +160,8 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
     >
       <label>
         <span className="terminal-label">
-          <b aria-hidden>›_</b> {run ? "Conversation" : "Santaro orchestrator"}
+          <b aria-hidden>›_</b>{" "}
+          {run ? "Conversation" : automatic ? "Project delegation" : "Santaro orchestrator"}
         </span>
         <textarea
           aria-label={label}
@@ -143,54 +179,63 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
           }}
         />
       </label>
-      {!run && (
-        <div>
-          <input
-            aria-label="Project folder"
-            placeholder="Project folder · automatic delegation"
-            value={folder}
-            onChange={(e) => setFolder(e.target.value)}
-            style={{ width: "100%" }}
-          />
-          {folder.trim() && (
-            <div>
-              <small>
-                Uses Settings → Delegation order. Earlier workers may leave partial edits. Only
-                choose a trusted project.
-              </small>
-              <input
-                aria-label="Editable paths"
-                placeholder="Edit paths, comma separated"
-                value={files}
-                onChange={(e) => setFiles(e.target.value)}
-              />
-              <input
-                aria-label="Read-only paths"
-                placeholder="Read-only paths"
-                value={reads}
-                onChange={(e) => setReads(e.target.value)}
-              />
-              <input
-                aria-label="Python test"
-                placeholder="Optional test.py in project root"
-                value={test}
-                onChange={(e) => setTest(e.target.value)}
-              />
-            </div>
-          )}
-        </div>
+      {folder && (
+        <details className="project-options">
+          <summary>Project options</summary>
+          <div>
+            <small>
+              Uses Settings → Delegation order. Earlier workers may leave partial edits. Only choose
+              a trusted project.
+            </small>
+            <input
+              aria-label="Editable paths"
+              placeholder="Edit paths, comma separated"
+              value={files}
+              onChange={(e) => setFiles(e.target.value)}
+            />
+            <input
+              aria-label="Read-only paths"
+              placeholder="Read-only paths"
+              value={reads}
+              onChange={(e) => setReads(e.target.value)}
+            />
+            <input
+              aria-label="Python test"
+              placeholder="Optional test.py in project root"
+              value={test}
+              onChange={(e) => setTest(e.target.value)}
+            />
+          </div>
+        </details>
       )}
-      <AttachedPaths paths={attachedPaths} disabled={pending} onRemovePath={handleRemovePath} />
+      <AttachedPaths
+        paths={[
+          ...new Set([...(automatic ? (folder ? [folder] : []) : folders), ...attachedPaths]),
+        ]}
+        disabled={pending}
+        onRemovePath={handleRemovePath}
+      />
       <div className="delegation-controls">
         <AttachButton
           disabled={pending}
           onAddPaths={handleAddPaths}
+          delegation={automatic}
+          {...(!run
+            ? {
+                onDelegationChange: (value: boolean) => {
+                  setDelegation(value);
+                  setError("");
+                },
+              }
+            : {})}
           agentChoices={catalog?.available ?? []}
           selectedAgents={catalog?.selected ?? []}
           onToggleAgent={(id, checked) => void toggleAgent(id, checked)}
         />
-        {folder.trim() && !run ? (
-          <small>Automatic · saved order</small>
+        {automatic ? (
+          <small>
+            {needsFolder ? "Choose a project folder with +" : "Delegation · saved order"}
+          </small>
         ) : run ? (
           <small>
             {runChoice?.label ?? run.model} · {run.effort} · {run.state}
@@ -235,7 +280,9 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
           type="submit"
           className="send-turn"
           aria-label={label}
-          disabled={busy || !message.trim() || (!run && !folder.trim() && !currentChoice)}
+          disabled={
+            busy || !message.trim() || needsFolder || (!run && !automatic && !currentChoice)
+          }
         >
           ↑
         </button>

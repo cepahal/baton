@@ -12,10 +12,14 @@ import { AgentCheckboxes } from "./AgentSelection.js";
 export function AttachButton({
   disabled,
   onAddPaths,
+  delegation,
+  onDelegationChange,
   agentChoices = [],
   selectedAgents = [],
   onToggleAgent,
 }: {
+  delegation?: boolean;
+  onDelegationChange?(enabled: boolean): void;
   disabled?: boolean;
   onAddPaths: (newPaths: string[], kind: "files" | "folder") => void;
   agentChoices?: AgentChoiceData[];
@@ -224,8 +228,23 @@ export function AttachButton({
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z" />
             </svg>
-            Add folder
+            {delegation ? "Select project folder" : "Add folder"}
           </button>
+          {onDelegationChange && (
+            <button
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={!!delegation}
+              className="attach-delegation"
+              disabled={disabled}
+              onClick={() => {
+                setAgentsOpen(false);
+                onDelegationChange(!delegation);
+              }}
+            >
+              Delegation <span aria-hidden="true" />
+            </button>
+          )}
         </div>
       )}
       <input

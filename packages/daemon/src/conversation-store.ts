@@ -18,6 +18,7 @@ const Conversation = z.object({
   state: z.enum(["running", "ready", "waiting", "failed"]),
   resumed: z.boolean(),
   cwd: z.string(),
+  orchestratorOnly: z.boolean().optional(),
   project: z
     .object({
       directory: z.string(),

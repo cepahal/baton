@@ -58,8 +58,8 @@ namespace BatonDesktop {
                 string json = await client.GetStringAsync(new Uri(origin, "local/delegation"));
                 var state = new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(json);
                 using (var order = await client.GetAsync(new Uri(origin, "local/delegation-order"))) {
-                    if (!order.IsSuccessStatusCode)
-                        throw new InvalidOperationException("The service on port " + origin.Port + " lacks delegation settings. Restart it with the updated Baton daemon.");
+                    if (!order.IsSuccessStatusCode || !order.Headers.Contains("X-Baton-Composer"))
+                        throw new InvalidOperationException("The service on port " + origin.Port + " needs an update to support the Delegation switch. Restart the updated Baton daemon.");
                 }
                 if (!state.ContainsKey("version"))
                     throw new InvalidOperationException("An older Baton service is running. Close it and reopen Baton.");

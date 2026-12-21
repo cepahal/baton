@@ -17,7 +17,9 @@ it("validates local updates and loads the versioned order after restarting", asy
   const after = fastify({ loggerInstance: silent });
   const current = registerDelegationOrder(before, file, () => [claude, codex]);
   try {
-    expect((await before.inject({ url })).json()).toEqual({
+    const first = await before.inject({ url });
+    expect(first.headers["x-baton-composer"]).toBe("1");
+    expect(first.json()).toEqual({
       version: 1,
       order: [codex, agy],
     });
@@ -37,6 +39,10 @@ it("validates local updates and loads the versioned order after restarting", asy
     });
 
     const local = ["ollama:qwen3.5:4b"];
+    const expanded = [codex, ...local, agy];
+    expect((await before.inject({ method: "PUT", url, payload: expanded })).statusCode).toBe(200);
+    expect((await before.inject({ url })).json().order).toEqual(expanded);
+    expect(JSON.parse(await readFile(file, "utf8")).data).toEqual(expanded);
     expect((await before.inject({ method: "PUT", url, payload: local })).statusCode).toBe(200);
     expect(current()).toEqual(local);
     await before.close();

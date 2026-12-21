@@ -52,6 +52,7 @@ const Project = z.object({
 });
 const Turn = z.object({
   project: Project.optional(),
+  orchestratorOnly: z.boolean().optional(),
   message: z.string().trim().min(1).max(32000),
   session: z.uuid().optional(),
   agent: z
@@ -309,8 +310,9 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
 
   async function execute(run: Run, message: string) {
     const reference = await vault.current();
-    const router = santaroServer();
-    if (!router) throw new Error("Santaro is not installed or has not registered yet.");
+    const router = run.orchestratorOnly ? undefined : santaroServer();
+    if (!run.orchestratorOnly && !router)
+      throw new Error("Santaro is not installed or has not registered yet.");
     const available = availableAgentChoices();
     const choice = available.find(
       (candidate) =>
@@ -325,12 +327,14 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
       (candidate) =>
         candidate.available && selectedIds.has(candidate.id) && currentSelection.has(candidate.id),
     );
-    const instructions = orchestratorInstructions(run, reference, {
-      orchestrator: choice,
-      availableAgents: selectedChoices,
-      order: delegationOrder(),
-      network: networkServer() !== undefined,
-    });
+    const instructions = run.orchestratorOnly
+      ? "Handle this request yourself. Do not delegate, start workers, or use Santaro. If you cannot perform an action, explain the limitation."
+      : orchestratorInstructions(run, reference, {
+          orchestrator: choice,
+          availableAgents: selectedChoices,
+          order: delegationOrder(),
+          network: networkServer() !== undefined,
+        });
     const fileBase = join(tmpdir(), `baton-${run.id}-${randomUUID()}`);
     const plan = buildLaunchPlan({
       run,
@@ -462,11 +466,6 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
     const body = Turn.safeParse(req.body);
     if (!body.success)
       return reply.code(400).send({ error: "Invalid delegation message or settings." });
-    if (!santaroServer())
-      return reply.code(503).send({
-        error:
-          "Santaro router is missing. Install Santaro and start it once so it registers, or set SANTARO_BINARY.",
-      });
     const { session, message, agent, model, effort, selectedAgents, project } = body.data;
     const available = availableAgentChoices();
     const configured = catalog.agentPreferences.catalog(available);
@@ -507,6 +506,7 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
       run = {
         id: randomUUID(),
         cwd: process.cwd(),
+        orchestratorOnly: body.data.orchestratorOnly,
         title: message.slice(0, 80),
         agent,
         model,
@@ -516,6 +516,11 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
         resumed: false,
       };
     }
+    if (!run.orchestratorOnly && !santaroServer())
+      return reply.code(503).send({
+        error:
+          "Santaro router is missing. Install Santaro and start it once so it registers, or set SANTARO_BINARY.",
+      });
     if (run.project && !Project.safeParse(run.project).success)
       return reply.code(400).send({ error: "Project directory is no longer available." });
     if (run.state === "running")

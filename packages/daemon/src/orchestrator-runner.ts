@@ -38,7 +38,7 @@ export function isCmdShim(command: string, platform: NodeJS.Platform = process.p
 export function buildLaunchPlan(options: {
   run: Run;
   choice: AgentChoiceData;
-  router: AgentCommand;
+  router: AgentCommand | undefined;
   instructions: string;
   message: string;
   command: string;
@@ -62,14 +62,16 @@ export function buildLaunchPlan(options: {
   const prompt = `${instructions}\n\nUser request:\n${message}`;
   // Prompts are arbitrary multi-line text; a cmd.exe shim can't take them as arguments.
   const shim = isCmdShim(command, options.platform);
-  const localMcp = mcpServerConfig(router).santaro;
+  const direct = run.orchestratorOnly;
+  if (!direct && !router) throw new Error("Santaro is required for delegation.");
+  const routing = direct || !router ? {} : { santaro: router };
   const extraServers = options.extraServers ?? {};
   const extraAllowedTools = options.extraAllowedTools ?? [];
 
   if (choice.backend === "claude-code") {
     const mcp = {
       mcpServers: {
-        santaro: { command: router.command, args: router.args, env: router.env },
+        ...routing,
         ...extraServers,
       },
     };
@@ -89,7 +91,10 @@ export function buildLaunchPlan(options: {
       "--tools",
       "",
       "--allowedTools",
-      [...SANTARO_TOOLS.map((name) => `mcp__santaro__${name}`), ...extraAllowedTools].join(","),
+      [
+        ...(direct ? [] : SANTARO_TOOLS).map((name) => `mcp__santaro__${name}`),
+        ...extraAllowedTools,
+      ].join(","),
       ...(shim ? [] : ["--append-system-prompt", instructions]),
     ];
     return { command, args, env, input: shim ? prompt : message, files: [] };
@@ -125,7 +130,8 @@ export function buildLaunchPlan(options: {
       args.push("--config", `model_reasoning_effort=${tomlString(run.effort)}`);
     }
     args.push(
-      ...Object.entries({ santaro: router, ...extraServers }).flatMap(([name, server]) => [
+      ...(direct ? ["--config", "mcp_servers.santaro.enabled=false"] : []),
+      ...Object.entries({ ...routing, ...extraServers }).flatMap(([name, server]) => [
         "--config",
         `mcp_servers.${name}.command=${tomlString(server.command)}`,
         "--config",
@@ -148,7 +154,7 @@ export function buildLaunchPlan(options: {
     const args = [
       "--mcp-config",
       JSON.stringify({
-        santaro: { command: router.command, args: router.args, env: router.env },
+        ...routing,
         ...Object.fromEntries(
           Object.entries(extraServers).map(([name, server]) => [
             name,
@@ -166,7 +172,7 @@ export function buildLaunchPlan(options: {
     const config = JSON.stringify({
       mcp: {
         servers: {
-          santaro: localMcp,
+          ...(direct || !router ? {} : { santaro: mcpServerConfig(router).santaro }),
           ...Object.fromEntries(
             Object.entries(extraServers).map(([name, server]) => [
               name,
@@ -208,7 +214,9 @@ export function buildLaunchPlan(options: {
       command,
       args,
       env,
-      input: `${prompt}\n\nUse the Santaro MCP server configured for this Antigravity CLI.`,
+      input: direct
+        ? prompt
+        : `${prompt}\n\nUse the Santaro MCP server configured for this Antigravity CLI.`,
       files: [],
     };
   }
@@ -220,17 +228,23 @@ export function buildLaunchPlan(options: {
     "--workspace",
     run.cwd,
     "--trust",
-    "--approve-mcps",
+    ...(direct ? [] : ["--approve-mcps"]),
     "--force",
   ];
   if (choice.model) args.push("--model", choice.model);
   if (shim) {
     args.push(
-      `Use the Santaro MCP server configured for this Cursor workspace. Read ${files.prompt} and follow it as the complete task.`,
+      direct
+        ? "Read " + files.prompt + " and follow it as the complete task."
+        : `Use the Santaro MCP server configured for this Cursor workspace. Read ${files.prompt} and follow it as the complete task.`,
     );
     return { command, args, env, input: "", files: [{ path: files.prompt, contents: prompt }] };
   }
-  args.push(`Use the Santaro MCP server configured for this Cursor workspace.\n\n${prompt}`);
+  args.push(
+    direct
+      ? prompt
+      : `Use the Santaro MCP server configured for this Cursor workspace.\n\n${prompt}`,
+  );
   return { command, args, env, input: "", files: [] };
 }
 
