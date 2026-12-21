@@ -17,8 +17,10 @@ export const PROTOCOL_VERSION = 2;
 
 const DelegationAgentId = z.string().min(1).max(256);
 export const DelegationOrder = z
-  .tuple([DelegationAgentId, DelegationAgentId])
-  .refine(([first, second]) => first !== second, "Choose two distinct agent models.");
+  .array(DelegationAgentId)
+  .min(1)
+  .max(64)
+  .refine((ids) => new Set(ids).size === ids.length, "Choose distinct agent models.");
 export type DelegationOrder = z.infer<typeof DelegationOrder>;
 
 export const DelegationOrderResponse = z.object({

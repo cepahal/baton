@@ -2,6 +2,14 @@
 
 Baton ships desktop wrappers for Windows x64 (WebView2) and macOS (AppKit + WKWebView) that bundle Node and keep the local service available to the desktop window and MCP sidebar. Santaro and Keegan are separate downloads: install them to enable delegation and project search, and Baton finds them through the [agentlink registry](../docs/agentlink.md).
 
+## Ordered project tasks
+
+Open Settings → Delegation order. Add, remove or swap workers. The list may contain just Local · Qwen 3.5 4B. For a remote worker, select its model in the agent picker first. Project tasks support Claude Code, Codex, Antigravity and Ollama. Only include remote workers when the project may be sent to them.
+
+In a new conversation, enter an absolute project folder to use the saved order. Describe the task and optionally supply comma-separated editable paths, read-only inputs and a trusted Python test filename in the project root. Baton asks Santaro to run each worker at most once and stops on success. Workers use the same directory, so later attempts can see partial edits. Without a test, completion checks for changed content only. Leave the folder empty for the usual orchestrator chat.
+
+The Windows portable build uses port 7797 and a separate profile under %LOCALAPPDATA%\Baton\Portable. Keep the extracted folder together. The included Santaro reads its usual configuration or uses embedded defaults. To package a portable build from source pass -SantaroRelease with the path to the Santaro release directory to desktop/build.ps1.
+
 ## Windows x64
 
 Extract the entire ZIP and open **Baton.exe**. Baton uses the Windows WebView2 runtime. While the local service starts, the opening animation plays and holds on the Baton logo until it is ready.

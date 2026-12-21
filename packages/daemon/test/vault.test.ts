@@ -94,9 +94,10 @@ describe("orchestrator instructions", () => {
       { orchestrator: codex, availableAgents: choices },
     );
     expect(text).toContain("Claude Code · Haiku");
-    expect(text).toContain('preferred_model="claude", model="haiku"');
+    expect(text).toContain('preferred_model="claude", model_name="haiku"');
     expect(text).toContain("Do not favor the current orchestrator or its provider");
     expect(text).toContain('preferred_model="opencode"');
+    expect(text).toContain('preferred_model="ollama", model_name="qwen3.5:4b"');
     expect(text).toContain('preferred_model="agy"');
     expect(text).toContain("suggest the best selected agent");
     expect(text).toContain("exact substitution/differentiation");

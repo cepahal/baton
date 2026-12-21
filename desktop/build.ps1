@@ -1,5 +1,6 @@
 # Build from the repository root with Node, pnpm and Windows .NET Framework 4.8.
-# Santaro and Keegan are separate downloads: they find Baton through the agentlink registry.
+# Optional portable distribution with a separately built, reviewed Santaro release.
+param([string]$SantaroRelease)
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Push-Location $root
@@ -38,8 +39,16 @@ try {
     & "$env:windir/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /platform:x64 "/out:$out/Baton.exe" "/win32icon:$(Join-Path $root 'desktop\baton.ico')" /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll "/r:$out/Microsoft.Web.WebView2.Core.dll" "/r:$out/Microsoft.Web.WebView2.WinForms.dll" (Join-Path $root 'desktop\Baton.cs')
     if ($LASTEXITCODE) { throw "Desktop build failed." }
 
+    if ($SantaroRelease) {
+        $tools = New-Item -ItemType Directory -Path "$out/Santaro"
+        foreach ($binary in "santaro.exe","santaro-router.exe") {
+            Copy-Item -LiteralPath (Join-Path $SantaroRelease $binary) -Destination $tools.FullName
+        }
+        New-Item -ItemType File -Path "$out/Baton.portable" | Out-Null
+    }
     $release = New-Item -ItemType Directory -Force (Join-Path $root 'dist')
-    $archive = Join-Path $release.FullName 'Baton-windows-x64.zip'
+    $fileName = if ($SantaroRelease) { 'Baton-Portable-windows-x64.zip' } else { 'Baton-windows-x64.zip' }
+    $archive = Join-Path $release.FullName $fileName
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $tempArchive = Join-Path $stage 'Baton.zip'
     [IO.Compression.ZipFile]::CreateFromDirectory($out, $tempArchive, [IO.Compression.CompressionLevel]::Optimal, $true)

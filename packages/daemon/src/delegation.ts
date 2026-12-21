@@ -1,8 +1,9 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, extname, join } from "node:path";
+import { promisify } from "node:util";
+import { dirname, extname, join, isAbsolute, basename } from "node:path";
 import type { BatonEvent } from "@baton/core";
 import {
   type AgentChoiceData,
@@ -35,7 +36,22 @@ import {
 } from "./vault.js";
 import { currentVersionWarning } from "./version-check.js";
 
+const Project = z.object({
+  directory: z
+    .string()
+    .trim()
+    .min(1)
+    .max(2048)
+    .refine((p) => isAbsolute(p) && isDirectory(p)),
+  files: z.string().max(4096).optional(),
+  reads: z.string().max(4096).optional(),
+  test: z
+    .string()
+    .regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*\.py$/)
+    .optional(),
+});
 const Turn = z.object({
+  project: Project.optional(),
   message: z.string().trim().min(1).max(32000),
   session: z.uuid().optional(),
   agent: z
@@ -190,6 +206,105 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
     };
     store.record(run, event);
     catalog.observe([event]);
+  }
+
+  // A project turn is controlled by Baton. Each worker gets one pinned
+  // Santaro request. No model decides whether another provider may see it.
+  async function projectTurn(run: Run, message: string, project: z.infer<typeof Project>) {
+    const prompt = join(tmpdir(), "baton-task-" + randomUUID() + ".txt");
+    try {
+      const server = santaroServer();
+      if (!server) throw new Error("Santaro is unavailable.");
+      const binary = /^santaro(\.exe)?$/i.test(basename(server.command))
+        ? join(dirname(server.command), "santaro-router" + extname(server.command))
+        : server.command;
+      if (!existsSync(binary)) throw new Error("Santaro router missing: " + binary);
+      const catalog = catalogForTurn();
+      const order = [...delegationOrder()];
+      const errors: string[] = [];
+      writeFileSync(prompt, message, { mode: 0o600, flag: "wx" });
+      for (const id of order) {
+        if (controller.signal.aborted) throw new Error("Baton stopped.");
+        const choice = catalog.available.find(
+          (c) => c.id === id && c.available && catalog.selected.includes(id),
+        );
+        const local =
+          id === "ollama:qwen3.5:4b"
+            ? "qwen3.5:4b"
+            : choice?.local && choice.model?.startsWith("ollama/")
+              ? choice.model.slice(7)
+              : undefined;
+        const backend = local
+          ? "ollama"
+          : choice?.backend === "claude-code"
+            ? "claude"
+            : choice?.backend === "antigravity"
+              ? "agy"
+              : choice?.backend === "codex"
+                ? "codex"
+                : undefined;
+        if (!backend) {
+          errors.push(id + " is unavailable or unsupported");
+          continue;
+        }
+        const args = [
+          "delegate",
+          "--dir",
+          project.directory,
+          "--prompt-file",
+          prompt,
+          "--model",
+          backend,
+          "--standalone",
+          "--no-failover",
+        ];
+        const model = local ?? choice?.model;
+        if (model) args.push("--model-name", model);
+        if (project.files) args.push("--files", project.files);
+        const reads = [project.reads, project.test].filter(Boolean).join(",");
+        if (reads) args.push("--reads", reads);
+        if (project.test) args.push("--verify", "python " + project.test);
+        record(run, "system", "Running " + id);
+        let raw: string;
+        try {
+          const response = await promisify(execFile)(binary, args, {
+            cwd: project.directory,
+            windowsHide: true,
+            signal: controller.signal,
+            env: { ...process.env, ...server.env },
+            encoding: "utf8",
+            maxBuffer: 4000000,
+          });
+          raw = response.stdout;
+        } catch (error) {
+          const failure = error as { stdout?: string; stderr?: string; message: string };
+          if (!failure.stdout) throw new Error(failure.stderr?.slice(-800) || failure.message);
+          const failed = JSON.parse(failure.stdout);
+          const reason = id + " — " + (failed.reason ?? failed.status);
+          if (!["failed", "timed_out", "incomplete", "unavailable"].includes(failed.status))
+            throw new Error(reason);
+          errors.push(reason);
+          record(run, "system", reason);
+          continue;
+        }
+        const result = JSON.parse(raw);
+        if (result.status !== "completed" || result.latest?.model !== backend)
+          throw new Error("Unexpected worker result from " + id);
+        run.state = "ready";
+        record(run, "reply", id + " — " + (result.latest.answer || "Completed"));
+        return;
+      }
+      throw new Error(errors.join("\n") || "No eligible project workers.");
+    } catch (error) {
+      run.state = "failed";
+      record(run, "system", error instanceof Error ? error.message : "Project task failed.");
+    } finally {
+      if (existsSync(prompt)) unlinkSync(prompt);
+    }
+  }
+
+  function catalogForTurn() {
+    return catalog.agentPreferences.catalog(availableAgentChoices());
   }
 
   async function execute(run: Run, message: string) {
@@ -352,7 +467,7 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
         error:
           "Santaro router is missing. Install Santaro and start it once so it registers, or set SANTARO_BINARY.",
       });
-    const { session, message, agent, model, effort, selectedAgents } = body.data;
+    const { session, message, agent, model, effort, selectedAgents, project } = body.data;
     const available = availableAgentChoices();
     const configured = catalog.agentPreferences.catalog(available);
     const selected = selectedAgents ?? configured.selected;
@@ -363,6 +478,19 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
     if (session) {
       run = store.records.get(session)?.run;
       if (!run) return reply.code(404).send({ error: "This conversation is no longer active." });
+    } else if (project) {
+      run = {
+        id: randomUUID(),
+        cwd: project.directory,
+        title: message.slice(0, 80),
+        agent: "opencode",
+        model: "Santaro",
+        effort: "default",
+        selectedAgents: selected,
+        state: "ready",
+        resumed: false,
+        project,
+      };
     } else {
       const choice = available.find(
         (candidate) => candidate.backend === agent && (candidate.model ?? "default") === model,
@@ -388,11 +516,17 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
         resumed: false,
       };
     }
+    if (run.project && !Project.safeParse(run.project).success)
+      return reply.code(400).send({ error: "Project directory is no longer available." });
     if (run.state === "running")
       return reply.code(409).send({ error: "The orchestrator is still working." });
     const next: Run = { ...run, state: "running" };
     record(next, "prompt", message);
-    const job = execute(next, message).catch((error) => {
+    const job = (
+      next.project
+        ? projectTurn(next, message, Project.parse(next.project))
+        : execute(next, message)
+    ).catch((error) => {
       app.log.error({ err: error }, "Could not save the orchestrator response");
     });
     active.add(job);
@@ -429,7 +563,9 @@ export function orchestratorInstructions(
         opencode: "opencode",
         antigravity: "agy",
       }[choice.backend];
-      return `- ${choice.label} (preferred_model="${preferredModel}"${choice.model ? `, model="${choice.model}"` : ""}; effort: ${choice.efforts.join(", ")})${choice.local ? " [local]" : ""} [${agentTier(choice)}]`;
+      const native = choice.local && choice.model?.startsWith("ollama/");
+      const model = native ? choice.model?.slice(7) : choice.model;
+      return `- ${choice.label} (preferred_model="${native ? "ollama" : preferredModel}"${model ? `, model_name="${model}"` : ""}; effort: ${choice.efforts.join(", ")})${choice.local ? " [local]" : ""} [${agentTier(choice)}]`;
     },
   );
   const roster = [
@@ -512,9 +648,10 @@ export function agentTier(choice: AgentChoiceData): "strong" | "weak" {
 }
 
 function localRoute(choice: AgentChoiceData): string {
-  // Without OpenCode, Santaro reaches local models only through run_local.
+  if (choice.model?.startsWith("ollama/"))
+    return 'route_task preferred_model="ollama", model_name="' + choice.model.slice(7) + '"';
   return choice.canOrchestrate
-    ? `route_task preferred_model="opencode", model="${choice.model ?? ""}"`
+    ? `route_task preferred_model="opencode", model_name="${choice.model ?? ""}"`
     : "run_local (Santaro's configured local model)";
 }
 

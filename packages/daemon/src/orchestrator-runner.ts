@@ -96,13 +96,25 @@ export function buildLaunchPlan(options: {
   }
 
   if (choice.backend === "codex") {
+    for (const key of [
+      "CODEX_WINDOWS_REGISTERED_CORE",
+      "CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY",
+      "CODEX_THREAD_ID",
+      "CODEX_SESSION_ID",
+      "CODEX_MCP_PARENT_PID",
+      "CODEX_MCP_PARENT_BINDING",
+    ])
+      delete env[key];
     const args = [
       "exec",
       "--json",
       "--sandbox",
       "workspace-write",
-      "--ask-for-approval",
-      "never",
+      "--config",
+      'approval_policy="never"',
+      "--skip-git-repo-check",
+      "--config",
+      "features.unified_exec=false",
       "--cd",
       run.cwd,
       "--output-last-message",

@@ -18,6 +18,14 @@ const Conversation = z.object({
   state: z.enum(["running", "ready", "waiting", "failed"]),
   resumed: z.boolean(),
   cwd: z.string(),
+  project: z
+    .object({
+      directory: z.string(),
+      files: z.string().optional(),
+      reads: z.string().optional(),
+      test: z.string().optional(),
+    })
+    .optional(),
 });
 export type Run = z.infer<typeof Conversation>;
 const Saved = z.object({ version: z.literal(1), run: Conversation, events: z.array(BatonEvent) });

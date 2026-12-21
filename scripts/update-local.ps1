@@ -231,8 +231,7 @@ try {
         Write-Log "Built $batonZip"
     }
 
-    # Santaro builds in place: its launcher keeps target\release unlocked and swaps each new
-    # build into running sessions, so nothing is stopped or copied.
+    # Santaro runs installed binaries directly. Close hosts before replacing locked binaries.
     $santaroBuiltExe = $null
     if ($santaroInfo) {
         $santaroBuiltExe = Join-Path $santaroInfo.Repo 'target\release\santaro-router.exe'
@@ -279,9 +278,11 @@ try {
             $batonPids += [int]$p.ProcessId
         }
         $daemonNeedle = Join-Path $batonInstallDir 'packages\daemon'
+        $repoDaemon = Join-Path $batonRepo 'packages\daemon\dist\index.js'
         $nodeProcs = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue)
         foreach ($p in $nodeProcs) {
-            if ($p.CommandLine -and $p.CommandLine.IndexOf($daemonNeedle, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            if ($p.CommandLine -and ($p.CommandLine.IndexOf($daemonNeedle, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+                ($p.CommandLine.IndexOf($repoDaemon, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $p.CommandLine -match '\bstart\s+--port\s+7777(?:\s|$)'))) {
                 $batonPids += [int]$p.ProcessId
             }
         }

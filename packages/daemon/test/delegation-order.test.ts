@@ -36,9 +36,12 @@ it("validates local updates and loads the versioned order after restarting", asy
       data: [claude, agy],
     });
 
+    const local = ["ollama:qwen3.5:4b"];
+    expect((await before.inject({ method: "PUT", url, payload: local })).statusCode).toBe(200);
+    expect(current()).toEqual(local);
     await before.close();
     registerDelegationOrder(after, file, () => [claude, codex]);
-    expect((await after.inject({ url })).json()).toEqual({ version: 1, order: [claude, agy] });
+    expect((await after.inject({ url })).json()).toEqual({ version: 1, order: local });
   } finally {
     await Promise.all([before.close(), after.close()]);
     await rm(dir, { recursive: true, force: true });

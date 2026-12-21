@@ -16,6 +16,7 @@ namespace BatonDesktop {
         readonly WebView2 view = new WebView2();
         readonly Label status = new Label();
         readonly Uri origin;
+        readonly bool portable;
         readonly Uri sidebarUrl;
         // The opening animation plays from the built web app while the daemon starts.
         const string LoaderHost = "baton-app.local";
@@ -24,6 +25,7 @@ namespace BatonDesktop {
 
         public Window(Uri sidebar = null) {
             sidebarUrl = sidebar;
+            portable = sidebar == null && File.Exists(Path.Combine(root, "Baton.portable"));
             if (sidebar != null) {
                 origin = new Uri(sidebar.GetLeftPart(UriPartial.Authority) + "/");
                 Text = "Baton Sidebar";
@@ -34,7 +36,7 @@ namespace BatonDesktop {
                 Bounds = new Rectangle(area.Right - width, area.Top, width, area.Height);
             } else {
                 int port;
-                if (!int.TryParse(Environment.GetEnvironmentVariable("BATON_PORT"), out port)) port = 7777;
+                if (!int.TryParse(Environment.GetEnvironmentVariable("BATON_PORT"), out port)) port = portable ? 7797 : 7777;
                 origin = new Uri("http://127.0.0.1:" + port + "/");
                 Text = "Baton";
                 ClientSize = new Size(1280, 800);
@@ -55,6 +57,10 @@ namespace BatonDesktop {
             try {
                 string json = await client.GetStringAsync(new Uri(origin, "local/delegation"));
                 var state = new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(json);
+                using (var order = await client.GetAsync(new Uri(origin, "local/delegation-order"))) {
+                    if (!order.IsSuccessStatusCode)
+                        throw new InvalidOperationException("The service on port " + origin.Port + " lacks delegation settings. Restart it with the updated Baton daemon.");
+                }
                 if (!state.ContainsKey("version"))
                     throw new InvalidOperationException("An older Baton service is running. Close it and reopen Baton.");
                 return true;
@@ -69,6 +75,13 @@ namespace BatonDesktop {
                 var entry = Path.Combine(root, "packages", "daemon", "dist", "index.js");
                 var info = new ProcessStartInfo(Path.Combine(root,"runtime","node.exe"),
                     "\"" + entry + "\" start --port " + origin.Port);
+                if (portable) {
+                    var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Baton", "Portable");
+                    Directory.CreateDirectory(profile);
+                    info.Arguments += " --state-file \"" + Path.Combine(profile,"state.json") + "\"";
+                    var router = Path.Combine(root,"Santaro","santaro.exe");
+                    if (File.Exists(router)) info.EnvironmentVariables["SANTARO_BINARY"] = router;
+                }
                 info.UseShellExecute = false;
                 info.CreateNoWindow = true;
                 info.WorkingDirectory = Environment.CurrentDirectory;

@@ -18,7 +18,7 @@ export function registerDelegationOrder(
   file: string | undefined,
   selected: () => string[],
 ): () => DelegationOrder {
-  let order = DEFAULT_DELEGATION_ORDER;
+  let order: DelegationOrder = DEFAULT_DELEGATION_ORDER;
   let writes = Promise.resolve();
 
   app.addHook("onReady", async () => {
@@ -38,7 +38,12 @@ export function registerDelegationOrder(
     const write = writes.then(async () => {
       const selectedIds = selected();
       // Retain assigned slots even if the agent was deselected or uninstalled.
-      if (next.some((id) => !order.includes(id) && !selectedIds.includes(id))) return false;
+      if (
+        next.some(
+          (id) => id !== "ollama:qwen3.5:4b" && !order.includes(id) && !selectedIds.includes(id),
+        )
+      )
+        return false;
       if (file) await saveVersioned(file, SPEC.version, next);
       order = next;
       return true;

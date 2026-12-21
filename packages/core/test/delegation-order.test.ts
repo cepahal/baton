@@ -23,10 +23,12 @@ describe("delegation order", () => {
     expect(assignDelegationSlot(DEFAULT_DELEGATION_ORDER, 0, codex)).toBe(DEFAULT_DELEGATION_ORDER);
   });
 
-  it("requires exactly two distinct agent IDs", () => {
+  it("accepts a nonempty list of distinct agent IDs", () => {
     expect(DelegationOrder.safeParse([codex, agy]).success).toBe(true);
     expect(DelegationOrder.safeParse([codex, codex]).success).toBe(false);
-    expect(DelegationOrder.safeParse([codex, agy, "local"]).success).toBe(false);
+    expect(DelegationOrder.safeParse([codex, agy, "local"]).success).toBe(true);
+    expect(DelegationOrder.safeParse([]).success).toBe(false);
+    expect(assignDelegationSlot([codex, agy, "local"], 2, codex)).toEqual(["local", agy, codex]);
     expect(DelegationOrder.safeParse([codex, ""]).success).toBe(false);
   });
 
