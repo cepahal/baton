@@ -76,7 +76,7 @@ describe("orchestrator instructions", () => {
       "wait_for_tasks",
       "`files`",
       "cancel_task",
-      "first spillover",
+      "next-layer agent",
       "pnpm check",
       "[INPUT]",
     ])
@@ -84,7 +84,7 @@ describe("orchestrator instructions", () => {
     expect(text).not.toContain("reference vault");
   });
 
-  it("gives the local router a neutral roster, Haiku delegation, and exact reload checks", () => {
+  it("offers only the immediate next layer and requires a split for multipart work", () => {
     const choices = buildAgentChoices(["claude", "codex", "agy", "opencode"], ["qwen3.5:4b"]);
     const codex = choices.find((choice) => choice.id === "codex:default");
     if (!codex) throw new Error("Codex should appear in this deterministic catalog.");
@@ -93,16 +93,11 @@ describe("orchestrator instructions", () => {
       { source: "none", projects: [] },
       { orchestrator: codex, availableAgents: choices },
     );
-    expect(text).toContain("Claude Code · Haiku");
-    expect(text).toContain('preferred_model="claude", model_name="haiku"');
-    expect(text).toContain("Do not favor the current orchestrator or its provider");
-    expect(text).toContain('preferred_model="opencode"');
-    expect(text).toContain('preferred_model="ollama", model_name="qwen3.5:4b"');
     expect(text).toContain('preferred_model="agy"');
-    expect(text).toContain("suggest the best selected agent");
-    expect(text).toContain("exact substitution/differentiation");
-    expect(text).toContain("arbitrary-precision integer arithmetic");
-    expect(text).toContain("starting a fresh run_local task");
+    expect(text).not.toContain('preferred_model="claude"');
+    expect(text).not.toContain('preferred_model="ollama"');
+    expect(text).toContain("delegate at least one bounded part to the next layer");
+    expect(text).toContain("no more than 2 local-model tasks at once");
   });
 
   it("passes the configured slot order into the roster and nested delegation instructions", () => {
@@ -115,9 +110,24 @@ describe("orchestrator instructions", () => {
       { source: "none", projects: [] },
       { availableAgents: choices, order: [agy.id, codex.id] },
     );
-    expect(text).toContain(`Orchestrator -> ${agy.label} -> ${codex.label} -> Local`);
-    expect(text.indexOf('preferred_model="agy"')).toBeLessThan(
-      text.indexOf('preferred_model="codex"'),
+    expect(text).toContain(`Orchestrator -> ${agy.label} -> ${codex.label}`);
+    expect(text).toContain('preferred_model="agy"');
+    expect(text).not.toContain('preferred_model="codex"');
+  });
+
+  it("passes the exact third-layer local model to a Codex worker", () => {
+    const choices = buildAgentChoices(["codex", "opencode"], ["huihui_ai/qwen3.5-abliterated:4b"]);
+    const codex = choices.find((choice) => choice.id === "codex:default");
+    const local = choices.find(
+      (choice) => choice.id === "opencode:ollama/huihui_ai/qwen3.5-abliterated:4b",
     );
+    if (!codex || !local) throw new Error("Expected Codex and the local model.");
+    const text = orchestratorInstructions(
+      { id: "00000000-0000-4000-8000-000000000000", cwd: "C:\\repo" },
+      { source: "none", projects: [] },
+      { availableAgents: choices, order: [codex.id, local.id] },
+    );
+    expect(text).toContain("--model ollama --model-name huihui_ai/qwen3.5-abliterated:4b");
+    expect(text).toContain(`Your only delegation target is ${local.label}`);
   });
 });

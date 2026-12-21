@@ -211,7 +211,7 @@ export type DomainOverrideBody = z.infer<typeof DomainOverrideBody>;
 export { TouchedFile };
 
 export const SantaroSession = z.object({
-  role: z.enum(["orchestrator", "subagent"]),
+  role: z.enum(["prompt", "orchestrator", "subagent"]),
   parentSessionId: z.string().optional(),
   dependencies: z.array(z.string()).max(32).optional(),
   title: z.string().min(1).max(120).optional(),

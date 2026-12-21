@@ -16,7 +16,7 @@ import { oneLine, summarizeText } from "../transcript/tool-format.js";
  * The CLIs Santaro delegates to (opencode runs a local model such as Qwen3.6
  * 35B-A3B), plus its own local command runner.
  */
-export const SANTARO_MODELS = ["codex", "agy", "claude", "opencode", "local"] as const;
+export const SANTARO_MODELS = ["codex", "agy", "claude", "opencode", "local", "ollama"] as const;
 export const SantaroModel = z.enum(SANTARO_MODELS);
 export type SantaroModel = z.infer<typeof SantaroModel>;
 
@@ -448,6 +448,36 @@ function localParser(): SantaroStreamParser {
   };
 }
 
+/** Santaro's direct Ollama editor emits tool actions and a final result. */
+function ollamaParser(): SantaroStreamParser {
+  return {
+    parseLine(line) {
+      const record = parseJson(line);
+      if (!record) return [];
+      const type = str(record.type);
+      if (type === "tool") {
+        const action = str(record.action) ?? "Tool";
+        const path = str(record.path) ?? "";
+        return [
+          {
+            kind: "tool_call",
+            text: oneLine(`${action} ${path}`),
+            meta: { toolName: action, input: { action, path } },
+          },
+        ];
+      }
+      if (type === "result") {
+        const result = str(record.result) ?? "";
+        return result.trim() ? [{ kind: "reply", text: result }] : [];
+      }
+      if (type === "error")
+        return [systemDraft(str(record.message) ?? "Local model failed.", { source: "santaro" })];
+      return [];
+    },
+    flush: () => [],
+  };
+}
+
 /** A fresh parser for one attempt's stdout. */
 export function createSantaroStreamParser(
   model: SantaroModel,
@@ -464,5 +494,7 @@ export function createSantaroStreamParser(
       return opencodeParser();
     case "local":
       return localParser();
+    case "ollama":
+      return ollamaParser();
   }
 }

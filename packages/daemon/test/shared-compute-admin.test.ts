@@ -176,7 +176,7 @@ describe("local fan-out orders", () => {
         efforts: [],
       },
     ]).join("\n");
-    expect(text).toContain('model="ollama/qwen"');
+    expect(text).toContain('preferred_model="ollama", model_name="qwen"');
     expect(text).toContain("Strong local models (OpenCode");
     expect(text).toContain(`at most ${MAX_LARGE_LOCAL}`);
     expect(text).toContain("round after round");
@@ -205,7 +205,11 @@ describe("agent tiers", () => {
       local("ollama/qwen3:4b", false),
     ]).join("\n");
     expect(text).toContain("OpenCode is not installed");
-    expect(text).toContain("Strong local models (Local · ollama/qwen3.5:27b via run_local");
-    expect(text).toContain("Weak local models (Local · ollama/qwen3:4b via run_local");
+    expect(text).toContain(
+      'Strong local models (Local · ollama/qwen3.5:27b via route_task preferred_model="ollama", model_name="qwen3.5:27b"',
+    );
+    expect(text).toContain(
+      'Weak local models (Local · ollama/qwen3:4b via route_task preferred_model="ollama", model_name="qwen3:4b"',
+    );
   });
 });

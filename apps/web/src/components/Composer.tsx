@@ -1,4 +1,4 @@
-import type { AgentChoiceData } from "@baton/core";
+import { DelegationOrderResponse } from "@baton/core";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useAgentCatalog } from "../hooks/useAgentCatalog.js";
 import { batonFetch } from "../lib/mcp-app.js";
@@ -14,16 +14,36 @@ export type Conversation = {
   state: "running" | "ready" | "waiting" | "failed";
 };
 export const Conversations = createContext<Conversation[]>([]);
+const NEW_COMPOSER_KEY = "baton.new-composer";
+
+function savedNewComposer(): { delegation: boolean; folders: string[] } {
+  try {
+    if (typeof localStorage === "undefined") return { delegation: false, folders: [] };
+    const value = JSON.parse(localStorage.getItem(NEW_COMPOSER_KEY) ?? "{}");
+    return {
+      delegation: value.delegation === true,
+      folders: Array.isArray(value.folders)
+        ? value.folders.filter((folder: unknown): folder is string => typeof folder === "string")
+        : [],
+    };
+  } catch {
+    return { delegation: false, folders: [] };
+  }
+}
 export function useConversation(id: string) {
   return useContext(Conversations).find((run) => `santaro-orchestrator:${run.id}` === id);
 }
 
 export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id: string): void }) {
-  const [delegation, setDelegation] = useState(false);
-  const [folders, setFolders] = useState<string[]>([]);
+  const [saved] = useState(savedNewComposer);
+  const [delegation, setDelegation] = useState(run ? false : saved.delegation);
+  const [folders, setFolders] = useState<string[]>(run ? [] : saved.folders);
+  const [delegationOrder, setDelegationOrder] = useState<string[]>([]);
   const automatic = !run && delegation;
   const folder = automatic ? (folders.at(-1) ?? "") : "";
   const needsFolder = automatic && !folder;
+  // Changing projects invalidates project-specific paths and verification settings.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: folder is the reset trigger
   useEffect(() => {
     setFiles("");
     setReads("");
@@ -38,13 +58,28 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
   const [effort, setEffort] = useState(run?.effort ?? "medium");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const { catalog, error: agentError, update: updateAgents } = useAgentCatalog();
+  const { catalog, error: agentError } = useAgentCatalog();
   const runChoice = catalog?.available.find(
     (choice) => choice.backend === run?.agent && (choice.model ?? "default") === run?.model,
   );
-  const orchestrator = catalog?.available.find((choice) => choice.id === catalog.orchestrator);
-  const currentChoice = run ? runChoice : orchestrator;
+  const orderedChoice = catalog?.available.find(
+    (choice) => choice.id === delegationOrder[0] && choice.available !== false,
+  );
+  const currentChoice = run ? runChoice : orderedChoice;
   const busy = pending || run?.state === "running";
+  useEffect(() => {
+    if (run) return;
+    localStorage.setItem(NEW_COMPOSER_KEY, JSON.stringify({ delegation, folders }));
+  }, [delegation, folders, run]);
+  useEffect(() => {
+    if (run) return;
+    void batonFetch("/local/delegation-order", { cache: "no-store" })
+      .then(async (response) => {
+        if (response.ok)
+          setDelegationOrder(DelegationOrderResponse.parse(await response.json()).order);
+      })
+      .catch(() => {});
+  }, [run]);
   useEffect(() => {
     if (!run && currentChoice && !currentChoice.efforts.includes(effort)) {
       setEffort(currentChoice.efforts[0] ?? "default");
@@ -93,7 +128,6 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           message: fullMessage,
-          orchestratorOnly: !run && !automatic ? true : undefined,
           project: automatic
             ? {
                 directory: folder,
@@ -114,6 +148,7 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
       setMessage("");
       setAttachedPaths([]);
       setFolders([]);
+      if (!run) localStorage.removeItem(NEW_COMPOSER_KEY);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not reach Baton.");
     } finally {
@@ -127,29 +162,6 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
     : automatic
       ? "Delegate a task"
       : "Message the orchestrator";
-  async function toggleAgent(id: string, checked: boolean) {
-    if (!catalog) return;
-    const selected = checked
-      ? [...new Set([...catalog.selected, id])]
-      : catalog.selected.filter((item) => item !== id);
-    const keep = selected.includes(catalog.orchestrator ?? "") ? catalog.orchestrator : null;
-    const replacement =
-      keep ??
-      catalog.available.find((choice) => choice.canOrchestrate && selected.includes(choice.id))
-        ?.id ??
-      null;
-    try {
-      await updateAgents(selected, replacement);
-    } catch {
-      // The hook keeps the error visible below the controls.
-    }
-  }
-  function changeOrchestrator(id: string) {
-    const next = catalog?.available.find((choice) => choice.id === id);
-    if (!catalog || !next) return;
-    setEffort(next.efforts.includes(effort) ? effort : (next.efforts[0] ?? "default"));
-    void updateAgents(catalog.selected, id).catch(() => {});
-  }
   return (
     <form
       className="delegation"
@@ -228,9 +240,6 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
                 },
               }
             : {})}
-          agentChoices={catalog?.available ?? []}
-          selectedAgents={catalog?.selected ?? []}
-          onToggleAgent={(id, checked) => void toggleAgent(id, checked)}
         />
         {automatic ? (
           <small>
@@ -242,25 +251,7 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
           </small>
         ) : (
           <>
-            <select
-              aria-label="Orchestrator agent"
-              value={orchestrator?.id ?? ""}
-              onChange={(e) => changeOrchestrator(e.target.value)}
-              disabled={
-                !catalog ||
-                catalog.available.filter(
-                  (choice) => choice.canOrchestrate && catalog.selected.includes(choice.id),
-                ).length === 0
-              }
-            >
-              {catalog?.available
-                .filter((choice) => choice.canOrchestrate && catalog.selected.includes(choice.id))
-                .map((choice: AgentChoiceData) => (
-                  <option key={choice.id} value={choice.id}>
-                    {choice.label}
-                  </option>
-                ))}
-            </select>
+            <small>{currentChoice?.label ?? "Set delegation order in Settings"}</small>
             <select
               aria-label="Reasoning effort"
               value={effort}

@@ -167,6 +167,17 @@ describe("Santaro stream parser", () => {
     expect(drafts[3]?.text).toContain("refused");
   });
 
+  it("reads a direct Ollama worker's tool and result records", () => {
+    const drafts = parse("ollama", [
+      { type: "model", name: "qwen3.5:4b" },
+      { type: "tool", action: "read_file", path: "package.json" },
+      { type: "result", result: "Found build and test scripts." },
+    ]);
+    expect(drafts.map((draft) => draft.kind)).toEqual(["tool_call", "reply"]);
+    expect(drafts[0]?.text).toContain("read_file package.json");
+    expect(drafts[1]?.text).toBe("Found build and test scripts.");
+  });
+
   it("reads opencode run --format json parts", () => {
     const drafts = parse("opencode", [
       { type: "step_start", part: { type: "step-start" } },

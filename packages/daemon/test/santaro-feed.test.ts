@@ -140,4 +140,84 @@ describe("Santaro feed", () => {
     });
     expect(events.some((e) => e.sessionId === `santaro:${TASK}` && e.kind === "prompt")).toBe(true);
   });
+
+  it("restores delegated sessions from the saved feed while the router is offline", async () => {
+    const moduleName = "node:sqlite";
+    const { DatabaseSync } = await import(moduleName);
+    dir = await mkdtemp(join(tmpdir(), "santaro-saved-feed-"));
+    const state = join(dir, "state");
+    await mkdir(state);
+    const db = new DatabaseSync(join(state, "state.db"));
+    db.exec(`CREATE TABLE baton_feed_v2 (
+      id INTEGER, task_id TEXT, attempt_id INTEGER, kind TEXT, model TEXT,
+      status TEXT, reason TEXT, exit_code INTEGER, output TEXT, at INTEGER,
+      category TEXT, working_dir TEXT, baton_context TEXT
+    )`);
+    const save = db.prepare(
+      "INSERT INTO baton_feed_v2 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    );
+    for (const item of [
+      row(1, {
+        kind: "task",
+        attempt_id: null,
+        model: null,
+        status: "running",
+        baton_context: JSON.stringify({ title: "Check UI", orchestrator_id: TASK }),
+      }),
+      row(2, { kind: "attempt", model: "ollama", status: "running" }),
+      row(3, { kind: "prompt", model: "ollama", output: hex("Check the UI") }),
+      row(4, { kind: "task", attempt_id: null, model: null, status: "completed" }),
+    ]) {
+      save.run(
+        ...[
+          item.id,
+          item.task_id,
+          item.attempt_id,
+          (item as Record<string, unknown>).kind,
+          item.model,
+          item.status,
+          item.reason,
+          item.exit_code,
+          item.output,
+          item.at,
+          item.category,
+          item.working_dir,
+          item.baton_context,
+        ],
+      );
+    }
+    db.close();
+    writeService({ name: "santaro", info: { stateDir: state } }, dir);
+    const events: BatonEvent[] = [];
+    const stop = watchSantaro(
+      {
+        publish: async (batch) => {
+          events.push(...batch);
+        },
+      },
+      silent,
+      dir,
+    );
+    const deadline = Date.now() + 3000;
+    while (!events.some((e) => e.meta?.status === "completed") && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    await stop();
+    expect(
+      events.some(
+        (e) => e.sessionId === `santaro:${TASK}` && e.agent === "local" && e.kind === "prompt",
+      ),
+    ).toBe(true);
+    expect(
+      events.some((e) => e.sessionId === `santaro:${TASK}` && e.meta?.status === "completed"),
+    ).toBe(true);
+    expect(
+      events.some(
+        (e) =>
+          e.sessionId === `santaro-orchestrator:${TASK}` &&
+          (e.meta?.santaro as { parentSessionId?: string } | undefined)?.parentSessionId ===
+            `santaro-prompt:${TASK}`,
+      ),
+    ).toBe(true);
+  });
 });

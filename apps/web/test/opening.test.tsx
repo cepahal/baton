@@ -15,7 +15,7 @@ describe("opening", () => {
     expect(loading).not.toContain("Skip intro");
     const loaded = renderToStaticMarkup(createElement(Opening, { close, ready: true }));
     expect(loaded).toContain('aria-busy="false"');
-    expect(loaded).toContain("Skip intro");
+    expect(loaded).not.toContain("Skip intro");
     expect(loaded).toContain("data-opening");
   });
 

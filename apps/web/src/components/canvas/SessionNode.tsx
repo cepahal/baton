@@ -123,12 +123,14 @@ export function SessionNode({ data }: NodeProps<SessionNodeType>) {
           <span className={`domain-chip is-${s.santaro.role}`}>
             {s.santaro.role === "orchestrator"
               ? "Orchestrator"
-              : s.santaro.depth && s.santaro.depth > 1
-                ? `Subagent · layer ${s.santaro.depth}`
-                : "Subagent"}
+              : s.santaro.role === "prompt"
+                ? "Prompt"
+                : s.santaro.depth && s.santaro.depth > 1
+                  ? `Subagent · layer ${s.santaro.depth}`
+                  : "Subagent"}
           </span>
         )}
-        {s.santaro?.role !== "orchestrator" && (
+        {s.santaro?.role !== "orchestrator" && s.santaro?.role !== "prompt" && (
           <DomainChip domain={card.domain} onPick={(label) => data.onDomain(s.sessionId, label)} />
         )}
       </div>
@@ -138,6 +140,9 @@ export function SessionNode({ data }: NodeProps<SessionNodeType>) {
             (s.santaro.category ? CATEGORY_LABELS[s.santaro.category] : undefined) ??
             s.projectName}
         </div>
+      )}
+      {s.santaro?.role === "prompt" && (
+        <div className="scard-work">{s.santaro.title ?? s.projectName}</div>
       )}
       {!s.santaro && (
         <div className="scard-branch" title="Branch">

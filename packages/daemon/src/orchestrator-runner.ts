@@ -114,7 +114,9 @@ export function buildLaunchPlan(options: {
       "exec",
       "--json",
       "--sandbox",
-      "workspace-write",
+      // The Windows Codex sandbox blocks child processes started by pnpm/Vite/Vitest.
+      // The desktop project runner needs those processes for build verification.
+      (options.platform ?? process.platform) === "win32" ? "danger-full-access" : "workspace-write",
       "--config",
       'approval_policy="never"',
       "--skip-git-repo-check",

@@ -19,6 +19,7 @@ const Conversation = z.object({
   resumed: z.boolean(),
   cwd: z.string(),
   orchestratorOnly: z.boolean().optional(),
+  promptSession: z.boolean().optional(),
   project: z
     .object({
       directory: z.string(),

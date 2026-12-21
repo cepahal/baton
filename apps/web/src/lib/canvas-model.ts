@@ -193,6 +193,13 @@ export function isSantaro(s: SessionInfo): boolean {
 export function groupKey(s: SessionInfo): string {
   const project = projectKey(s);
   if (!isSantaro(s)) return project;
+  const promptId =
+    s.santaro?.role === "prompt"
+      ? s.sessionId
+      : s.santaro?.parentSessionId?.startsWith("santaro-prompt:")
+        ? s.santaro.parentSessionId
+        : undefined;
+  if (promptId) return `${project}:santaro:conversation:${promptId}`;
   const suffix = s.santaro?.role === "orchestrator" ? "orchestrator" : `model:${s.agent}`;
   return `${project}:santaro:${suffix}`;
 }
@@ -208,7 +215,12 @@ const SANTARO_MODELS = {
 export function groupTitle(s: SessionInfo): { title: string; subtitle: string } {
   const project = projectTitle(s);
   if (!isSantaro(s)) return project;
-  const label = s.santaro?.role === "orchestrator" ? "Orchestrator" : SANTARO_MODELS[s.agent];
+  const label =
+    s.santaro?.role === "prompt"
+      ? "Prompt"
+      : s.santaro?.role === "orchestrator"
+        ? "Orchestrator"
+        : SANTARO_MODELS[s.agent];
   return { title: `${project.title || "Santaro"} · ${label}`, subtitle: project.subtitle };
 }
 
@@ -226,7 +238,10 @@ export function personalLayout(sessions: readonly SessionInfo[]): CanvasPosition
   const nextY = [135, 75, 155];
   const widths = [CARD_W, CARD_W, CARD_W];
   const ordered = [...groups].sort(([left, a], [right, b]) => {
-    const isParent = (cards: readonly SessionInfo[]) => cards[0]?.santaro?.role === "orchestrator";
+    const isParent = (cards: readonly SessionInfo[]) =>
+      cards.some(
+        (card) => card.santaro?.role === "prompt" || card.santaro?.role === "orchestrator",
+      );
     return Number(isParent(b)) - Number(isParent(a)) || left.localeCompare(right);
   });
   const clusters = ordered.map(([, cards], index) => ({
@@ -234,7 +249,8 @@ export function personalLayout(sessions: readonly SessionInfo[]): CanvasPosition
     column: columns[index % columns.length] ?? 1,
   }));
   for (const { cards, column } of clusters) {
-    if (cards.length > 1) widths[column] = CARD_W * 2 + 72;
+    if (cards.length > 1 && !cards.some((card) => card.santaro?.role === "prompt"))
+      widths[column] = CARD_W * 2 + 72;
   }
   const nextX = [
     72,
@@ -243,6 +259,19 @@ export function personalLayout(sessions: readonly SessionInfo[]): CanvasPosition
   ];
   for (const { cards, column } of clusters) {
     const top = nextY[column] ?? 85;
+    if (cards.some((card) => card.santaro?.role === "prompt")) {
+      cards.sort(
+        (a, b) => Number(b.santaro?.role === "prompt") - Number(a.santaro?.role === "prompt"),
+      );
+      for (const [index, session] of cards.entries()) {
+        positions[cardKey(session.sessionId)] = {
+          x: nextX[column] ?? 72,
+          y: top + index * (CARD_H + 72),
+        };
+      }
+      nextY[column] = top + cards.length * (CARD_H + 72) + 76;
+      continue;
+    }
     cards.sort((a, b) => a.sessionId.localeCompare(b.sessionId));
     for (const [index, session] of cards.entries()) {
       const jitter = [...session.sessionId].reduce((sum, char) => sum + char.charCodeAt(0), 0) % 30;

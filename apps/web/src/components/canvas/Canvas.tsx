@@ -271,7 +271,7 @@ function CanvasFlow(props: Props) {
         proOptions={{ hideAttribution: true }}
       >
         <Background variant={BackgroundVariant.Lines} gap={24} lineWidth={0.5} color="#3a302f" />
-        <Controls showInteractive={false} />
+        <Controls showInteractive={false} showZoom={false} />
       </ReactFlow>
       {onNoteCreate && (
         <NotePad

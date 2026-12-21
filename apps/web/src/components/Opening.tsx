@@ -28,6 +28,20 @@ export function Opening({ close, ready = true }: { close(): void; ready?: boolea
     window.addEventListener("message", finished);
     return () => window.removeEventListener("message", finished);
   }, []);
+  const skip = () => close();
+  useEffect(() => {
+    window.addEventListener("keydown", skip);
+    window.addEventListener("click", skip);
+    const document = frame.current?.contentDocument;
+    document?.addEventListener("keydown", skip);
+    document?.addEventListener("click", skip);
+    return () => {
+      window.removeEventListener("keydown", skip);
+      window.removeEventListener("click", skip);
+      document?.removeEventListener("keydown", skip);
+      document?.removeEventListener("click", skip);
+    };
+  });
   const announce = () => {
     if (ready) frame.current?.contentWindow?.postMessage("baton:loaded", location.origin);
   };
@@ -41,12 +55,17 @@ export function Opening({ close, ready = true }: { close(): void; ready?: boolea
         if (e.target === e.currentTarget) close();
       }}
     >
-      <iframe title="Santaro ASCII tree" ref={frame} srcDoc={intro} onLoad={announce} />
-      {ready && (
-        <button type="button" onClick={close}>
-          Skip intro ↗
-        </button>
-      )}
+      <iframe
+        title="Santaro ASCII tree"
+        ref={frame}
+        srcDoc={intro}
+        onLoad={() => {
+          announce();
+          const document = frame.current?.contentDocument;
+          document?.addEventListener("keydown", skip);
+          document?.addEventListener("click", skip);
+        }}
+      />
     </section>
   );
 }

@@ -1,7 +1,6 @@
 import { type CanvasPoint, CanvasPositions, type DomainLabel, type MeResponse } from "@baton/core";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
-import { AgentSelectionButton } from "./components/AgentSelection.js";
 import { Composer, type Conversation, Conversations } from "./components/Composer.js";
 import { Canvas } from "./components/canvas/Canvas.js";
 import { NotePreview } from "./components/canvas/NotePreview.js";
@@ -159,13 +158,6 @@ export function App({ me }: { me: MeResponse | undefined }) {
     setOpenId(undefined);
     setCanvasRun(id);
   };
-  const toggleSelectedAgent = (id: string, checked: boolean) => {
-    if (!agentSettings.catalog) return;
-    const selected = checked
-      ? [...new Set([...agentSettings.catalog.selected, id])]
-      : agentSettings.catalog.selected.filter((agent) => agent !== id);
-    void agentSettings.update(selected).catch(() => {});
-  };
   const runFilter = delegation ? canvasRun : "all";
   const selectedRun = delegation?.runs.find((run) => run.id === canvasRun);
   const personalSessions = useMemo(
@@ -177,6 +169,7 @@ export function App({ me }: { me: MeResponse | undefined }) {
             session.santaro?.title?.startsWith("Remote ·") === true ||
             (isSantaro(session) &&
               (runFilter === "all" ||
+                session.sessionId === `santaro-prompt:${runFilter}` ||
                 session.sessionId === `santaro-orchestrator:${runFilter}` ||
                 session.santaro?.parentSessionId === `santaro-orchestrator:${runFilter}`))),
       ),
@@ -689,13 +682,6 @@ export function App({ me }: { me: MeResponse | undefined }) {
                 onNotePreview={setPreviewId}
                 {...(personal ? { emptyMessage: "" } : {})}
               />
-              {personal && embedded && (
-                <AgentSelectionButton
-                  catalog={agentSettings.catalog ?? snapshot?.agentCatalog}
-                  {...(agentSettings.error ? { error: agentSettings.error } : {})}
-                  onToggle={toggleSelectedAgent}
-                />
-              )}
             </div>
             {!embedded &&
               personal &&

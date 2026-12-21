@@ -78,30 +78,54 @@ export class LocalSessions implements EventSink {
     const sessions = this.#catalog.sessions();
     const present = new Set(sessions.map((s) => s.sessionId));
     for (const { run, events } of this.conversations.records.values()) {
-      const id = `santaro-orchestrator:${run.id}`;
-      if (present.has(id)) continue;
-      const latest = events.at(-1);
-      if (!latest) continue;
-      sessions.push(
-        this.#catalog.session(id) ?? {
-          sessionId: id,
-          agent: latest.agent,
-          projectPath: run.cwd,
-          projectName: run.title,
-          lastActivity: latest.ts,
-          events: events.length,
-          santaro: { role: "orchestrator", title: run.title },
-        },
-      );
+      const ids = run.promptSession
+        ? [`santaro-prompt:${run.id}`, `santaro-orchestrator:${run.id}`]
+        : [`santaro-orchestrator:${run.id}`];
+      for (const id of ids) {
+        const matching = events.filter((event) => event.sessionId === id);
+        const latest = matching.at(-1);
+        if (!latest) continue;
+        const saved = this.#catalog.session(id);
+        const santaro = id.startsWith("santaro-prompt:")
+          ? { role: "prompt" as const, title: run.title }
+          : {
+              role: "orchestrator" as const,
+              title: run.title,
+              ...(run.promptSession ? { parentSessionId: `santaro-prompt:${run.id}` } : {}),
+            };
+        if (present.has(id)) {
+          const index = sessions.findIndex((session) => session.sessionId === id);
+          if (index >= 0 && saved) sessions[index] = { ...saved, santaro };
+        } else {
+          sessions.push(
+            saved ?? {
+              sessionId: id,
+              agent: latest.agent,
+              projectPath: run.cwd,
+              projectName: run.title,
+              lastActivity: latest.ts,
+              events: matching.length,
+              santaro,
+            },
+          );
+        }
+      }
     }
     return sessions;
   }
 
   history(id: string): BatonEvent[] {
     const live = this.#catalog.sessionEvents(id);
-    const archived = this.conversations.records.get(id.replace(/^santaro-orchestrator:/, ""));
-    if (!id.startsWith("santaro-orchestrator:") || !archived) return live;
-    const combined = new Map([...archived.events, ...live].map((event) => [event.id, event]));
+    const archived = this.conversations.records.get(
+      id.replace(/^santaro-(?:prompt|orchestrator):/, ""),
+    );
+    if (!/^santaro-(?:prompt|orchestrator):/.test(id) || !archived) return live;
+    const combined = new Map(
+      [...archived.events.filter((event) => event.sessionId === id), ...live].map((event) => [
+        event.id,
+        event,
+      ]),
+    );
     return [...combined.values()].sort((a, b) => a.ts.localeCompare(b.ts));
   }
 

@@ -2,8 +2,8 @@ import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { basename, dirname, extname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
-import { dirname, extname, join, isAbsolute, basename } from "node:path";
 import type { BatonEvent } from "@baton/core";
 import {
   type AgentChoiceData,
@@ -178,7 +178,7 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
     store.directory ? `${store.directory.replace(/\.conversations$/, "")}.vault.json` : undefined,
   );
 
-  function record(run: Run, kind: BatonEvent["kind"], text: string) {
+  function record(run: Run, kind: BatonEvent["kind"], text: string, child = kind === "reply") {
     const agent: BatonEvent["agent"] =
       run.agent === "codex"
         ? "codex"
@@ -191,7 +191,8 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
               : "claude-code";
     const event: BatonEvent = {
       id: randomUUID(),
-      sessionId: `santaro-orchestrator:${run.id}`,
+      sessionId:
+        run.promptSession && !child ? `santaro-prompt:${run.id}` : `santaro-orchestrator:${run.id}`,
       agent,
       projectPath: run.cwd,
       seq: Date.now(),
@@ -199,7 +200,15 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
       kind,
       text,
       meta: {
-        santaro: { role: "orchestrator", title: run.title },
+        santaro: run.promptSession
+          ? child
+            ? {
+                role: "orchestrator",
+                title: run.title,
+                parentSessionId: `santaro-prompt:${run.id}`,
+              }
+            : { role: "prompt", title: run.title }
+          : { role: "orchestrator", title: run.title },
         santaroKind: "task",
         model: run.model,
         status: run.state,
@@ -334,7 +343,10 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
           availableAgents: selectedChoices,
           order: delegationOrder(),
           network: networkServer() !== undefined,
-        });
+        }) +
+        (run.project
+          ? `\nProject: ${run.project.directory}. ${run.project.files ? `Edit only: ${run.project.files}.` : ""} ${run.project.reads ? `Read-only paths: ${run.project.reads}.` : ""} ${run.project.test ? `Run python ${run.project.test} to verify.` : ""}`
+          : "");
     const fileBase = join(tmpdir(), `baton-${run.id}-${randomUUID()}`);
     const plan = buildLaunchPlan({
       run,
@@ -478,16 +490,23 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
       run = store.records.get(session)?.run;
       if (!run) return reply.code(404).send({ error: "This conversation is no longer active." });
     } else if (project) {
+      const first = delegationOrder()[0];
+      const choice = available.find((candidate) => candidate.id === first && candidate.available);
+      if (!choice?.canOrchestrate || !selected.includes(choice.id))
+        return reply
+          .code(400)
+          .send({ error: "Choose an available first model in Settings → Delegation order." });
       run = {
         id: randomUUID(),
         cwd: project.directory,
         title: message.slice(0, 80),
-        agent: "opencode",
-        model: "Santaro",
-        effort: "default",
+        agent: choice.backend,
+        model: choice.model ?? "default",
+        effort: choice.efforts.includes(effort) ? effort : (choice.efforts[0] ?? "default"),
         selectedAgents: selected,
         state: "ready",
         resumed: false,
+        promptSession: true,
         project,
       };
     } else {
@@ -514,6 +533,7 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
         selectedAgents: selected,
         state: "ready",
         resumed: false,
+        promptSession: true,
       };
     }
     if (!run.orchestratorOnly && !santaroServer())
@@ -527,8 +547,12 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
       return reply.code(409).send({ error: "The orchestrator is still working." });
     const next: Run = { ...run, state: "running" };
     record(next, "prompt", message);
+    if (next.promptSession) {
+      record(next, "system", `Running ${next.model}`);
+      record(next, "system", `Starting ${next.model} session`, true);
+    }
     const job = (
-      next.project
+      next.project && next.model === "Santaro"
         ? projectTurn(next, message, Project.parse(next.project))
         : execute(next, message)
     ).catch((error) => {
@@ -558,41 +582,47 @@ export function orchestratorInstructions(
     available,
     agents.orchestrator?.id,
   );
-  const agentRoster = [...ordered, ...available.filter((choice) => !ordered.includes(choice))].map(
-    (choice) => {
-      const preferredModel = {
-        "claude-code": "claude",
-        codex: "codex",
-        cursor: "cursor",
-        amp: "amp",
-        opencode: "opencode",
-        antigravity: "agy",
-      }[choice.backend];
-      const native = choice.local && choice.model?.startsWith("ollama/");
-      const model = native ? choice.model?.slice(7) : choice.model;
-      return `- ${choice.label} (preferred_model="${native ? "ollama" : preferredModel}"${model ? `, model_name="${model}"` : ""}; effort: ${choice.efforts.join(", ")})${choice.local ? " [local]" : ""} [${agentTier(choice)}]`;
-    },
-  );
+  const agentRoster = ordered.slice(0, 1).map((choice) => {
+    const preferredModel = {
+      "claude-code": "claude",
+      codex: "codex",
+      cursor: "cursor",
+      amp: "amp",
+      opencode: "opencode",
+      antigravity: "agy",
+    }[choice.backend];
+    const native = choice.local && choice.model?.startsWith("ollama/");
+    const model = native ? choice.model?.slice(7) : choice.model;
+    return `- ${choice.label} (preferred_model="${native ? "ollama" : preferredModel}"${model ? `, model_name="${model}"` : ""}; effort: ${choice.efforts.join(", ")})${choice.local ? " [local]" : ""} [${agentTier(choice)}]`;
+  });
   const roster = [
     `Current orchestrator: ${agents.orchestrator?.label ?? "the host chat agent"}.`,
-    "Only the following selected and installed agents are available for delegation:",
+    "Only the following agent is in your immediately following delegation layer:",
     ...(agentRoster.length ? agentRoster : ["- No delegated coding agents are selected."]),
-    "Screen workers by task fit, expected quality, and latency. Do not favor the current orchestrator or its provider. Among suitable workers, use the configured delegation order first, then consider the rest of the roster.",
-    "When the user asks for a recommendation, suggest the best selected agent and give a short reason. For autonomous work, include the selected worker and reason in progress updates without pausing for approval.",
-    ...localFanOut(available),
-    ...(agents.network ? NETWORK_ORDERS : []),
-    "Include this selected roster in the task prompt whenever you route to the lightweight local router so it knows its available agents. If a local model handles a differential equation or large arithmetic result, check it by exact substitution/differentiation and arbitrary-precision integer arithmetic. If a check fails or the local model is uncertain, reload it by starting a fresh run_local task with the exact check; if it still fails, route the work to another selected agent.",
+    "Use the next-layer agent for suitable bounded tasks. Include its identity and the remaining layer order in each task prompt. Do not route to an agent outside the immediate next layer.",
   ].join("\n");
+  const nextWorkerTarget = ordered[1];
+  const nestedRoute = nextWorkerTarget?.local
+    ? nextWorkerTarget.model?.startsWith("ollama/")
+      ? `--model ollama --model-name ${nextWorkerTarget.model.slice(7)}`
+      : `--model opencode --model-name ${nextWorkerTarget.model ?? ""}`
+    : undefined;
   return [
     "Act as the user's Santaro orchestrator and work autonomously until the request is done.",
     roster,
     `Use ${run.cwd} as the default working_dir. Set baton.orchestrator_id to ${run.id} on every route_task and run_local, and give each a short baton.title.`,
     "Parallel work: start independent tasks with async_mode=true. In `files`, list the paths each task will edit, in `reads` the paths it relies on, and in `intents` paths it may touch later. Santaro leases these claims: disjoint tasks share the folder, and overlapping writers in a git repository run at the same time in isolated worktrees that merge back when they finish (outside git they run one after another). Check list_claims to split work so it rarely overlaps. Set read_only for research or review. Put an earlier task's ID in baton.depends_on when a task builds on it.",
     "Conflicts: a task whose isolated changes no longer apply ends with status `conflict` and keeps its patch. Settle it with integrate_task: retry once the other work is in, three_way to merge with conflict markers and then route a task to resolve them, or discard and re-route.",
-    `Delegation layers (up to three worker layers): ${["Orchestrator", ...ordered.map((choice) => choice.label), "Local"].join(" -> ")}. For nested work, prefer the configured middle workers in sequence. Include this order and the selected roster in each routed task so the worker knows which layer comes next. Skip unavailable, unsuitable, or already-used workers. The final local worker works alone. Route small, well-specified edits straight to a suitable low-cost selected worker.`,
+    `Delegation layers: ${[agents.orchestrator?.label ?? "Orchestrator", ...ordered.map((choice) => choice.label)].join(" -> ")}. Each session may delegate only to agents in the immediately following configured layer, never to itself or another layer. Pass this rule, the remaining layer order, and the selected roster into each routed task. A worker at the last layer works alone. If the next layer is unavailable, report that and continue the work yourself.`,
+    ...(nestedRoute
+      ? [
+          `When routing to ${ordered[0]?.label ?? "the next worker"}, include this exact instruction in its task prompt: Your only delegation target is ${nextWorkerTarget?.label}; use Santaro delegate with ${nestedRoute} for every child task. Do not use Santaro's default local model.`,
+        ]
+      : []),
+    `For a task with independent parts, such as several UI fixes, split it and delegate at least one bounded part to the next layer when available. A session can start as many next-layer tasks as useful, but run no more than ${MAX_LARGE_LOCAL} local-model tasks at once. Wait for delegated work and integrate the results before finishing.`,
     "Waiting: call wait_for_tasks with the IDs you started and call it again until every task has finished. Never stop to ask whether to keep waiting. Your Santaro server stops when your reply ends, killing unfinished tasks, so never end a reply while tasks you started are running unless you cancel them first.",
     "Monitoring: wait_for_tasks returns early on new errors or a stall, with a local model's progress note. Cancel a task with cancel_task when it is stuck or going the wrong way, then re-route the remaining work.",
-    "Quota: when route_task returns confirmation_required and offers spillover backends, re-route at once to the next suitable configured worker if offered, or set preferred_model to the first spillover in the selected roster. Ask the user only before force_override=true.",
+    "Quota: if the next-layer agent is unavailable or at quota, do that bounded task yourself. Ask the user only before force_override=true.",
     "Verification: after code changes, run the project's checks with run_local (for this repo, `pnpm check`), passing the finished task IDs in baton.depends_on. If checks fail, route a fix and verify again.",
     "Reading results: digests carry each worker's trimmed final answer. Use get_task_status with verbose=true only when a digest is not enough.",
     vaultInstructions(reference),
@@ -601,11 +631,6 @@ export function orchestratorInstructions(
     .filter(Boolean)
     .join("\n");
 }
-
-/** Orders for the baton_network tools: other machines' agents and local models. */
-const NETWORK_ORDERS = [
-  "Other machines: the baton_network tools reach agents and local models on paired machines. Call network_workers once to see them (each model is tagged strong or weak). Send well-defined tasks there with network_route_task when this machine's workers are busy or a remote model fits better; working_directory is the repository folder name in the shared workspace. Collect results with network_wait, calling it again until all_finished is true. Each finished remote task lands on branch baton/remote-<task> on the admin machine: merge it into the working tree with run_local (`git merge --no-edit baton/remote-<task>`) before building on it.",
-];
 
 /** Santaro is always attached; Keegan when a graph exists; the network when the tab is on. */
 function extraServers(reference: Reference) {

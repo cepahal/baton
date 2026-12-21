@@ -148,6 +148,26 @@ describe("flowBetween", () => {
 });
 
 describe("Santaro session graph", () => {
+  it("places the spawned orchestrator below its prompt with an orange parent link", () => {
+    const prompt = session("santaro-prompt:root", { santaro: { role: "prompt", title: "Fix UI" } });
+    const agent = session("santaro-orchestrator:root", {
+      agent: "codex",
+      santaro: { role: "orchestrator", parentSessionId: prompt.sessionId, title: "Fix UI" },
+    });
+    const layout = personalLayout([agent, prompt]);
+    expect(layout[`session:${agent.sessionId}`]?.x).toBe(layout[`session:${prompt.sessionId}`]?.x);
+    expect(layout[`session:${agent.sessionId}`]?.y).toBe(
+      (layout[`session:${prompt.sessionId}`]?.y ?? 0) + CARD_H + 72,
+    );
+    const graph = buildCanvas([agent, prompt], layout, { personal: true });
+    const link = graph.links.find(
+      (item) =>
+        item.source === `session:${prompt.sessionId}` &&
+        item.target === `session:${agent.sessionId}`,
+    );
+    expect(link).toBeDefined();
+    expect(link && toEdge(link).style?.stroke).toBe("#ff7900");
+  });
   const orchestrator = session("santaro-orchestrator:root", {
     santaro: { role: "orchestrator" },
   });

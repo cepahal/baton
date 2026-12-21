@@ -7,6 +7,63 @@ import { createServer } from "../src/server.js";
 import { silent } from "./helpers.js";
 
 describe("local session publication", () => {
+  it("restores separate prompt and orchestrator cards and histories", async () => {
+    const hub = new Hub({
+      log: new MemoryEventLog({ maxBytes: 1024 * 1024 }),
+      activeWindowMs: 100_000,
+      logger: silent,
+    });
+    const catalog = new LocalSessions(silent, hub);
+    const runId = "00000000-0000-4000-8000-000000000009";
+    const run = {
+      id: runId,
+      title: "Fix UI",
+      cwd: "/work/app",
+      agent: "codex" as const,
+      model: "gpt-5.6-luna",
+      effort: "medium",
+      selectedAgents: [],
+      state: "running" as const,
+      resumed: false,
+      promptSession: true,
+    };
+    const event = (sessionId: string, kind: BatonEvent["kind"], text: string): BatonEvent => ({
+      id: `${sessionId}:${kind}`,
+      sessionId,
+      agent: "codex",
+      projectPath: run.cwd,
+      ts: new Date().toISOString(),
+      seq: kind === "prompt" ? 1 : 2,
+      kind,
+      text,
+      meta: {},
+    });
+    const promptId = `santaro-prompt:${runId}`;
+    const agentId = `santaro-orchestrator:${runId}`;
+    catalog.conversations.record(run, event(promptId, "prompt", "Fix UI"));
+    catalog.conversations.record(run, event(agentId, "system", "Starting Luna"));
+    try {
+      await catalog.publish([
+        {
+          ...event(agentId, "system", "Worker completed"),
+          id: "worker-status",
+          meta: {
+            santaro: { role: "orchestrator", title: "Orchestrator" },
+          },
+        },
+      ]);
+      expect(catalog.list().map((item) => item.sessionId)).toEqual(
+        expect.arrayContaining([promptId, agentId]),
+      );
+      expect(catalog.history(promptId).map((item) => item.text)).toEqual(["Fix UI"]);
+      expect(catalog.history(agentId).map((item) => item.text)).toContain("Starting Luna");
+      expect(
+        catalog.list().find((item) => item.sessionId === agentId)?.santaro?.parentSessionId,
+      ).toBe(promptId);
+    } finally {
+      await catalog.close();
+    }
+  });
   it("keeps Santaro history private until a direct loopback viewer publishes it", async () => {
     const hub = new Hub({
       log: new MemoryEventLog({ maxBytes: 1024 * 1024 }),
