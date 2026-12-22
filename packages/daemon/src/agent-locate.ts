@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
-import { readdirSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
+import { codexStoreRoots } from "./codex-store.js";
 
 export type DesktopAppBackend = "claude-code" | "codex" | "cursor";
 
@@ -9,13 +10,16 @@ export type FsProbe = {
   isFile(path: string): boolean;
   isDirectory(path: string): boolean;
   readDir(path: string): string[];
+  codexStoreRoots?(env: NodeJS.ProcessEnv): string[];
+  readText?(path: string): string | undefined;
+  linkTarget?(path: string): string;
+  modifiedAt?(path: string): number;
 };
 
 export type AgentLocateResult = {
-  /** Map of canonical CLI name to resolved absolute file path. */
   commands: Record<string, string>;
-  /** Backends whose desktop app/IDE was found without a usable CLI. */
   desktopApps: DesktopAppBackend[];
+  codexProblem?: string;
 };
 
 export const CLI_COMMANDS = [
@@ -51,6 +55,28 @@ export const defaultFsProbe: FsProbe = {
       return [];
     }
   },
+  codexStoreRoots,
+  modifiedAt(path: string): number {
+    try {
+      return statSync(path).mtimeMs;
+    } catch {
+      return 0;
+    }
+  },
+  readText(path: string): string | undefined {
+    try {
+      return readFileSync(path, "utf8");
+    } catch {
+      return undefined;
+    }
+  },
+  linkTarget(path: string): string {
+    try {
+      return lstatSync(path).isSymbolicLink() ? realpathSync(path) : path;
+    } catch {
+      return path;
+    }
+  },
 };
 
 const WINDOWS_EXT_PRIORITY = [".exe", ".com", ".cmd", ".bat", ".ps1"];
@@ -58,6 +84,63 @@ const CODEX_IGNORED_ALIASES = new Set([
   "codex-chrome-native-host.exe",
   "codex-core-command-runner.exe",
 ]);
+const CODE_MODE_HOST = "codex-code-mode-host.exe";
+const COMMAND_RUNNER = "codex-command-runner.exe";
+const BARE_COPY = 2;
+
+function isStoreAlias(binary: string): boolean {
+  return win32.basename(win32.dirname(binary)).toLowerCase() === "windowsapps";
+}
+
+function launchTarget(binary: string, fs: FsProbe): string {
+  if (win32.basename(binary).toLowerCase() !== "codex.exe" || isStoreAlias(binary)) return binary;
+  const shim = fs.readText?.(binary.replace(/\.exe$/i, ".shim"));
+  const pointed = /^\s*path\s*=\s*"?([^"\r\n]+?)"?\s*$/m.exec(shim ?? "")?.[1];
+  return fs.linkTarget?.(pointed ?? binary) ?? pointed ?? binary;
+}
+
+function missingCodexHelpers(binary: string, fs: FsProbe): string[] {
+  if (win32.basename(binary).toLowerCase() !== "codex.exe") return [];
+  if (isStoreAlias(binary)) return [];
+  const dir = win32.dirname(binary);
+  const real = fs.linkTarget?.(dir) ?? dir;
+  const runnerFolders = [
+    dir,
+    win32.join(dir, "codex-resources"),
+    win32.join(real, "..", "codex-resources"),
+  ];
+  const missing: string[] = [];
+  if (!fs.isFile(win32.join(dir, CODE_MODE_HOST))) missing.push(CODE_MODE_HOST);
+  if (!runnerFolders.some((folder) => fs.isFile(win32.join(folder, COMMAND_RUNNER))))
+    missing.push(COMMAND_RUNNER);
+  return missing;
+}
+
+function windowsCodexDirs(
+  env: NodeJS.ProcessEnv,
+  home: string,
+  localAppData: string,
+  fs: FsProbe,
+): string[] {
+  const codexHome = env.CODEX_HOME || win32.join(home, ".codex");
+  const desktopBins = win32.join(localAppData, "OpenAI", "Codex", "bin");
+  const modified = (path: string) => fs.modifiedAt?.(path) ?? 0;
+  const standalone = win32.join(codexHome, "packages", "standalone", "current");
+  return [
+    ...(fs.codexStoreRoots?.(env) ?? []).map((root) => win32.join(root, "app", "resources")),
+    ...(env.CODEX_INSTALL_DIR ? [env.CODEX_INSTALL_DIR] : []),
+    win32.join(localAppData, "Programs", "OpenAI", "Codex", "bin"),
+    win32.join(standalone, "bin"),
+    standalone,
+    ...fs
+      .readDir(desktopBins)
+      .map((entry) => win32.join(desktopBins, entry))
+      .sort((a, b) => modified(b) - modified(a) || b.localeCompare(a)),
+    win32.join(localAppData, "Microsoft", "WindowsApps"),
+    win32.join(codexHome, ".sandbox-bin"),
+    win32.join(codexHome, "plugins", ".plugin-appserver"),
+  ];
+}
 
 function pathOps(platform: NodeJS.Platform) {
   return platform === "win32" ? win32 : posix;
@@ -135,10 +218,6 @@ function defaultRunLoginShell(shell: string): Promise<string> {
   });
 }
 
-/**
- * Resolves the user's login-shell PATH once asynchronously on macOS/Linux so
- * GUI-launched daemons inherit Homebrew, nvm, npm, bun, and ~/.local/bin.
- */
 export function resolveLoginShellPath(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
@@ -185,8 +264,7 @@ export function candidateDirectories(
       p.join(appData, "npm"),
       p.join(localAppData, "cursor-agent"),
       p.join(localAppData, "agy", "bin"),
-      p.join(localAppData, "Microsoft", "WindowsApps"),
-      p.join(home, ".codex", ".sandbox-bin"),
+      ...windowsCodexDirs(env, home, localAppData, fs),
       p.join(home, ".codex", "bin"),
       p.join(home, ".codex"),
       p.join(home, ".cursor", "bin"),
@@ -224,7 +302,6 @@ export function candidateDirectories(
     return uniqueDirs(dirs, platform);
   }
 
-  // Linux (and other POSIX fallbacks)
   dirs.push(
     p.join(home, ".local", "bin"),
     "/usr/local/bin",
@@ -256,6 +333,7 @@ function findInDirectory(
   platform: NodeJS.Platform,
   winExts: readonly string[],
   fs: FsProbe,
+  maxMissing: number,
 ): string | undefined {
   const p = pathOps(platform);
   if (platform !== "win32") {
@@ -263,13 +341,19 @@ function findInDirectory(
     return fs.isFile(candidate) ? candidate : undefined;
   }
 
+  const usable = (candidate: string): string | undefined => {
+    if (!fs.isFile(candidate)) return undefined;
+    if (command !== "codex") return candidate;
+    const target = launchTarget(candidate, fs);
+    return missingCodexHelpers(target, fs).length <= maxMissing ? target : undefined;
+  };
   const entries = fs.readDir(directory);
   if (entries.length === 0) {
-    // Fallback when readDir returns empty (e.g. non-listable dir or minimal probe).
     for (const ext of winExts) {
       for (const variant of [ext, ext.toUpperCase()]) {
         const candidate = p.join(directory, command + variant);
-        if (fs.isFile(candidate)) return candidate;
+        const found = usable(candidate);
+        if (found) return found;
       }
     }
     return undefined;
@@ -282,7 +366,8 @@ function findInDirectory(
     const actual = byLower.get(lowerCmd + ext);
     if (actual) {
       const candidate = p.join(directory, actual);
-      if (fs.isFile(candidate)) return candidate;
+      const found = usable(candidate);
+      if (found) return found;
     }
   }
   return undefined;
@@ -319,9 +404,12 @@ export function resolveCommandPath(
 ): string | undefined {
   const searchDirs = dirs ?? candidateDirectories(env, platform, fs);
   const winExts = platform === "win32" ? orderedWindowsExtensions(env) : [];
-  for (const directory of searchDirs) {
-    const found = findInDirectory(directory, command, platform, winExts, fs);
-    if (found) return found;
+  const tolerated = command === "codex" ? [0, BARE_COPY - 1] : [0];
+  for (const maxMissing of tolerated) {
+    for (const directory of searchDirs) {
+      const found = findInDirectory(directory, command, platform, winExts, fs, maxMissing);
+      if (found) return found;
+    }
   }
   if (!dirs && platform === "win32" && command === "codex") {
     return findWindowsCodexAlias(env, userHome(env, platform), fs);
@@ -410,8 +498,16 @@ export function locateAgentCommands(
   const dirs = candidateDirectories(env, platform, fs);
   const commands: Record<string, string> = {};
 
+  let codexProblem: string | undefined;
+
   for (const name of CLI_COMMANDS) {
     const override = overrides[name];
+    if (override && name === "codex" && platform === "win32") {
+      const chosen = codexOverride(override, env, fs, dirs);
+      if (chosen.binary) commands.codex = chosen.binary;
+      codexProblem = chosen.problem;
+      continue;
+    }
     if (override) {
       if (fs.isFile(override)) {
         commands[name] = override;
@@ -431,8 +527,39 @@ export function locateAgentCommands(
     if (resolved) commands[name] = resolved;
   }
 
+  if (platform === "win32" && !commands.codex) codexProblem ??= describeBareCodex(dirs, fs);
+
   return {
     commands,
     desktopApps: detectDesktopApps(commands, env, platform, fs),
+    ...(codexProblem ? { codexProblem } : {}),
   };
+}
+
+function codexOverride(
+  override: string,
+  env: NodeJS.ProcessEnv,
+  fs: FsProbe,
+  dirs: readonly string[],
+): { binary?: string; problem?: string } {
+  const file = fs.isFile(override)
+    ? launchTarget(override, fs)
+    : resolveCommandPath(override, env, "win32", fs, dirs);
+  if (!file) return { problem: `BATON_CODEX_BINARY does not exist: ${override}` };
+  const missing = missingCodexHelpers(file, fs);
+  if (missing.length < BARE_COPY) return { binary: file };
+  return {
+    problem: `BATON_CODEX_BINARY cannot run tools: ${missing.join(" and ")} not beside ${file}.`,
+  };
+}
+
+function describeBareCodex(dirs: readonly string[], fs: FsProbe): string | undefined {
+  for (const dir of dirs) {
+    const binary = win32.join(dir, "codex.exe");
+    if (!fs.isFile(binary)) continue;
+    const missing = missingCodexHelpers(binary, fs);
+    if (missing.length < BARE_COPY) continue;
+    return `Codex cannot run tools: ${missing.join(" and ")} not beside ${binary}. Update the Codex app or set BATON_CODEX_BINARY.`;
+  }
+  return undefined;
 }

@@ -3,11 +3,6 @@ import { useCallback, useEffect, useState } from "react";
 import { batonFetch } from "../lib/mcp-app.js";
 import { hasDesktopBridge, postPickRequest, subscribePicked } from "../lib/picker.js";
 
-/**
- * Corner indicator for the Obsidian reference vault the orchestrator searches
- * (through Keegan's graph) before spending tokens on code. Offers a folder
- * picker when none is connected.
- */
 export function VaultBadge() {
   const [status, setStatus] = useState<LocalVaultStatus>();
   const [error, setError] = useState<string>();
@@ -21,9 +16,7 @@ export function VaultBadge() {
       if (!response.ok) return;
       const parsed = LocalVaultStatus.safeParse(await response.json());
       if (parsed.success) setStatus(parsed.data);
-    } catch {
-      /* The daemon may still be starting. */
-    }
+    } catch {}
   }, []);
 
   useEffect(() => {

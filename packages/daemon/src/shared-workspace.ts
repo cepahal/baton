@@ -12,7 +12,6 @@ export function sharedWorkspaceId(root: string, configured?: string): string {
   return createHash("sha256").update(realpathSync(root)).digest("hex").slice(0, 32);
 }
 
-/** Resolves a workspace-relative file and rejects traversal and escaping symlinks. */
 export function resolveSharedPath(root: string, relativePath: string): string {
   if (!isAbsolute(root) || !relativePath || relativePath.includes("\0")) {
     throw new Error("Choose an absolute shared workspace and a nonempty relative path.");
@@ -40,7 +39,6 @@ export function resolveSharedPath(root: string, relativePath: string): string {
   return candidate;
 }
 
-/** Confirms that the configured root is mounted, writable, and supports atomic rename. */
 export function verifySharedWorkspace(root: string): { root: string; checkedAt: string } {
   if (!isAbsolute(root)) throw new Error("The shared workspace root must be an absolute path.");
   const canonical = realpathSync(root);

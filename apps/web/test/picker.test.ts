@@ -58,7 +58,6 @@ describe("picker schemas", () => {
 
   it("parses JSON string and object picked messages", () => {
     const raw = JSON.stringify({ type: "picked", kind: "files", paths: ["foo.ts"] });
-    // Older desktop builds send no purpose: their answers belong to the attach button.
     expect(parsePickedMessage(raw)).toEqual({
       type: "picked",
       kind: "files",

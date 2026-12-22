@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loopbackEndpoint, readService, writeService } from "../src/agentlink.js";
 import { registerBaton, resolveDesktopLauncher } from "../src/baton-service.js";
-import { santaroServer } from "../src/delegation.js";
+import { santaroServer } from "../src/santaro-server.js";
 
 const home = () => mkdtempSync(join(tmpdir(), "baton-agentlink-"));
 

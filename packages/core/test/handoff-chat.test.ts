@@ -79,7 +79,6 @@ describe("whole-chat handoff", () => {
     expect([...at].sort((a, b) => a - b)).toEqual(at);
     expect(md).toContain("<summary>Tool error</summary>");
     expect(md).toContain("### Claude Code");
-    // Thinking, injected system content and subagent work stay out.
     expect(md).not.toContain("secret plan");
     expect(md).not.toContain("injected");
     expect(md).not.toContain("subagent prompt");

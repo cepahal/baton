@@ -28,10 +28,8 @@ const COLOR_NAMES: Record<NoteColor, string> = {
   blue: "Baby blue",
 };
 
-/** Largest text file shown in the preview; bigger ones are cut. */
 const TEXT_PREVIEW_MAX = 200_000;
 
-/** A sticky note opened up: its text (editable), its files, and its color. */
 export function NotePreview({
   note,
   onText,
@@ -48,7 +46,6 @@ export function NotePreview({
   const dialog = useRef<HTMLDivElement>(null);
 
   useEffect(() => dialog.current?.focus(), []);
-  // Someone else changed the note while it's open: show theirs unless we're typing.
   const typing = useRef(false);
   useEffect(() => {
     if (!typing.current) setText(note.text);

@@ -57,7 +57,6 @@ describe("TranscriptTail", () => {
     ]);
     expect((await tail.catchUp()).events).toEqual([]);
 
-    // Rewritten shorter than what was already read, so the size gives it away.
     await writeFile(file, `${record(SESSION_A, "user", "new")}\n`);
     const after = await tail.catchUp();
     expect(after.reset).toBe(true);

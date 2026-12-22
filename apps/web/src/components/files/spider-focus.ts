@@ -1,11 +1,5 @@
-/** A spider on the map, in world coordinates. */
 export type SpiderSpot = { id: string; x: number; y: number };
 
-/**
- * Which spider Tab centres next. With none followed yet (or the followed one
- * gone), the spider nearest the view's centre; otherwise the next one in
- * order, wrapping. Shift+Tab walks backwards.
- */
 export function nextSpider(
   spiders: readonly SpiderSpot[],
   centre: { x: number; y: number },

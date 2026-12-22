@@ -3,39 +3,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ContractCaution } from "../src/components/canvas/ContractCaution.js";
-import { SPLIT_GAP, splitPath } from "../src/components/canvas/LinkEdge.js";
 import { applyCanvasMessage } from "../src/hooks/useCanvasPositions.js";
 import { mergeHandoffs } from "../src/lib/handoff-api.js";
-
-/** The `M x y L x y` segments of a path, as numbers. */
-function segments(d: string): number[][] {
-  return [...d.matchAll(/M ([-\d.]+) ([-\d.]+) L ([-\d.]+) ([-\d.]+)/g)].map((m) =>
-    m.slice(1, 5).map(Number),
-  );
-}
-
-describe("splitPath (conflict links)", () => {
-  it("breaks a long line in the middle, leaving a gap, with a tick on each side", () => {
-    const segs = segments(splitPath({ x: 0, y: 0 }, { x: 200, y: 0 }, SPLIT_GAP));
-    expect(segs).toHaveLength(4); // line, tick, line, tick
-    const [first, , second] = segs;
-    expect(first).toEqual([0, 0, 86, 0]);
-    expect(second).toEqual([114, 0, 200, 0]);
-    expect((second?.[0] ?? 0) - (first?.[2] ?? 0)).toBe(SPLIT_GAP);
-  });
-
-  it("works at any angle and keeps both ends where they were", () => {
-    const segs = segments(splitPath({ x: 10, y: 10 }, { x: 110, y: 110 }, SPLIT_GAP));
-    expect(segs[0]?.slice(0, 2)).toEqual([10, 10]);
-    expect(segs[2]?.slice(2, 4)).toEqual([110, 110]);
-  });
-
-  it("draws a short link whole rather than all gap", () => {
-    expect(segments(splitPath({ x: 0, y: 0 }, { x: 20, y: 0 }, SPLIT_GAP))).toEqual([
-      [0, 0, 20, 0],
-    ]);
-  });
-});
 
 const issue = (message: string): ContractIssue => ({
   kind: "shape",

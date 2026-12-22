@@ -1,21 +1,12 @@
 import type { BatonEvent, JsonValue } from "../event.js";
 
-/** Inclusive 1-based line range `[first, last]`. */
 export type LineRange = readonly [number, number];
 
-/** A file a tool call wrote, and which lines when the event says. */
 export type FileTouch = {
   path: string;
-  /** Lines written (in the file as it is afterwards); empty when the event doesn't say. */
   ranges: LineRange[];
 };
 
-/**
- * Files a tool call writes: Claude and Cursor file edits, plus Codex patches.
- * Line ranges come only from what the event carries: a Write's whole
- * content, a Codex added file, or a Codex diff's hunk headers. Claude Edit
- * results don't say where the edit landed, so those touches have no ranges.
- */
 export function fileTouches(event: BatonEvent): FileTouch[] {
   const writes = event.meta?.santaroWrites;
   if (event.sessionId.startsWith("santaro:") && Array.isArray(writes)) {
@@ -54,7 +45,6 @@ export function fileTouches(event: BatonEvent): FileTouch[] {
         ? [{ path: input.notebook_path, ranges: [] }]
         : [];
     case "Patch":
-      // Codex fileChange: `input` is the `changes` object, keyed by path.
       return Object.entries(input).map(([path, change]) => ({ path, ranges: patchRanges(change) }));
     default:
       return [];
@@ -72,19 +62,16 @@ function patchRanges(change: JsonValue): LineRange[] {
   return [];
 }
 
-/** New-side line ranges of each `@@ -a,b +c,d @@` hunk header. */
 export function hunkRanges(diff: string): LineRange[] {
   const out: LineRange[] = [];
   for (const m of diff.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)) {
     const start = Number(m[1]);
     const count = m[2] === undefined ? 1 : Number(m[2]);
-    // A pure deletion (`+c,0`) still touches the spot it removed lines from.
     out.push([Math.max(1, start), Math.max(1, start) + Math.max(count, 1) - 1]);
   }
   return out;
 }
 
-/** Sorted, merged copy of `ranges` (touching ranges join). */
 export function mergeRanges(ranges: readonly LineRange[]): LineRange[] {
   const sorted = [...ranges].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const out: [number, number][] = [];

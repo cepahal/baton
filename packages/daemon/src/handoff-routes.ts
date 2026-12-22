@@ -28,25 +28,17 @@ export type BatonApp = FastifyInstance<
 >;
 
 export type HandoffRouteOptions = {
-  /** Who is asking: the local browser, or a team browser and its pairing. */
   asker: (req: FastifyRequest) => Asker;
-  /** Sends the viewer's page, for a browser opening `/handoffs/:id`. */
   page?: (reply: FastifyReply) => FastifyReply | Promise<FastifyReply>;
 };
 
 const IdParams = z.object({ id: HandoffId });
 
-/** Whether a GET is a browser navigating to a page rather than the viewer fetching JSON. */
 export function wantsPage(req: FastifyRequest): boolean {
   const accept = req.headers.accept ?? "";
   return accept.includes("text/html");
 }
 
-/**
- * `/handoffs`: drafting, sending, listing, and answering, wherever the hub
- * runs. Accept and decline act only for a browser that answers for the
- * receiving machine (see `HandoffService`); the server checks, not the page.
- */
 export function registerHandoffRoutes(
   app: BatonApp,
   service: HandoffService,
@@ -120,10 +112,6 @@ export function registerHandoffRoutes(
   });
 }
 
-/**
- * The old localhost confirm page, `/inbox/:id`, now just points at the
- * handoff's page where the hub runs (old notifications still link here).
- */
 export function registerInboxRedirect(app: BatonApp, hubOrigin: () => string): void {
   app.get("/inbox/:id", async (req, reply) => {
     const params = IdParams.safeParse(req.params);

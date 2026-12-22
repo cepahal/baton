@@ -4,9 +4,7 @@ import type { Logger } from "pino";
 import { z } from "zod";
 
 export const FileState = z.object({
-  /** Bytes up to the end of the last complete line already delivered. */
   offset: z.number().int().nonnegative(),
-  /** File identity (inode / NTFS file id) when the offset was taken, to spot replaced files. */
   ino: z.string().optional(),
 });
 export type FileState = z.infer<typeof FileState>;
@@ -16,7 +14,6 @@ const StateFile = z.object({
   files: z.record(z.string(), FileState),
 });
 
-/** Per-file read offsets, kept in a small JSON file so a restart doesn't replay everything. */
 export class StateStore {
   readonly #files: Map<string, FileState>;
   #timer: NodeJS.Timeout | undefined;
@@ -31,7 +28,6 @@ export class StateStore {
     this.#files = files;
   }
 
-  /** Loads the state file. A missing or unreadable file starts empty (logged, never fatal). */
   static async load(path: string, logger: Logger, saveDelayMs = 500): Promise<StateStore> {
     let files = new Map<string, FileState>();
     try {
@@ -69,7 +65,6 @@ export class StateStore {
     if (this.#files.delete(key)) this.#scheduleSave();
   }
 
-  /** Writes pending changes now. */
   async flush(): Promise<void> {
     if (this.#timer) {
       clearTimeout(this.#timer);
@@ -87,7 +82,6 @@ export class StateStore {
     }, this.saveDelayMs);
   }
 
-  /** Atomic: write a temp file, then rename over the old one. */
   async #write(): Promise<void> {
     if (!this.path) return;
     const body: z.infer<typeof StateFile> = { version: 1, files: Object.fromEntries(this.#files) };

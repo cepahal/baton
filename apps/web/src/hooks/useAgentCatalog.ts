@@ -10,8 +10,9 @@ export function useAgentCatalog(enabled = true) {
     try {
       const response = await batonFetch("/local/agents", { cache: "no-store" });
       if (!response.ok) return;
-      setCatalog(AgentCatalog.parse(await response.json()));
-      setError("");
+      const loaded = AgentCatalog.parse(await response.json());
+      setCatalog(loaded);
+      setError(loaded.error ?? "");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not load installed agents.");
     }

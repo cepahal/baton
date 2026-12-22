@@ -3,12 +3,6 @@ import type { JsonValue } from "../event.js";
 import { displayPath, oneLine, summarizeText } from "../transcript/tool-format.js";
 import type { CommandExecutionItem, FileChangeItem, McpToolCallItem } from "./records.js";
 
-/**
- * Codex tool items → a `tool_call` and a `tool_result` draft. Codex reports a
- * call and its result in one completed item. Formats are in the "Codex
- * adapter" section of docs/spec.md.
- */
-
 export type ToolDrafts = [call: Draft, result: Draft];
 
 const plural = (n: number, unit: string): string => `${n} ${unit}${n === 1 ? "" : "s"}`;
@@ -18,22 +12,18 @@ const nonEmptyLines = (text: string): string[] =>
 
 const lineCount = (text: string): number => (text === "" ? 0 : text.split(/\r?\n/).length);
 
-/** `file:///C:/a/b` → `C:/a/b`, `file:///home/a` → `/home/a`. Other strings unchanged. */
 export function fileUrlToPath(url: string): string {
   if (!url.startsWith("file://")) return url;
   let p = url.slice("file://".length);
   try {
     p = decodeURIComponent(p);
-  } catch {
-    // Keep the raw text if it isn't valid percent-encoding.
-  }
+  } catch {}
   return /^\/[A-Za-z]:\//.test(p) ? p.slice(1) : p;
 }
 
 const SHELLS = new Set(["pwsh", "powershell", "bash", "sh", "zsh", "dash", "fish", "cmd"]);
 const SCRIPT_FLAGS = new Set(["-command", "-c", "-lc", "/c"]);
 
-/** What a shell command runs: the script for `<shell> -Command <script>`, else argv joined. */
 export function shellScript(command: string[] | string): string {
   if (typeof command === "string") return command;
   const exe = (command[0] ?? "")

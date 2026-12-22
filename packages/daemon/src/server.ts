@@ -55,51 +55,33 @@ import { registerRevealRoute } from "./reveal-path.js";
 import { readSantaroClaims, readSantaroUsage } from "./santaro.js";
 import type { SharedComputeHost } from "./shared-compute-host.js";
 
-/** Close code for a request the server refuses (RFC 6455 "policy violation"). */
 const CLOSE_POLICY = 1008;
 const MAX_CLIENT_MESSAGE_BYTES = 64 * 1024;
-/** Largest `/ingest` message (one batch of events) a team server accepts. */
 
 const GraphQuery = z.object({ root: z.string().min(1).max(4096) });
 
 export const MAX_INGEST_MESSAGE_BYTES = 16 * 1024 * 1024;
-/** A daemon connection that misses a ping for this long is closed. */
 const INGEST_PING_MS = 15_000;
 
-/**
- * Who may connect. `local` (`baton start`): this machine only, no auth.
- * `team` (`baton serve`): anyone with the team token, which daemons send as a
- * bearer token and browsers exchange for a cookie at `/login`.
- */
 export type Access = { kind: "local" } | { kind: "team"; token: string };
 
 export type ServerOptions = {
-  /** Directory of the built viewer, served at `/`. Without it `/` explains how to build it. */
   webDir?: string;
   localSessions?: LocalSessions;
   remoteCompute?: RemoteCompute;
-  /** Shared compute switched on/off from the app; takes the place of `remoteCompute`. */
   sharedCompute?: SharedComputeHost;
   mcpTeam?: McpTeam;
-  /** Default `local`. */
   access?: Access;
-  /** Drafting, storing and routing handoffs (`/handoffs`). */
   handoffs?: HandoffService;
-  /** Team server: where `/ingest` connections register so handoffs reach their daemon. */
   ingestRoute?: IngestRoute;
-  /** Team server: which browsers are paired with which machines (`/pair`, `/me`). */
   pairings?: PairingStore;
-  /** Sticky notes' files (`/notes`, `/blobs`). Without it there are no notes routes. */
   notes?: Omit<NoteRouteOptions, "hub">;
-  /** The "Report issue" page (`/report`). Never on a team server: logs stay on their machine. */
   report?: Parameters<typeof registerReportRoute>[1];
 };
 
 export type { HandoffRoute };
 
-/** Paths a team server answers without a token. */
 const PUBLIC_PATHS = new Set(["/login", "/health"]);
-/** Paths that answer with data (401 when unauthorized) rather than pages (redirect to login). */
 const API_PATHS = new Set([
   "/sessions",
   "/events",
@@ -111,7 +93,6 @@ const API_PATHS = new Set([
   "/whoami",
   "/me",
 ]);
-/** Prefixes whose subpaths also answer with data. */
 const API_PREFIXES = [
   "/notes/",
   "/blobs/",
@@ -128,11 +109,6 @@ function isApiPath(pathname: string): boolean {
 
 const LoginBody = z.object({ token: z.string().min(1).max(1024) });
 
-/**
- * The viewer renders teammates' text (notes, replies), so its page may only
- * run its own script, load images from itself, and talk to its own hub.
- * Inline styles are allowed: React Flow positions nodes with them.
- */
 export const VIEWER_CSP = [
   "default-src 'self'",
   "script-src 'self'",
@@ -157,8 +133,6 @@ export async function createServer(hub: Hub, logger: Logger, options: ServerOpti
   const access = options.access ?? { kind: "local" };
   const team = access.kind === "team" ? access : undefined;
 
-  // Registered before the access checks: the plugin's own onRequest hook must see
-  // upgrade requests first, or a refused upgrade leaves its socket open.
   await app.register(websocket, {
     options: { maxPayload: team ? MAX_INGEST_MESSAGE_BYTES : MAX_CLIENT_MESSAGE_BYTES },
   });
@@ -174,7 +148,6 @@ export async function createServer(hub: Hub, logger: Logger, options: ServerOpti
         return reply.code(403).send({ error: "cross-origin requests are not allowed" });
       }
       if (PUBLIC_PATHS.has(url.pathname)) return;
-      // `/?token=…` signs a browser in, so a link can be shared.
       const linkToken = url.searchParams.get("token");
       if (req.method === "GET" && url.pathname === "/" && linkToken !== null) {
         if (!secretsMatch(linkToken, team.token)) return reply.redirect("/login");
@@ -187,7 +160,6 @@ export async function createServer(hub: Hub, logger: Logger, options: ServerOpti
       if (authorized) return;
       const page = !isApiPath(url.pathname) || wantsPage(req);
       if (req.method === "GET" && page && !req.headers.upgrade) {
-        // Back to this page after logging in (the browser keeps a `#fragment` across redirects).
         const next = url.pathname === "/" ? "" : `?next=${encodeURIComponent(url.pathname)}`;
         return reply.redirect(`/login${next}`);
       }
@@ -203,7 +175,6 @@ export async function createServer(hub: Hub, logger: Logger, options: ServerOpti
       return reply.header("set-cookie", sessionCookieHeader(team.token)).send({ ok: true });
     });
 
-    // For `baton doctor`: proves the token works and reports the server's version and clock.
     app.get(
       "/whoami",
       async (): Promise<WhoamiResponse> => ({
@@ -224,7 +195,6 @@ export async function createServer(hub: Hub, logger: Logger, options: ServerOpti
         );
         return reply.code(403).send({ error: "Baton only accepts requests from this machine" });
       }
-      // The viewer runs on its own localhost port, so let local origins read responses.
       if (req.headers.origin) reply.header("access-control-allow-origin", req.headers.origin);
     });
 
@@ -256,7 +226,6 @@ export async function createServer(hub: Hub, logger: Logger, options: ServerOpti
 
   app.get("/sessions", async (): Promise<SessionsResponse> => ({ sessions: hub.sessions() }));
 
-  // Pin a session's domain label by hand; `{ "label": null }` goes back to automatic.
   app.put<{ Params: { sessionId: string } }>("/sessions/:sessionId/domain", async (req, reply) => {
     const body = DomainOverrideBody.safeParse(req.body);
     if (!body.success)
@@ -268,7 +237,6 @@ export async function createServer(hub: Hub, logger: Logger, options: ServerOpti
     return session?.domain ?? { label: body.data.label };
   });
 
-  // Anyone on the hub may remove a session for everyone (see docs/what-baton-shares.md).
   app.delete<{ Params: { sessionId: string } }>("/sessions/:sessionId", async (req, reply) => {
     if (!hub.removeSession(req.params.sessionId)) {
       return reply.code(404).send({ error: "unknown session" });
@@ -276,7 +244,6 @@ export async function createServer(hub: Hub, logger: Logger, options: ServerOpti
     return reply.code(204).send();
   });
 
-  // The shared canvas: which session cards are on it, and where.
   app.get("/canvas", async (): Promise<CanvasResponse> => ({ positions: hub.canvasPositions() }));
   app.put("/canvas/positions", async (req, reply) => {
     const body = CanvasMoveBody.safeParse(req.body);
@@ -379,7 +346,6 @@ export async function createServer(hub: Hub, logger: Logger, options: ServerOpti
 
   app.get("/health", async () => ({ ok: true, epoch: hub.epoch, seq: hub.seq }));
 
-  // A browser opening `/handoffs/:id` or `/pair` gets the viewer, which routes on the path.
   const webDir = options.webDir;
   const page =
     webDir === undefined ? undefined : (reply: FastifyReply) => reply.sendFile("index.html");
@@ -413,7 +379,6 @@ export async function createServer(hub: Hub, logger: Logger, options: ServerOpti
   if (options.webDir === undefined) {
     app.get("/", async (_req, reply) => reply.type("text/plain").send(NO_VIEWER));
   } else {
-    // Registered last; the routes above are more specific and win.
     await app.register(fastifyStatic, {
       root: options.webDir,
       prefix: "/",
@@ -436,7 +401,6 @@ type TeamApp = FastifyInstance<
   Logger
 >;
 
-/** `/ingest`: daemons push batches of events; each is acked once the hub holds it. */
 function registerIngest(app: TeamApp, hub: Hub, logger: Logger, options: ServerOptions): void {
   app.get("/ingest", { websocket: true }, (socket, req) => {
     const query = IngestQuery.safeParse(req.query);
@@ -497,7 +461,6 @@ function registerIngest(app: TeamApp, hub: Hub, logger: Logger, options: ServerO
         return;
       }
       if (msg.type === "handoff_written" || msg.type === "handoff_code") {
-        // Answers to the server's requests; the route checks this daemon is the one asked.
         options.ingestRoute?.answer(source, socket, msg);
         return;
       }
@@ -516,10 +479,6 @@ function registerIngest(app: TeamApp, hub: Hub, logger: Logger, options: ServerO
   });
 }
 
-/**
- * Why a daemon speaking `protocol` can't use this server, or undefined if it
- * can. Daemons from before versioning send no protocol and are told to update.
- */
 export function versionRefusal(
   protocol: number | undefined,
   app: string | undefined,

@@ -21,7 +21,6 @@ const THREAD = "00000000-0000-4000-8000-0000000000c1";
 const SEGMENT = "00000000-0000-4000-8000-0000000000c2";
 
 let clock = 0;
-/** One Codex rollout line. */
 const rollout = (ordinal: number, type: string, payload: unknown) =>
   `${JSON.stringify({
     timestamp: new Date(Date.UTC(2026, 10, 2, 12, 0, 0, clock++)).toISOString(),
@@ -39,7 +38,6 @@ const prompt = (ordinal: number, text: string) =>
     item: { type: "UserMessage", id: `u-${text}`, content: [{ type: "text", text }] },
   });
 
-/** `zlib.zstdCompressSync` (Node 22.15+); typed loosely because @types/node targets 20. */
 function zstd(data: Buffer): Buffer {
   const fn: unknown = Reflect.get(zlib, "zstdCompressSync");
   if (typeof fn !== "function") throw new Error("no zstd in this Node.js");
@@ -49,7 +47,6 @@ function zstd(data: Buffer): Buffer {
 }
 const hasZstd = typeof Reflect.get(zlib, "zstdCompressSync") === "function";
 
-/** What Codex does to an idle log: write `x.jsonl.zst`, then delete `x.jsonl`. */
 function compress(path: string): string {
   writeFileSync(`${path}.zst`, zstd(readFileSync(path)));
   rmSync(path);
@@ -191,7 +188,6 @@ describe("Codex tail", () => {
     expect(await tail.catchUp()).toEqual({ events: [], reset: false, gone: [] });
     expect(tail.path).toBe(zst);
     expect(tail.has(dirs.base)).toBe(true);
-    // The history is still there, decompressed on demand.
     expect((await tail.warmUp(Number.POSITIVE_INFINITY)).map((e) => e.text)).toEqual([
       "/home/dev/proj",
       "hello",
@@ -258,7 +254,6 @@ describe("TranscriptWatcher with Codex", () => {
     );
     await until(() => events.some((e) => e.text === "three"));
 
-    // Codex compresses the idle base file; the session goes on in the segment.
     if (hasZstd) compress(dirs.base);
     appendFileSync(dirs.segment, prompt(4, "four"));
     await until(() => events.some((e) => e.text === "four"));
@@ -272,7 +267,6 @@ describe("TranscriptWatcher with Codex", () => {
       [4, "prompt", "codex", THREAD],
       [5, "prompt", "codex", THREAD],
     ]);
-    // The compressed file keeps the original's saved offset.
     expect(state.get(logKey(dirs.base))?.offset).toBeGreaterThan(0);
   });
 

@@ -1,3 +1,8 @@
+export {
+  type CliStreamBackend,
+  type CliStreamStep,
+  createCliStreamParser,
+} from "./activity/cli-stream.js";
 export type { AdapterOptions } from "./agents/adapter.js";
 export {
   AGENT_REGISTRY,
@@ -177,6 +182,7 @@ export {
   DaemonName,
   DelegationOrder,
   DelegationOrderResponse,
+  DelegationPicks,
   DomainOverrideBody,
   ErrorMessage,
   EventMessage,

@@ -150,7 +150,6 @@ describe("pairing safety and persistence", () => {
     const complete = b.commitIncoming(commit, "100.64.0.1", bob, 1005);
     a.completeOutgoing(complete, "100.64.0.2", 1006);
 
-    // A revokes B while B is offline; B still believes it is paired.
     a.revoke(bob.machineId);
     const second = a.begin(target, alice, 2000);
     expect(() => b.receiveRequest(second.request, "100.64.0.1", bob, 2001)).not.toThrow();
@@ -234,12 +233,10 @@ describe("worker-side peers and unbound traffic", () => {
     const { b, alice } = pairWorker();
     expect(b.find(alice.machineId)?.tailnetId).toBe("nAlice");
     const call = (at: number) => signRemoteMessage(alice, { type: "capabilities" }, at);
-    // New address that Tailscale does not attribute to the node: refused, address unchanged.
     expect(() => b.authenticate(call(2000), "100.64.0.9", 2000, nodes("100.64.0.5"))).toThrow(
       "not paired",
     );
     expect(b.find(alice.machineId)?.address).toBe("100.64.0.1");
-    // The node really moved there: accepted and followed.
     expect(
       b.authenticate(call(2001), "100.64.0.5", 2001, nodes("100.64.0.5")).sender.machineId,
     ).toBe(alice.machineId);
@@ -262,7 +259,6 @@ describe("worker-side peers and unbound traffic", () => {
       expect(() => store.authenticate(body("x"), "100.64.0.9", 1000)).toThrow();
     }
     await store.flush();
-    // Nothing was worth saving; if a file exists it holds no nonces.
     const saved = existsSync(file)
       ? (JSON.parse(readFileSync(file, "utf8")) as { seenNonces?: unknown[] })
       : {};

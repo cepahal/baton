@@ -1,14 +1,8 @@
+import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
 import type { AgentCommand } from "./agentlink.js";
-
-/**
- * A stdio MCP server the orchestrator gets while the Network tab is on: it
- * lets an orchestrator on this machine list paired machines' agents and local
- * models, send them tasks and wait for the results. Every call goes to this
- * machine's own daemon on 127.0.0.1, which signs and checks the remote side.
- */
 
 export const NETWORK_SERVER = "baton_network";
 const TOOL_NAMES = ["network_workers", "network_route_task", "network_wait", "network_cancel"];
@@ -16,12 +10,10 @@ export const NETWORK_TOOLS = TOOL_NAMES.map((name) => `mcp__${NETWORK_SERVER}__$
 
 let endpoint: { port: () => number; enabled: () => boolean } | undefined;
 
-/** Called by the daemon once it listens; the orchestrator launch reads it. */
 export function setNetworkEndpoint(next: typeof endpoint) {
   endpoint = next;
 }
 
-/** The MCP server command for an orchestrator, or undefined while the Network tab is off. */
 export function networkServer(): AgentCommand | undefined {
   if (!endpoint?.enabled()) return undefined;
   return {
@@ -119,7 +111,11 @@ export const TOOL_LIST = [
 
 type Fetch = typeof fetch;
 
-export function networkTools(port: number, fetcher: Fetch = fetch) {
+export function networkTools(
+  port: number,
+  fetcher: Fetch = fetch,
+  routed: (taskId: string) => void = () => {},
+) {
   const base = `http://127.0.0.1:${port}`;
   async function call(path: string, body?: unknown): Promise<unknown> {
     const response = await fetcher(`${base}${path}`, {
@@ -190,6 +186,7 @@ export function networkTools(port: number, fetcher: Fetch = fetch) {
           requesterAgent: "Baton orchestrator",
         }),
       );
+      routed(result.task.id);
       return { task_id: result.task.id };
     },
     async network_wait(
@@ -230,7 +227,6 @@ const Request = z.object({
   params: z.record(z.string(), z.unknown()).optional(),
 });
 
-/** Handles one JSON-RPC message; undefined for notifications. */
 export async function handleMessage(
   tools: ReturnType<typeof networkTools>,
   raw: unknown,
@@ -273,7 +269,10 @@ export async function handleMessage(
 
 function main() {
   const port = z.coerce.number().int().min(1).max(65535).parse(process.argv[2]);
-  const tools = networkTools(port);
+  const receipt = z.string().min(1).optional().parse(process.env.SANTARO_RECEIPT);
+  const tools = networkTools(port, fetch, (taskId) => {
+    if (receipt) appendFileSync(receipt, `${taskId} network\n`);
+  });
   const lines = createInterface({ input: process.stdin });
   lines.on("line", (line) => {
     let message: unknown;

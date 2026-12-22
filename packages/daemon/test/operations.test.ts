@@ -95,13 +95,11 @@ describe("removing a session", () => {
     ).sessions;
     expect(sessions.map((s) => s.sessionId)).toEqual(["keep"]);
 
-    // The daemon resends its backlog (e.g. after a restart): it stays gone.
     expect(server.hub.accept([event("gone", "resent")])).toBe(0);
     expect(
       (await fetch(`${server.url}/sessions/nope`, { method: "DELETE", headers: auth })).status,
     ).toBe(404);
 
-    // ...even across a server restart.
     await server.close();
     cleanups.pop();
     const again = await serve(removedFile);
@@ -115,7 +113,6 @@ describe("removing a session", () => {
     expect(log.read(0, 2).map((e) => e.seq)).toEqual([1, 3]);
     expect(log.read(3, 10).map((e) => e.seq)).toEqual([5]);
     expect(log.lastSeq).toBe(5);
-    // A forgotten event's id is free again (the hub refuses it separately).
     expect(log.append({ ...event("b"), id: "e-new" }, false)?.seq).toBe(6);
   });
 });
@@ -127,7 +124,6 @@ describe("a session's repo", () => {
     server.hub.accept([{ ...event("s1"), projectPath: "/work/shop" }], {
       repos: { "/work/shop": repo },
     });
-    // Later events from a folder git can't place (another spelling, a removed worktree).
     server.hub.accept([{ ...event("s1"), projectPath: "C:\\Users\\dev\\shop" }]);
     expect(server.hub.sessions()[0]?.repo).toEqual(repo);
   });
@@ -156,7 +152,6 @@ describe("backups", () => {
     expect(await readFile(join(first, "team-notes.json"), "utf8")).toBe('{"version":1,"data":[]}');
     expect(await readFile(join(backupDir, "blobs", blobA), "utf8")).toBe("file a");
 
-    // The file goes away from the live store; two more snapshots push the first one out.
     await rm(join(blobs, blobA));
     t += 86_400_000;
     await snapshot(opts);
@@ -174,7 +169,7 @@ describe("backups", () => {
     const first = startBackups(opts);
     await first.ready;
     first.stop();
-    t += 60 * 60_000; // an hour later: a restart doesn't snapshot again
+    t += 60 * 60_000;
     const second = startBackups(opts);
     await second.ready;
     second.stop();

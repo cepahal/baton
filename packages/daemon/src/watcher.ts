@@ -12,34 +12,17 @@ import type { StateStore } from "./state-store.js";
 import { errnoCode, type PartOptions, TranscriptTail } from "./tail.js";
 
 export type WatcherOptions = {
-  /** Where each agent's session logs live; one per adapter in the core registry. */
   sources: readonly LogSource[];
-  /** Allow a Santaro-only machine and discover new transcript roots later. */
   watchMissingRoots?: boolean;
   sink: EventSink;
   state: StateStore;
   logger: Logger;
-  /**
-   * History events published per session (`Infinity` = all): at startup for
-   * active sessions, and when an inactive session first changes.
-   */
   backlogPerSession: number;
-  /** A file modified this recently counts as an active session at startup. */
   activeWindowMs: number;
-  /**
-   * The N most recently modified sessions of each agent also count as active
-   * at startup, however old. Default 0.
-   */
   recentPerAgent?: number;
-  /** Sessions read at once during startup. Default 8. */
   concurrency?: number;
-  /** Poll instead of using native file events (network drives, some VMs). */
   poll?: boolean;
   pollIntervalMs?: number;
-  /**
-   * How often every followed file's size is checked, as a backstop for missed
-   * change events (0 = never). Default 1000.
-   */
   sweepIntervalMs?: number;
   now?: () => number;
 };
@@ -47,7 +30,6 @@ export type WatcherOptions = {
 type Job = {
   running: boolean;
   again: boolean;
-  /** Files that changed since the last read. */
   paths: Set<string>;
   idle: Promise<void>;
   recheck?: NodeJS.Timeout | undefined;
@@ -55,27 +37,13 @@ type Job = {
 
 type Opened = { active: boolean; backlog: BatonEvent[]; missed: BatonEvent[] };
 
-/** One session's files at startup, oldest first. */
 type Group = { key: string; source: LogSource; paths: string[] };
 
 const RETRY_MS = 250;
 const RETRIES = 3;
-/**
- * chokidar drops a file's change events that come within 50 ms of the previous
- * one, with no trailing event, so the end of a burst of writes can go unseen.
- * After each read the session is checked again this much later, and again for
- * as long as those checks keep finding new bytes.
- */
 const RECHECK_MS = 150;
-/** See `sweepIntervalMs`. */
 const SWEEP_MS = 1000;
 
-/**
- * Watches every agent's session-log directory and publishes new events to a
- * sink. Knows nothing about how events are delivered. Files that belong to one
- * session (a Codex thread and its segment files) share one tail, so their
- * events come out in order with one `seq`.
- */
 export class TranscriptWatcher {
   readonly #tails = new Map<string, TranscriptTail>();
   readonly #jobs = new Map<string, Job>();
@@ -92,14 +60,12 @@ export class TranscriptWatcher {
     this.#log = options.logger;
   }
 
-  /** Session-log files being followed. */
   get fileCount(): number {
     let n = 0;
     for (const tail of this.#tails.values()) n += tail.parts.length;
     return n;
   }
 
-  /** Reads existing session logs (publishing the backlog), then starts watching. */
   async start(): Promise<void> {
     for (const source of this.options.sources) {
       const dir = await stat(source.dir).catch(() => undefined);
@@ -147,7 +113,6 @@ export class TranscriptWatcher {
       this.#sources.map((source) => source.dir),
       {
         ignoreInitial: true,
-        // Directories must pass so their contents are watched.
         ignored: (path, stats) => stats?.isFile() === true && !this.#sourceOf(path),
         usePolling: this.options.poll ?? false,
         interval: this.options.pollIntervalMs ?? 500,
@@ -160,10 +125,6 @@ export class TranscriptWatcher {
     if (this.#sources.length > 0) {
       await new Promise<void>((resolve) => this.#watcher?.once("ready", resolve));
     }
-    // Catch anything written between the initial read and the watcher being
-    // ready, including files created in that window: with ignoreInitial,
-    // chokidar never reports those as added, and if their directory appeared
-    // while chokidar was still scanning it may not be watching them either.
     const known = [...this.#tails.values()].flatMap((t) => t.parts.map((p) => p.path));
     const now = await this.#listAll().catch(() => []);
     const late = now.filter((path) => !this.#tailFor(path)?.has(path));
@@ -174,7 +135,6 @@ export class TranscriptWatcher {
     this.#log.info({ dirs }, "watching for transcript changes");
   }
 
-  /** Stops watching and waits for in-flight reads. The caller saves offsets. */
   async close(): Promise<void> {
     this.#closed = true;
     clearInterval(this.#sweep);
@@ -183,7 +143,6 @@ export class TranscriptWatcher {
     await this.idle();
   }
 
-  /** Resolves once no session is being read. */
   async idle(): Promise<void> {
     for (;;) {
       const running = [...this.#jobs.values()].filter((j) => j.running);
@@ -192,11 +151,6 @@ export class TranscriptWatcher {
     }
   }
 
-  /**
-   * Schedules a read of every followed file whose size differs from what was
-   * read. Codex Desktop appends to a rollout it holds open, and on Windows that
-   * leaves the file's mtime unchanged, so chokidar drops the change events.
-   */
   async #sweepSizes(): Promise<void> {
     if (this.options.watchMissingRoots) {
       for (const source of this.options.sources) {
@@ -251,16 +205,11 @@ export class TranscriptWatcher {
     return source && this.#tails.get(sessionKey(source, path));
   }
 
-  /** Every session log in every watched directory, at any depth. */
   async #listAll(): Promise<string[]> {
     const lists = await Promise.all(this.#sources.map((s) => listLogs(s)));
     return lists.flat();
   }
 
-  /**
-   * Groups files into sessions. When Codex has both `x.jsonl` and
-   * `x.jsonl.zst` (mid-compression), the uncompressed one is used.
-   */
   #group(files: string[]): Group[] {
     const byLog = new Map<string, string>();
     for (const path of files) {
@@ -280,13 +229,6 @@ export class TranscriptWatcher {
     return [...groups.values()];
   }
 
-  /**
-   * Startup handling for one existing session. An active session (a file
-   * recently modified, or grown since its saved offset) yields its last N
-   * events as backlog plus everything after the saved offsets. Other sessions
-   * are only remembered, and parsed the first time they change. Compressed
-   * Codex logs of idle sessions aren't even decompressed.
-   */
   async #open({ key, source, paths }: Group, forceActive = false): Promise<Opened> {
     try {
       const now = (this.options.now ?? Date.now)();
@@ -333,7 +275,6 @@ export class TranscriptWatcher {
     }
   }
 
-  /** Keys of the `recentPerAgent` most recently modified sessions of each agent. */
   async #mostRecent(groups: Group[]): Promise<Set<string>> {
     const n = this.options.recentPerAgent ?? 0;
     if (n <= 0) return new Set();
@@ -376,11 +317,6 @@ export class TranscriptWatcher {
     });
   }
 
-  /**
-   * Reads a session after one of its files changed. One read per session at a
-   * time; changes during a read coalesce. `recheck` marks the follow-up check
-   * described at RECHECK_MS.
-   */
   #schedule(path: string, recheck = false): void {
     if (this.#closed) return;
     const source = this.#sourceOf(path);
@@ -417,7 +353,6 @@ export class TranscriptWatcher {
     })();
   }
 
-  /** Reads new bytes and publishes their events. True if the session had new bytes. */
   async #read(key: string, source: LogSource, paths: string[]): Promise<boolean> {
     let tail = this.#tails.get(key);
     for (const path of paths.sort()) {
@@ -441,8 +376,6 @@ export class TranscriptWatcher {
     for (let attempt = 0; ; attempt++) {
       try {
         if (!tail.warm) {
-          // An idle session's history is parsed only once it actually changes
-          // (the sweep after startup touches every file); then it goes out first.
           if (!(await tail.changed())) {
             this.#saveOffsets(tail);
             return false;
@@ -466,7 +399,6 @@ export class TranscriptWatcher {
         this.#saveOffsets(tail);
         return reset || tail.bytesRead !== before;
       } catch (err) {
-        // Windows briefly locks files that are being written.
         const code = errnoCode(err);
         const locked = code === "EBUSY" || code === "EPERM" || code === "EACCES";
         if (!locked || attempt >= RETRIES) {
@@ -490,7 +422,6 @@ export class TranscriptWatcher {
     );
   }
 
-  /** Cursor may rewrite a completed transcript in place without changing its size. */
   async #cursorWasRewritten(tail: TranscriptTail, paths: readonly string[]): Promise<boolean> {
     const parts = new Map(tail.parts.map((part) => [part.path, part]));
     for (const path of paths) {
@@ -509,7 +440,6 @@ export class TranscriptWatcher {
     return false;
   }
 
-  /** Saves each file's offset. A sealed (never decompressed) file keeps its old entry. */
   #saveOffsets(tail: TranscriptTail): void {
     for (const part of tail.parts) {
       if (part.sealed) continue;
@@ -533,7 +463,6 @@ export class TranscriptWatcher {
   }
 }
 
-/** Every file under `source.dir`, at any depth, that is one of its session logs. */
 async function listLogs(source: LogSource): Promise<string[]> {
   const entries = await readdir(source.dir, { recursive: true, withFileTypes: true });
   return entries

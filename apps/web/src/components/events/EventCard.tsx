@@ -7,10 +7,6 @@ import { PathText } from "./PathText.js";
 
 type Props = { event: BatonEvent };
 
-/**
- * One event, self-contained: everything it shows comes from `event`, so it can
- * sit in a feed column today and inside a canvas card later.
- */
 export const EventCard = memo(function EventCard({ event }: Props) {
   switch (event.kind) {
     case "prompt":
@@ -186,7 +182,6 @@ type ToolRowProps = {
   children: ReactNode;
 };
 
-/** A compact monospace line that optionally expands to show more. */
 function ToolRow({ icon, label, hint, open, onToggle, event, children }: ToolRowProps) {
   const body = (
     <>

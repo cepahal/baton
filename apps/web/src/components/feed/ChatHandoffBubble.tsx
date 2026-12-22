@@ -2,10 +2,6 @@ import { setHandoffDrag } from "../../lib/drag.js";
 
 type Props = { sessionId: string; events: number };
 
-/**
- * The bubble at the foot of a session's feed. Dragged like a card's grip: drop
- * it on another session on the canvas to hand off the whole chat.
- */
 export function ChatHandoffBubble({ sessionId, events }: Props) {
   return (
     <div

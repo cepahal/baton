@@ -1,13 +1,6 @@
 import { z } from "zod";
 import { JsonValue } from "../event.js";
 
-/**
- * Zod schemas for the Codex rollout records core understands
- * (`~/.codex/sessions/**\/rollout-*.jsonl`). Objects are loose: Codex adds
- * fields often, and we only read a few.
- */
-
-/** Every rollout line: `{ timestamp, ordinal, type, payload }`. */
 export const RolloutLine = z.looseObject({
   type: z.string(),
   timestamp: z.iso.datetime({ offset: true }).optional().catch(undefined),
@@ -16,7 +9,6 @@ export const RolloutLine = z.looseObject({
 });
 export type RolloutLine = z.infer<typeof RolloutLine>;
 
-/** Record types the adapter reads. */
 export const HANDLED_ROLLOUT_TYPES = [
   "session_meta",
   "turn_context",
@@ -24,20 +16,16 @@ export const HANDLED_ROLLOUT_TYPES = [
   "response_item",
 ] as const;
 
-/** Known record types that never produce events (see "Dropped (Codex)" in docs/spec.md). */
 export const IGNORED_ROLLOUT_TYPES = ["world_state", "token_usage_record", "compacted"] as const;
 
 export const SessionMeta = z.looseObject({
   id: z.string().min(1),
-  /** The thread that started this one; differs from `id` for helper threads. */
   session_id: z.string().optional(),
   cwd: z.string().optional(),
   cli_version: z.string().optional(),
   originator: z.string().optional(),
-  /** `"vscode"`, `"exec"`, … or `{ subagent: … }` for helper threads. */
   source: JsonValue.optional(),
   git: z.looseObject({ branch: z.string().optional() }).nullish().catch(undefined),
-  /** Set on a segment file that continues the thread from an earlier record (a rewind). */
   history_base: z
     .looseObject({ end_ordinal_exclusive: z.number().int().nonnegative() })
     .nullish()
@@ -50,7 +38,6 @@ export const TurnContext = z.looseObject({
   model: z.string().optional(),
 });
 
-/** `event_msg` payloads: only `type` is checked here; items are parsed one by one. */
 export const EventMsg = z.looseObject({ type: z.string() });
 
 export const ItemCompleted = z.looseObject({
@@ -59,7 +46,6 @@ export const ItemCompleted = z.looseObject({
   item: z.looseObject({ type: z.string(), id: z.string().min(1) }),
 });
 
-/** A `response_item` message (model-facing copy of a turn). */
 export const ResponseMessage = z.looseObject({
   type: z.literal("message"),
   role: z.string(),
@@ -93,7 +79,6 @@ export const ReasoningItem = z.looseObject({
 export const CommandExecutionItem = z.looseObject({
   type: z.literal("CommandExecution"),
   id: z.string(),
-  /** argv, e.g. `["pwsh.exe", "-Command", "<script>"]`. Older builds may write one string. */
   command: z.union([z.array(z.string()), z.string()]).catch([]),
   cwd: z.string().optional(),
   status: z.string().optional(),
@@ -135,5 +120,4 @@ export const ContextCompactionItem = z.looseObject({
   id: z.string(),
 });
 
-/** Item types the adapter knows and drops on purpose. */
 export const IGNORED_ITEM_TYPES = ["Sleep"] as const;

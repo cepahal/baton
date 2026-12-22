@@ -204,6 +204,39 @@ code 1013. An invalid query closes it with 1008.
   Vite and proxies `/sessions`, `/canvas` and `/ws` to the daemon on `BATON_PORT`
   (default 7777).
 
+## Delegation
+
+`POST /local/delegation` starts or continues a conversation with an orchestrator
+CLI. The composer's Delegation toggle decides what that CLI may do.
+
+- **Off** (`orchestratorOnly`): the chosen model works alone, in the last attached
+  folder. No Santaro, no network workers and no CLI subagents. Claude runs with
+  `acceptEdits`, so a shell command still needs your own allow rules.
+- **On, with only the lead in Settings → Delegation order**: the daemon runs
+  `santaro-router plan`, and Santaro's classifier picks the workers for the task.
+  The picks are returned as `picks` on `GET /local/delegation-order`, kept in
+  memory, and drawn under the lead in Settings. An answer to the orchestrator's
+  question keeps the flow of the task it belongs to.
+- **On, with more agents listed**: that order is the flow. A listed agent that is
+  not installed or not selected fails the turn.
+
+The flow reaches Santaro as `SANTARO_CHAIN`, which refuses any other model at
+each layer. Santaro appends one line to `SANTARO_RECEIPT` for every task the
+orchestrator delegates. If a turn ends with no delegation and no `[INPUT]`
+question, the daemon asks once more, then marks the run failed.
+
+The orchestrator may read files and, through Keegan, search, rebuild and add
+notes. Workers can only read Keegan.
+
+The models offered come only from `santaro-router models`, run next to the
+Santaro registered in agentlink. If that fails, the list is empty and carries the
+reason. A local model can work alone with Delegation off (through
+`santaro-router delegate`) or as a listed worker, but cannot lead a delegation.
+
+`GET /local/delegation` carries each running turn's `activity`, the lead's
+reasoning as it streams. Its reasoning and tool steps are kept as events marked
+`meta.activity`, which the viewer folds under "Worked for …".
+
 ## Local-only
 
 The server binds `127.0.0.1`. Any request whose `Host` isn't

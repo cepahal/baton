@@ -2,7 +2,6 @@ import { compactForLLM } from "../compact.js";
 import type { BatonEvent } from "../event.js";
 import { HANDOFF_MARKDOWN_MAX } from "./schema.js";
 
-/** Room kept under the markdown cap for the header and the "omitted" line. */
 const HEADER_ROOM = 2 * 1024;
 
 const AGENT_NAMES = {
@@ -13,7 +12,6 @@ const AGENT_NAMES = {
   local: "Local model",
 } as const;
 
-/** One compacted event as markdown, or undefined for events a reader doesn't need. */
 function renderEvent(e: BatonEvent): string | undefined {
   const text = e.text.trim();
   switch (e.kind) {
@@ -41,12 +39,6 @@ function fenceInline(text: string): string {
   return line.includes("`") ? `\`\` ${line} \`\`` : `\`${line}\``;
 }
 
-/**
- * The whole conversation as markdown, built by code from the compact view
- * (`compactForLLM`): no model involved. Oldest first; when it is too long for a
- * handoff the oldest turns go (the first prompt is always kept) and a line says
- * how many.
- */
 export function renderChat(
   headerLines: readonly string[],
   events: readonly BatonEvent[],
@@ -65,7 +57,6 @@ export function renderChat(
   const first = firstPrompt === -1 ? undefined : blocks[firstPrompt];
   let used = first === undefined ? 0 : first.length + 2;
 
-  // Keep the newest entries that fit; everything from `start` on stays.
   let start = blocks.length;
   while (start > 0) {
     const i = start - 1;

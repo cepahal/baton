@@ -16,17 +16,11 @@ const EVENT_LABELS: Record<string, string> = {
 };
 const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 
-/** The last path segments, enough to recognize a file without the full path. */
 function shortPath(path: string): string {
   const parts = path.split("/");
   return parts.length > 3 ? `…/${parts.slice(-3).join("/")}` : path;
 }
 
-/**
- * Santaro's file claims: which delegated runs hold which files, and how
- * overlapping runs are isolated and merged. A view over Santaro's registry,
- * never a lock of its own.
- */
 export function SantaroClaims({
   claims,
   sessions,
@@ -42,7 +36,6 @@ export function SantaroClaims({
   for (const claim of claims?.claims ?? []) {
     byTask.set(claim.task_id, [...(byTask.get(claim.task_id) ?? []), claim]);
   }
-  // Events come newest first: a conflict counts until a later merge or discard settles it.
   const settled = new Set<string>();
   const conflicts: Claims["events"] = [];
   for (const e of claims?.events ?? []) {

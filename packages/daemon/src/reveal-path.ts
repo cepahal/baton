@@ -26,7 +26,6 @@ const KeeganVaultInfo = z.object({
   vault: z.string().min(1).nullish(),
 });
 
-/** Pure command builder for revealing a file or folder in the OS file manager. */
 export function revealCommand(
   target: string,
   kind: RevealKind,
@@ -46,10 +45,6 @@ export function revealCommand(
   return { file: "xdg-open", args: [kind === "file" ? dirname : target] };
 }
 
-/**
- * Whether the file manager was opened. `explorer.exe` exits 1 even when it opened the window, so
- * for it only a failure to run at all (spawn error, timeout, signal) counts; elsewhere any error does.
- */
 export function revealSucceeded(error: Error | null, file: string): boolean {
   if (error === null) return true;
   if (file !== "explorer.exe") return false;
@@ -57,11 +52,9 @@ export function revealSucceeded(error: Error | null, file: string): boolean {
     killed?: boolean;
     signal?: string | null;
   };
-  // An exit status is a number; spawn failures carry a string code such as ENOENT.
   return typeof code === "number" && !killed && !signal;
 }
 
-/** Reveal an existing file or folder via execFile (never a shell string). */
 export function revealPath(
   target: string,
   kind: RevealKind,
@@ -111,10 +104,6 @@ export type RevealRouteOptions = {
   execFile?: ExecFile;
 };
 
-/**
- * Registers `POST /local/reveal` (direct loopback only). Reveals a path only
- * when it lies inside a known project/vault root and exists on disk.
- */
 export function registerRevealRoute<TLogger extends FastifyBaseLogger = FastifyBaseLogger>(
   app: FastifyInstance<
     RawServerDefault,

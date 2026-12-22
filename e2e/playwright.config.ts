@@ -1,10 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
 
-/**
- * `pnpm test:e2e` brings the Docker stack up (scripts/multi/e2e.mjs) and runs
- * these against it. To run them against a stack you started yourself with
- * `node scripts/multi/e2e.mjs --keep`: `pnpm --filter @baton/e2e exec playwright test`.
- */
 export default defineConfig({
   testDir: ".",
   testMatch: "*.spec.ts",

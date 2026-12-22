@@ -7,15 +7,22 @@ import {
   AgentPreferenceStore,
   agentCommand,
   buildAgentChoices,
-  CODEX_MODELS,
   commandOnPath,
+  conversationChoice,
+  runsAlone,
 } from "../src/agent-catalog.js";
+import { listed } from "./santaro-listing.js";
 
 describe("installed agent catalog", () => {
   it("detects a CLI from PATH without invoking it", () => {
     const directory = mkdtempSync(join(tmpdir(), "baton-agent-path-"));
     const executable = join(directory, process.platform === "win32" ? "codex.EXE" : "codex");
     writeFileSync(executable, "stub");
+    if (process.platform === "win32") {
+      for (const helper of ["codex-code-mode-host.exe", "codex-command-runner.exe"]) {
+        writeFileSync(join(directory, helper), "stub");
+      }
+    }
     const env = {
       PATH: directory,
       ...(process.platform === "win32" ? { PATHEXT: ".EXE;.CMD" } : {}),
@@ -24,99 +31,74 @@ describe("installed agent catalog", () => {
     expect(commandOnPath("claude", env)).toBe(false);
   });
 
-  it("lists supported installed agents, model efforts, and local models", () => {
+  it("offers exactly what Santaro lists", () => {
     const choices = buildAgentChoices(
-      ["claude", "codex", "agent", "amp", "opencode"],
-      ["qwen3.5:4b"],
+      listed({ claude: true, codex: ["gpt-6.1-sol"], agy: true, ollama: ["qwen3.5:4b"] }),
     );
     expect(choices.map((choice) => choice.id)).toEqual([
       "claude-code:haiku",
       "claude-code:sonnet",
       "claude-code:opus",
-      "codex:default",
-      ...CODEX_MODELS.map((model) => `codex:${model}`),
-      "cursor:default",
-      "amp:default",
-      "opencode:default",
-      "opencode:ollama/qwen3.5:4b",
-    ]);
-    expect(choices.find((choice) => choice.id === "claude-code:haiku")?.efforts).toEqual([
-      "low",
-      "medium",
-      "high",
+      "codex:gpt-6.1-sol",
+      "antigravity:default",
+      "ollama:qwen3.5:4b",
     ]);
     expect(choices.find((choice) => choice.id === "claude-code:opus")?.efforts).toContain("max");
-    expect(choices.find((choice) => choice.id === "codex:default")?.efforts).toContain("xhigh");
-    expect(choices.at(-1)).toMatchObject({ local: true, canOrchestrate: true });
-    expect(buildAgentChoices(["codex"]).map((choice) => choice.id)).toEqual([
-      "codex:default",
-      ...CODEX_MODELS.map((model) => `codex:${model}`),
-    ]);
-    const antigravity = buildAgentChoices(["agy"])[0];
-    expect(antigravity).toMatchObject({
-      id: "antigravity:default",
-      backend: "antigravity",
-      canOrchestrate: true,
-    });
-    expect(antigravity?.efforts).toContain("xhigh");
-    expect(antigravity?.efforts).toContain("max");
-    expect(antigravity?.classification).toBe("unknown");
+    const antigravity = choices.find((choice) => choice.backend === "antigravity");
+    expect(antigravity?.model).toBeUndefined();
+    expect(antigravity?.efforts).toEqual(["default"]);
+    expect(buildAgentChoices(listed())).toEqual([]);
     expect(
-      buildAgentChoices(["claude"], [], { "claude-code:sonnet": "non-open" }).find(
+      buildAgentChoices(listed({ claude: true }), { "claude-code:sonnet": "non-open" }).find(
         (choice) => choice.id === "claude-code:sonnet",
       )?.classification,
     ).toBe("non-open");
     expect(agentCommand("antigravity", { BATON_ANTIGRAVITY_BINARY: "custom-agy" })).toBe(
       "custom-agy",
     );
-    expect(buildAgentChoices(["ollama"], ["qwen3.5:4b"])[0]).toMatchObject({
-      id: "ollama:qwen3.5:4b",
+  });
+
+  it("runs a local model on Ollama itself, alone or as a worker but never as orchestrator", () => {
+    const [local] = buildAgentChoices(listed({ ollama: ["qwen3.5:4b"] }));
+    expect(local).toMatchObject({
+      backend: "ollama",
+      model: "ollama/qwen3.5:4b",
       local: true,
       canOrchestrate: false,
     });
+    expect(local && runsAlone(local)).toBe(true);
   });
 
-  it("includes the default Codex choice followed by one choice per CODEX_MODELS entry", () => {
-    const codexChoices = buildAgentChoices(["codex"]);
-    expect(codexChoices).toHaveLength(1 + CODEX_MODELS.length);
-    expect(codexChoices[0]).toMatchObject({
-      id: "codex:default",
-      backend: "codex",
-      label: "Codex · configured model",
-    });
-    expect(codexChoices[0]?.model).toBeUndefined();
-
-    for (const [index, model] of CODEX_MODELS.entries()) {
-      expect(codexChoices[index + 1]).toMatchObject({
-        id: `codex:${model}`,
-        backend: "codex",
-        label: `Codex · ${model}`,
-        model,
-        local: false,
-        canOrchestrate: true,
-        available: true,
-        classification: "unknown",
-        efforts: codexChoices[0]?.efforts,
-      });
-    }
+  it("continues a conversation started on a configured-model entry without pinning a model", () => {
+    const choices = buildAgentChoices(listed({ codex: ["gpt-6.1-sol"], ollama: ["qwen3.5:4b"] }));
+    const resumed = conversationChoice(choices, { agent: "codex", model: "default" });
+    expect(resumed?.backend).toBe("codex");
+    expect(resumed?.model).toBeUndefined();
+    expect(conversationChoice(choices, { agent: "ollama", model: "ollama/qwen3.5:4b" })?.id).toBe(
+      "ollama:qwen3.5:4b",
+    );
+    expect(conversationChoice(choices, { agent: "opencode", model: "default" })).toBeUndefined();
+    expect(conversationChoice(choices, { agent: "codex", model: "gone" })).toBeUndefined();
   });
 
   it("keeps the orchestrator inside the selected set and auto-selects new installs", () => {
     const directory = mkdtempSync(join(tmpdir(), "baton-agent-preferences-"));
     const file = join(directory, "agents.json");
     const store = new AgentPreferenceStore(file);
-    const first = buildAgentChoices(["claude", "codex"]);
+    const first = buildAgentChoices(listed({ claude: true, codex: ["gpt-6-sol"] }));
     const initial = store.catalog(first);
     expect(initial.selected).toEqual(first.map((choice) => choice.id));
     expect(initial.orchestrator).toBe("claude-code:sonnet");
 
-    const selected = ["claude-code:haiku", "codex:default"];
-    const updated = store.update({ selected, orchestrator: "codex:default" }, first);
+    const selected = ["claude-code:haiku", "codex:gpt-6-sol"];
+    const updated = store.update({ selected, orchestrator: "codex:gpt-6-sol" }, first);
     expect(updated.selected).toEqual(selected);
-    expect(updated.orchestrator).toBe("codex:default");
-    const withNewInstall = buildAgentChoices(["claude", "codex", "amp"]);
+    expect(updated.orchestrator).toBe("codex:gpt-6-sol");
+    const withNewInstall = buildAgentChoices(
+      listed({ claude: true, codex: ["gpt-6-sol"], agy: true }),
+    );
     const refreshed = new AgentPreferenceStore(file).catalog(withNewInstall);
-    expect(refreshed.selected).toEqual([...selected, "amp:default"]);
+    expect(refreshed.selected).toEqual([...selected, "antigravity:default"]);
     expect(store.update({ selected: ["claude-code:haiku"] }, first).orchestrator).toBe(
       "claude-code:haiku",
     );
@@ -125,65 +107,31 @@ describe("installed agent catalog", () => {
     );
   });
 
-  it("exposes desktop apps missing CLIs as unavailable entries with install hints", () => {
+  it("shows why Santaro cannot use a provider, without letting it be picked", () => {
     const choices = buildAgentChoices(
-      ["opencode"],
-      [],
-      {},
-      {
-        desktopApps: ["codex", "cursor", "claude-code"],
-        discoveredModels: [
-          { id: "hf.co/org/model:Q4_K_M", source: "ollama" },
-          {
-            id: "lmstudio-community/Qwen2.5-7B-Instruct-GGUF-very-long-name".repeat(3),
-            source: "lm-studio",
-          },
-        ],
-      },
+      listed({
+        claude: true,
+        problems: [{ backend: "codex", error: "reading the Codex model list failed" }],
+      }),
     );
-
-    const codex = choices.find((c) => c.backend === "codex");
-    const cursor = choices.find((c) => c.backend === "cursor");
-    const claude = choices.find((c) => c.backend === "claude-code");
-    expect(codex).toMatchObject({ available: false, canOrchestrate: false });
-    expect(codex?.installHint).toBeTruthy();
-    expect(cursor).toMatchObject({ available: false, canOrchestrate: false });
-    expect(cursor?.installHint).toBeTruthy();
-    expect(claude).toMatchObject({ available: false, canOrchestrate: false });
-    expect(claude?.installHint).toBeTruthy();
-
-    const hf = choices.find((c) => c.id === "opencode:ollama/hf.co/org/model:Q4_K_M");
-    expect(hf).toMatchObject({ local: true, available: true, canOrchestrate: true });
-    const lm = choices.find((c) => c.id.startsWith("opencode:lm-studio/"));
-    expect(lm?.label.length).toBeLessThanOrEqual(128);
-
-    // Preferences never auto-select unavailable entries, and pick them up once installed.
-    const directory = mkdtempSync(join(tmpdir(), "baton-agent-unavailable-"));
-    const file = join(directory, "agents.json");
-    const store = new AgentPreferenceStore(file);
-    const catalog = store.catalog(choices);
-    expect(catalog.selected).not.toContain("codex:default");
-    expect(catalog.selected).not.toContain("cursor:default");
-    expect(() => store.update({ selected: ["codex:default"] }, choices)).toThrow(
+    const codex = choices.find((choice) => choice.backend === "codex");
+    expect(codex).toMatchObject({
+      available: false,
+      canOrchestrate: false,
+      installHint: "reading the Codex model list failed",
+    });
+    const store = new AgentPreferenceStore(
+      join(mkdtempSync(join(tmpdir(), "baton-agent-unavailable-")), "agents.json"),
+    );
+    expect(store.catalog(choices).selected).not.toContain("codex:unavailable");
+    expect(() => store.update({ selected: ["codex:unavailable"] }, choices)).toThrow(
       "Choose an installed agent.",
     );
-
-    const afterInstall = buildAgentChoices(
-      ["opencode", "codex"],
-      [],
-      {},
-      {
-        desktopApps: ["cursor"],
-      },
-    );
-    const refreshed = new AgentPreferenceStore(file).catalog(afterInstall);
-    expect(refreshed.selected).toContain("codex:default");
-    expect(refreshed.selected).not.toContain("cursor:default");
   });
 
   it("defaults AgentChoice.available to true for legacy payloads", () => {
     const parsed = AgentChoice.parse({
-      id: "codex:default",
+      id: "codex:gpt-6-sol",
       backend: "codex",
       label: "Codex",
       efforts: ["medium"],

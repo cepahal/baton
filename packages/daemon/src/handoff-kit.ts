@@ -10,17 +10,14 @@ import { Inbox, type InboxOptions } from "./inbox.js";
 import { type Notifier, osNotify } from "./notify.js";
 import type { Summarizer } from "./summarizer.js";
 
-/** What touches the desktop or the checkout: swapped out in tests. */
 export type HandoffDeps = {
   notify?: Notifier | undefined;
   summarize?: Summarizer | undefined;
   summarizeTimeoutMs?: number;
-  /** Bundles a session's uncommitted changes. Default: `git` in the session's folder. */
   code?: (dir: string | undefined) => Promise<CodeReply>;
   inbox?: Partial<InboxOptions>;
 };
 
-/** Inbox options shared by the local daemon and the forwarder. */
 export function inboxOptions(logger: Logger, deps: HandoffDeps): Omit<InboxOptions, "origin"> {
   return {
     logger,
@@ -29,10 +26,6 @@ export function inboxOptions(logger: Logger, deps: HandoffDeps): Omit<InboxOptio
   };
 }
 
-/**
- * `baton start`: the hub, the service and the inbox all live in this process.
- * Offers go straight to the inbox, and the only browser is this machine's.
- */
 export async function localHandoffs(options: {
   hub: Hub;
   dataDir: string;
@@ -40,7 +33,6 @@ export async function localHandoffs(options: {
   origin: () => string;
   summarize?: Summarizer | undefined;
   deps?: HandoffDeps;
-  /** Where note files and attached patches live (this machine is the hub). */
   blobs?: BlobStore;
 }): Promise<{ service: HandoffService; inbox: Inbox; store: HandoffStore }> {
   const store = new HandoffStore({
@@ -69,7 +61,6 @@ export async function localHandoffs(options: {
       ? {}
       : { summarizeTimeoutMs: deps.summarizeTimeoutMs }),
   });
-  // The inbox lives in memory: offer it the handoffs still waiting from before a restart.
   service.daemonConnected(undefined);
   return { service, inbox, store };
 }

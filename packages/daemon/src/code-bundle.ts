@@ -5,10 +5,8 @@ import { HANDOFF_PATCH_MAX, isSecretPath, redactPatch, type SkippedFile } from "
 import { type GitExec, gitExec } from "./git-exec.js";
 import type { CodeReply } from "./handoff-route.js";
 
-/** Files bigger than this stay out of a bundle. */
 export const BUNDLE_FILE_MAX = 1024 * 1024;
 
-/** A checkout's uncommitted changes as a patch against `base`. */
 export type CodeBundle = {
   base: string;
   branch: string | null;
@@ -20,11 +18,6 @@ export type CodeBundle = {
 
 export type BundleResult = { ok: true; bundle: CodeBundle } | { ok: false; reason: string };
 
-/**
- * A patch of `dir`'s working tree against HEAD: tracked changes plus untracked
- * files, without ignored files, secret-looking files, or files over 1 MB.
- * Built in a temporary index so the user's staging area is never touched.
- */
 export async function buildCodeBundle(dir: string, git: GitExec = gitExec): Promise<BundleResult> {
   const root = (await git(dir, ["rev-parse", "--show-toplevel"])).stdout.trim();
   if (!root) return { ok: false, reason: "not a git checkout" };
@@ -42,9 +35,7 @@ export async function buildCodeBundle(dir: string, git: GitExec = gitExec): Prom
     if ((await git(root, ["read-tree", "HEAD"], { env })).code !== 0) {
       return { ok: false, reason: "could not read HEAD" };
     }
-    // A fresh index has no stat data; without a refresh every file looks modified.
     await git(root, ["update-index", "-q", "--refresh"], { env });
-    // Changed and untracked files, ignored ones excluded by git itself.
     const listed = await git(
       root,
       ["ls-files", "-z", "--modified", "--others", "--deleted", "--exclude-standard"],
@@ -68,7 +59,6 @@ export async function buildCodeBundle(dir: string, git: GitExec = gitExec): Prom
     if (include.length === 0) {
       return { ok: false, reason: "no uncommitted changes to share" };
     }
-    // `--` and literal pathspecs: names are data, never options or globs.
     const added = await git(root, ["--literal-pathspecs", "add", "-A", "--", ...include], { env });
     if (added.code !== 0)
       return { ok: false, reason: `git add failed: ${firstLine(added.stderr)}` };
@@ -99,13 +89,12 @@ async function fileSize(path: string): Promise<number | undefined> {
     const s = await stat(path);
     return s.isFile() ? s.size : undefined;
   } catch {
-    return undefined; // deleted: git records the deletion
+    return undefined;
   }
 }
 
 const firstLine = (s: string) => s.trim().split("\n")[0] ?? "";
 
-/** A session's changes as the answer to "attach my code": a summary and the patch. */
 export async function codeReply(
   dir: string | undefined,
   git: GitExec = gitExec,

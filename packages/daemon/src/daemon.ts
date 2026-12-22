@@ -26,17 +26,11 @@ export type Daemon = {
   handoffs: Awaited<ReturnType<typeof localHandoffs>>;
   watcher: TranscriptWatcher;
   server: Awaited<ReturnType<typeof createServer>>;
-  /** `http://127.0.0.1:<port>` */
   url: string;
   port: number;
-  /** Stops watching, saves offsets, and closes every connection. */
   close(): Promise<void>;
 };
 
-/**
- * Starts the hub and server first, so viewers can connect, then the watcher,
- * which publishes the startup backlog into the hub.
- */
 export async function startDaemon(
   config: DaemonConfig,
   logger: Logger,
@@ -45,8 +39,6 @@ export async function startDaemon(
   const activeWindowMs = config.activeMinutes * 60_000;
   const state = await StateStore.load(config.stateFile, logger.child({ component: "state" }));
   const hubLogger = logger.child({ component: "hub" });
-  // In memory for now: a restart starts a new epoch. A persistent EventLog
-  // would let viewers resume across restarts (see docs/daemon.md).
   const log = new MemoryEventLog({
     maxBytes: config.bufferMb * 1024 * 1024,
     maxEvents: config.bufferSize,
@@ -94,8 +86,6 @@ export async function startDaemon(
     hub,
     join(dirname(config.stateFile), "published-sessions.json"),
   );
-  // Shared compute listens on the Tailscale interface, so it runs only when switched on
-  // in the app (saved in shared-compute.json) or forced with `baton start --remote`.
   const sharedCompute = new SharedComputeHost(
     dirname(config.stateFile),
     localSessions,
@@ -118,7 +108,6 @@ export async function startDaemon(
   await server.listen({ host: HOST, port: config.port });
   const address = server.server.address();
   port = typeof address === "object" && address ? address.port : config.port;
-  // Orchestrators get the network tools while the Network tab is on.
   setNetworkEndpoint({ port: () => port, enabled: () => Boolean(sharedCompute.compute) });
 
   const watcher = new TranscriptWatcher({
@@ -160,7 +149,6 @@ export async function startDaemon(
       await sharedCompute.close();
       await localSessions.close();
       await watcher.close();
-      // Stop taking requests first, so writes they make are in the flush.
       await server.close();
       await state.flush();
       await canvas.flush();
@@ -172,13 +160,10 @@ export async function startDaemon(
   return { hub, handoffs, watcher, server, url: `http://${HOST}:${port}`, port, close };
 }
 
-/** `dir` if it holds a built viewer, otherwise undefined (with a warning). */
 export async function viewerDir(dir: string, logger: Logger): Promise<string | undefined> {
   try {
     if ((await stat(join(dir, "index.html"))).isFile()) return dir;
-  } catch {
-    // fall through
-  }
+  } catch {}
   logger.warn({ webDir: dir }, "no built viewer found; run `pnpm build` to serve it at /");
   return undefined;
 }
@@ -188,7 +173,6 @@ const userField = (): { user?: string } => {
   return user === undefined ? {} : { user };
 };
 
-/** The OS user's name, or undefined when there isn't one (e.g. an arbitrary container uid). */
 export function localUserName(): string | undefined {
   try {
     return userInfo().username || undefined;

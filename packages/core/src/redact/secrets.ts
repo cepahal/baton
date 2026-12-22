@@ -1,9 +1,7 @@
 import type { BatonEvent, JsonValue } from "../event.js";
 
-/** What a masked secret is replaced with. */
 export const SECRET_MASK = "[redacted]";
 
-/** Whole-match secrets: the match itself is the secret. */
 const WHOLE: readonly RegExp[] = [
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g,
   /\bsk-ant-[A-Za-z0-9_-]{16,}/g,
@@ -20,29 +18,15 @@ const WHOLE: readonly RegExp[] = [
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
 ];
 
-/**
- * `NAME=value` / `NAME: value` where the name says it holds a secret. The name
- * stays so the reader still knows what was there. Values that are references
- * (`$VAR`, `${…}`, `process.env…`) are left alone.
- */
 const ENV_ASSIGNMENT =
   /\b([A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY)[A-Z0-9_]*\s*[=:]\s*)(["']?)(?![$({<]|https?:|\[redacted\])([^\s"'`,;]{8,})\2/g;
-/** Any-case keys (`"apiKey": "…"`, `password = '…'`), but only with a quoted value, so code like `token = next()` stays. */
 const QUOTED_ASSIGNMENT =
   /((?:\b|["'])[A-Za-z0-9_-]*(?:secret|token|password|passwd|api_?key|private_?key|access_?key)[A-Za-z0-9_-]*["']?\s*[=:]\s*)(["'])(?![$({<]|https?:|\[redacted\])([^\s"'`]{8,})\2/gi;
 
-/** `scheme://user:password@host`: the password goes. */
 const URL_PASSWORD = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)([^\s@/]{3,})@/gi;
 
-/** `Authorization: Bearer <token>` and `Bearer <token>` in curl lines. */
 const BEARER = /\b(Bearer\s+)(?!\[redacted\])([A-Za-z0-9._~+/=-]{16,})/g;
 
-/**
- * Masks things that look like credentials: provider API keys, private keys,
- * JWTs, bearer tokens, passwords in URLs, and `SECRET=…`-style assignments.
- * Pure and idempotent. A best-effort net, not a guarantee: see
- * docs/what-baton-shares.md.
- */
 export function maskSecrets(text: string): string {
   if (text.length < 8) return text;
   let out = text;
@@ -56,7 +40,6 @@ export function maskSecrets(text: string): string {
   return out;
 }
 
-/** Meta keys whose string values are identifiers or structure, never free text. */
 const STRUCTURAL_KEYS = new Set([
   "id",
   "toolUseId",
@@ -68,7 +51,6 @@ const STRUCTURAL_KEYS = new Set([
   "role",
 ]);
 
-/** `maskSecrets` on every string in a JSON value, except under structural keys. */
 export function maskSecretsDeep(value: JsonValue, key?: string): JsonValue {
   if (typeof value === "string") {
     return key !== undefined && STRUCTURAL_KEYS.has(key) ? value : maskSecrets(value);
@@ -82,10 +64,6 @@ export function maskSecretsDeep(value: JsonValue, key?: string): JsonValue {
   return value;
 }
 
-/**
- * An event with credentials masked in its text and meta. Ids, timestamps and
- * paths are untouched, so the event keeps its identity and still dedupes.
- */
 export function maskEventSecrets(event: BatonEvent): BatonEvent {
   const text = maskSecrets(event.text);
   if (event.meta === undefined) return text === event.text ? event : { ...event, text };

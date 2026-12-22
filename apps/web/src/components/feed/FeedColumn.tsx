@@ -14,11 +14,9 @@ type Props = {
   live: boolean;
   onClose(): void;
   actions?: ReactNode;
-  /** Removes the session from the hub for everyone. */
   onDelete?(): Promise<void>;
 };
 
-/** One session's header and feed. */
 export function FeedColumn({ store, sessionId, info, live, onClose, onDelete, actions }: Props) {
   const events = useSessionEvents(store, sessionId);
   const name = info?.projectName ?? events[0]?.projectPath ?? sessionId;

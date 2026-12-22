@@ -67,7 +67,6 @@ const DARWIN_TAILSCALE_PATHS = [
   "/usr/local/bin/tailscale",
 ];
 
-/** BATON_TAILSCALE_BINARY, then the usual macOS install locations, then PATH. */
 export function tailscaleBinary(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
@@ -82,7 +81,6 @@ export function tailscaleBinary(
   return "tailscale";
 }
 
-/** Runs only the local Tailscale status command; it never changes Tailscale configuration. */
 export async function readTailscaleStatus(
   env: NodeJS.ProcessEnv = process.env,
   deps: { exec?: ExecText; platform?: NodeJS.Platform; exists?: (path: string) => boolean } = {},
@@ -108,7 +106,6 @@ export async function readTailscaleStatus(
   }
 }
 
-/** Tailscale IPv4 (100.64.0.0/10) or IPv6 (fd7a:115c:a1e0::/48) address. */
 export function isTailscaleAddress(address: string): boolean {
   const normalized =
     address
@@ -117,7 +114,6 @@ export function isTailscaleAddress(address: string): boolean {
       .split("%")[0] ?? "";
   const mapped = normalized.startsWith("::ffff:") ? normalized.slice(7) : normalized;
   const parts = mapped.split(".");
-  // Exactly four plain decimal octets: no empty, hex, signed or padded-with-junk parts.
   if (parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part))) {
     const octets = parts.map(Number);
     if (octets.some((part) => part > 255)) return false;

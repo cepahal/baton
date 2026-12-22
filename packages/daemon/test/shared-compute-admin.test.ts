@@ -42,7 +42,6 @@ describe("admin-hosted workspace", () => {
     writeFileSync(join(repo, "a.txt"), "one\n");
     git(repo, "add", ".");
     git(repo, "commit", "-qm", "init");
-    // Uncommitted tracked edits on the admin are part of the pull.
     writeFileSync(join(repo, "a.txt"), "one\ntwo\n");
 
     const pulled = await bundleForPull(admin, "app", undefined);
@@ -64,11 +63,9 @@ describe("admin-hosted workspace", () => {
     );
     expect(result.branch).toBe("baton/remote-00000000-0000-4000-8000-000000000001");
     expect(git(repo, "show", `${result.branch}:b.txt`)).toBe("new");
-    // The admin's own checkout is untouched.
     expect(readFileSync(join(repo, "a.txt"), "utf8").replaceAll("\r", "")).toBe("one\ntwo\n");
     expect(() => readFileSync(join(repo, "b.txt"))).toThrow();
 
-    // A second pull ships only what the follower lacks, and still checks out.
     const again = await bundleForPull(admin, "app", pulled.commit);
     expect(again.bundle.length).toBeLessThan(pulled.bundle.length * 2);
     await checkoutPulled(mirror, again, "00000000-0000-4000-8000-000000000002");
@@ -129,7 +126,6 @@ describe("admin-hosted workspace", () => {
       const status = (await app.inject({ url: "/local/remote", headers })).json();
       expect(status.enabled).toBe(true);
       expect(readFileSync(join(state, "shared-compute.json"), "utf8")).toContain('"admin"');
-      // From Claude's panel, the same routes go through the MCP bridge.
       const viaPanel = await app.inject({
         url: "/mcp-app/action",
         method: "POST",

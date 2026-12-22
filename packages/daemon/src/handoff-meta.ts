@@ -3,27 +3,17 @@ import { join } from "node:path";
 import { AgentId, CommitId, HANDOFF_ID_PATTERN } from "@baton/core";
 import { z } from "zod";
 
-/**
- * `.baton/handoffs/<id>/handoff.json`: what the local `baton handoff apply`
- * and `baton handoff start` commands need, written next to the markdown when a
- * handoff is accepted.
- */
 export const HandoffMeta = z.object({
   id: z.string().regex(HANDOFF_ID_PATTERN),
-  /** The receiving session's agent. */
   agent: AgentId,
   sender: z.string().max(64),
-  /** The sender's repo, or null outside git. */
   repoId: z.string().nullable(),
   branch: z.string().max(256).nullable(),
-  /** The commit `changes.patch` is against. */
   base: CommitId.nullable(),
-  /** Whether `changes.patch` was written. */
   patch: z.boolean(),
 });
 export type HandoffMeta = z.infer<typeof HandoffMeta>;
 
-/** Reads a written handoff's `handoff.json` from `dir`, or explains why it can't. */
 export async function readHandoffMeta(
   dir: string,
   id: string,

@@ -4,7 +4,6 @@ import { Caret, EventCard } from "./EventCard.js";
 
 type Props = { agentId: string | undefined; events: readonly BatonEvent[] };
 
-/** A subagent's run of events, collapsed by default. */
 export function SidechainGroup({ agentId, events }: Props) {
   const [open, setOpen] = useState(false);
   return (

@@ -18,13 +18,7 @@ import {
 } from "./versioned-file.js";
 
 export const PAIR_REQUEST_TTL_MS = 10 * 60_000;
-/** Incoming (and outgoing) pairing requests that may be waiting at once. */
 export const MAX_PENDING_PER_DIRECTION = 16;
-/**
- * Nonces are remembered per sender and only until the message they came with would be refused
- * as too old anyway, so one sender's traffic can never push out another sender's entries.
- * The cap sits above what the per-address request limit allows within an ordinary message's lifetime.
- */
 export const MAX_NONCES_PER_SENDER = 2048;
 const ORDINARY_NONCE_TTL_MS = SIGNED_MESSAGE_MAX_AGE_MS + SIGNED_MESSAGE_FUTURE_SKEW_MS;
 const PAIRING_NONCE_TTL_MS = PAIR_REQUEST_TTL_MS + SIGNED_MESSAGE_FUTURE_SKEW_MS;
@@ -46,7 +40,6 @@ const Identity = z.object({
 const Peer = z.object({
   identity: Identity,
   address: z.string(),
-  /** The peer's Tailscale node ID, used to follow its address when it changes. */
   tailnetId: z.string().min(1).max(256).optional(),
   pairedAt: z.string(),
   lastSeen: z.string().optional(),
@@ -60,9 +53,7 @@ const Pending = z.object({
   expiresAt: z.number().int().nonnegative(),
   acceptedHere: z.boolean(),
   acceptedThere: z.boolean(),
-  /** Six-digit code both screens must show; known once both public keys are. */
   code: z.string().optional(),
-  /** The sender is already paired here (e.g. it revoked us while we were offline). */
   repair: z.boolean().optional(),
 });
 const AuditEvent = z.object({
@@ -72,10 +63,8 @@ const AuditEvent = z.object({
   detail: z.string().optional(),
 });
 const SeenNonce = z.object({
-  /** Fingerprint of the signing machine; empty for nonces saved before they were kept per sender. */
   sender: z.string(),
   nonce: z.string(),
-  /** Until when a replay of this nonce could still be accepted. */
   until: z.number().int().nonnegative(),
 });
 const RevokeNotice = z.object({
@@ -102,14 +91,8 @@ const emptyState = (): SavedState => ({
   revokeQueue: [],
 });
 
-/**
- * The remote peers file. Version 0 was the bare `{ version: 1, peers, … }`
- * object; records are checked one by one so one bad entry never loses the rest.
- */
-/** What the peer store needs to know about a Tailscale node to follow a paired machine to it. */
 export type TailnetNodeRef = { id: string; addresses: readonly string[] };
 
-// Version 2 keeps each used nonce with its sender and expiry; version 1 had bare strings.
 export const REMOTE_PEERS_FILE: VersionedSpec<SavedState> = {
   what: "remote peers",
   version: 2,
@@ -154,12 +137,6 @@ export const REMOTE_PEERS_FILE: VersionedSpec<SavedState> = {
   },
 };
 
-/**
- * Six digits both people read off their screens, like a Bluetooth pairing
- * code: SHA-256 over both public keys (sorted, so both sides agree) and the
- * request challenge. A man in the middle would have to hand each side a
- * different key, and then the codes differ.
- */
 export function comparisonCode(keyA: string, keyB: string, challengeValue: string): string {
   const [first, second] = [keyA, keyB].sort();
   const digest = createHash("sha256").update(`${first}\n${second}\n${challengeValue}`).digest();
@@ -179,7 +156,6 @@ function challenge() {
   return randomBytes(32).toString("base64url");
 }
 
-/** Persisted mutual machine approvals; a remote acceptance alone never creates a peer. */
 export class RemotePeerStore {
   #state: SavedState = emptyState();
   #queued = false;
@@ -193,13 +169,11 @@ export class RemotePeerStore {
     if (initial) this.#state = initial;
   }
 
-  /** Loads (and migrates) the saved file. Throws only on a newer file or an unreadable one. */
   static async load(file: string, logger?: Logger): Promise<RemotePeerStore> {
     const saved = await loadVersioned(file, REMOTE_PEERS_FILE, logger);
     return new RemotePeerStore(file, saved, logger);
   }
 
-  /** Resolves once every queued write has reached the disk. */
   flush(): Promise<void> {
     return this.#chain;
   }
@@ -222,7 +196,6 @@ export class RemotePeerStore {
     };
   }
 
-  /** Pairing notices still to deliver to machines that were revoked while offline. */
   revokeQueue(now = Date.now()): RevokeNotice[] {
     this.#state.revokeQueue = this.#state.revokeQueue.filter(
       (notice) => now - notice.queuedAt < REVOKE_NOTICE_TTL_MS,
@@ -250,7 +223,6 @@ export class RemotePeerStore {
     this.#save();
   }
 
-  /** Follows a paired machine to a new Tailscale address (or learns its node ID). */
   updatePeerLocation(machineId: string, location: { address?: string; tailnetId?: string }) {
     const peer = this.find(machineId);
     if (!peer) return;
@@ -323,15 +295,12 @@ export class RemotePeerStore {
       throw new Error("The pairing challenge is invalid or expired.");
     }
     this.#assertUnused(verified.sender.fingerprint, verified.nonce);
-    // A machine we already trust asks again: it most likely revoked us while we were offline.
-    // That is a fresh pairing decision for this machine's owner, never an automatic one.
     const repair = this.#state.peers.some(
       (peer) => peer.identity.fingerprint === verified.sender.fingerprint,
     );
     if (this.#state.pending.some((item) => item.id === payload.requestId)) {
       throw new Error("This pairing request was already received.");
     }
-    // One waiting request per sender; a newer one replaces it.
     this.#state.pending = this.#state.pending.filter(
       (item) =>
         !(item.direction === "incoming" && item.peer?.fingerprint === verified.sender.fingerprint),
@@ -344,7 +313,6 @@ export class RemotePeerStore {
       name: verified.sender.name,
       os: verified.sender.os,
     });
-    // Only a request that becomes a waiting entry (one per sender, capped) is remembered.
     this.#recordNonce(verified.sender.fingerprint, verified.nonce, now, PAIRING_NONCE_TTL_MS);
     this.#state.pending.push({
       id: z.uuid().parse(payload.requestId),
@@ -441,7 +409,6 @@ export class RemotePeerStore {
       throw new Error("The commit does not match both local approvals.");
     }
     this.#recordNonce(verified.sender.fingerprint, verified.nonce, now, PAIRING_NONCE_TTL_MS);
-    // The initiator chose the node; here all we know is where the commit came from.
     this.#addPeer(pending, now, nodes.find((node) => node.addresses.includes(sourceAddress))?.id);
     this.#event(pending.id, "paired", now);
     this.#save();
@@ -536,12 +503,6 @@ export class RemotePeerStore {
     return this.#state.peers.find((peer) => peer.identity.machineId === machineId);
   }
 
-  /**
-   * Authenticates ordinary requests against the saved key and the Tailscale source address.
-   * A paired machine whose address changed is still found by its (signed) fingerprint, and
-   * followed to the new address only if `nodes` (Tailscale's current status) says that address
-   * belongs to the node it was paired from.
-   */
   authenticate(
     input: unknown,
     sourceAddress: string,
@@ -588,7 +549,6 @@ export class RemotePeerStore {
     return pending;
   }
 
-  /** Refuses a nonce this sender already used. Reads only: nothing is stored for an unbound message. */
   #assertUnused(sender: string, nonce: string) {
     const used = this.#state.seenNonces.some(
       (seen) => seen.nonce === nonce && (seen.sender === sender || seen.sender === ""),
@@ -596,11 +556,9 @@ export class RemotePeerStore {
     if (used) throw new Error("This signed request was already used.");
   }
 
-  /** Remembers a nonce of a message that matched a known peer or pending request. */
   #recordNonce(sender: string, nonce: string, now: number, ttlMs: number) {
     const live = this.#state.seenNonces.filter((seen) => seen.until > now);
     live.push({ sender, nonce, until: now + ttlMs });
-    // One sender can only push out its own oldest entries.
     let own = live.filter((seen) => seen.sender === sender).length;
     this.#state.seenNonces = live.filter(
       (seen) => seen.sender !== sender || own-- <= MAX_NONCES_PER_SENDER,
@@ -628,7 +586,6 @@ export class RemotePeerStore {
     this.#state.peers.push({
       identity: pending.peer as PublicMachineIdentity,
       address: pending.target.address,
-      // An outgoing request chose the node; an incoming one learned it from Tailscale's status at commit.
       ...(pending.direction === "outgoing"
         ? { tailnetId: pending.target.tailnetId }
         : learnedTailnetId

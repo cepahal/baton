@@ -6,17 +6,11 @@ export interface PathMatch {
   end: number;
 }
 
-// Windows drive-letter paths (backslash or forward-slash) or POSIX absolute paths (at least 2 segments).
-// Preceded by start of string, whitespace, or common enclosing punctuation.
 const PATH_RE =
   /(^|[\s"'`([{<])((?:[A-Za-z]:[\\/][^\s"'`<>|*?()[\]{},;]+)|(?:\/(?:[A-Za-z0-9._@-]+\/)+[A-Za-z0-9._@-]+))/g;
 
 const TRAILING_PUNCT_RE = /[.:!?]+$/;
 
-/**
- * Find Windows (e.g. `C:\foo\bar`, `C:/foo/bar`) and POSIX (e.g. `/Users/a/b`)
- * absolute file/folder paths in arbitrary text.
- */
 export function findPaths(text: string): PathMatch[] {
   const matches: PathMatch[] = [];
   for (const m of text.matchAll(PATH_RE)) {
@@ -24,7 +18,6 @@ export function findPaths(text: string): PathMatch[] {
     const raw = m[2];
     if (!raw) continue;
 
-    // Strip trailing sentence punctuation (e.g. "See C:\foo\bar.ts.")
     const cleaned = raw.replace(TRAILING_PUNCT_RE, "");
     if (!cleaned) continue;
 
@@ -38,9 +31,6 @@ export function findPaths(text: string): PathMatch[] {
 
 export type TextSegment = { type: "text"; value: string } | { type: "path"; value: string };
 
-/**
- * Split text into alternating plain-text and detected-path segments.
- */
 export function splitTextWithPaths(text: string): TextSegment[] {
   const matches = findPaths(text);
   if (matches.length === 0) return [{ type: "text", value: text }];
@@ -69,10 +59,6 @@ function isLoopbackPage(): boolean {
   return typeof window !== "undefined" && LOOPBACK_HOSTS.has(window.location.hostname);
 }
 
-/**
- * Open a file/folder path in the OS via the desktop bridge (WebView2 or WKWebView),
- * fall back to `POST /local/reveal` when on loopback, or copy it to the clipboard.
- */
 export async function openOsPath(rawPath: string): Promise<"opened" | "copied" | "failed"> {
   const parsed = OpenPathRequestSchema.safeParse({ type: "open-path", path: rawPath });
   if (!parsed.success) return "failed";
@@ -89,9 +75,7 @@ export async function openOsPath(rawPath: string): Promise<"opened" | "copied" |
         body: JSON.stringify({ path: parsed.data.path }),
       });
       if (response.ok) return "opened";
-    } catch {
-      // Fall through to clipboard copy.
-    }
+    } catch {}
   }
 
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {

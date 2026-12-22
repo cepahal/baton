@@ -1,9 +1,7 @@
 import { BlobId, HANDOFF_PATCH_MAX, NOTE_FILE_MAX_BYTES } from "@baton/core";
 
-/** Largest file fetched: a note file or a handoff's patch. */
 const FETCH_MAX_BYTES = Math.max(NOTE_FILE_MAX_BYTES, HANDOFF_PATCH_MAX);
 
-/** The team server's HTTP base for a `--server` URL given as ws(s) or http(s). */
 export function httpBase(server: string): string {
   const url = new URL(server);
   if (url.protocol === "ws:") url.protocol = "http:";
@@ -14,10 +12,6 @@ export function httpBase(server: string): string {
   return url.toString().replace(/\/$/, "");
 }
 
-/**
- * Fetches a sticky note's file or a handoff's patch from the team server,
- * checking it is the file asked for (its SHA-256) and not too big.
- */
 export function remoteBlobFetcher(
   server: string,
   token: string,

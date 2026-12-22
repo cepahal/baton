@@ -76,7 +76,6 @@ describe("mergeByTime", () => {
     const a2 = event("a", "a2", "2026-11-01T00:00:01.000Z");
     const b1 = event("b", "b1", "2026-11-01T00:00:03.000Z");
     const merged = mergeByTime([a1, a2, b1]).map((e) => e.text);
-    // A global sort by ts would put a2 before a1.
     expect(merged.indexOf("a1")).toBeLessThan(merged.indexOf("a2"));
     expect(merged).toEqual(["b1", "a1", "a2"]);
   });
@@ -216,7 +215,7 @@ describe("team server", () => {
 
     const batch = [event(SESSION_A, "one"), event(SESSION_A, "two")];
     await sink.publish(batch);
-    await sink.publish(batch); // a resend after a crash: same ids
+    await sink.publish(batch);
     await sink.publish([event(SESSION_B, "three")], { backlog: true });
     await sink.drained();
 
@@ -291,7 +290,6 @@ describe("team server", () => {
       queueMb: 1,
     };
     const file = dirs.transcript(SESSION_A);
-    // Only /home/dev/proj is shared; SESSION_B, in another folder, must never arrive.
     await writeSharing(sharingFilePath(dirs.stateFile), {
       paused: false,
       repos: [],

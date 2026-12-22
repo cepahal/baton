@@ -9,11 +9,9 @@ export type Handoffs = {
   added(handoff: Handoff): void;
 };
 
-/** Every handoff the hub knows, kept live by `handoff` messages on the socket. */
 export function useHandoffs(live: boolean): Handoffs {
   const [handoffs, setHandoffs] = useState<Handoff[]>([]);
 
-  // On load and on each (re)connect: updates sent while the socket was down are missed.
   useEffect(() => {
     if (!live || embedded) return;
     const abort = new AbortController();

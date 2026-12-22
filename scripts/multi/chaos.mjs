@@ -1,10 +1,3 @@
-// pnpm test:chaos — the multi-machine test, with faults injected mid-stream:
-//   - bob's daemon is killed with SIGKILL (its supervisor loop restarts it), and
-//   - alice's machine is cut off the network for 30 s, and
-//   - carol's machine is paused for 30 s (a laptop lid closed: every process
-//     frozen, sockets left open but silent), then resumed.
-// Replays run slower here so the faults land while sessions are still live.
-// Afterwards it checks that no event was lost or duplicated.
 import { PROJECT } from "./fleet.mjs";
 import {
   check,
@@ -31,7 +24,6 @@ const expected = expectedKinds();
 const want = (name) => expected.get(name)?.length ?? 0;
 const have = async (name) => (await progress()).perMachine.get(name)?.length ?? 0;
 
-/** Waits until `name` has delivered at least `fraction` of its session. */
 async function waitForShare(name, fraction) {
   for (;;) {
     const n = await have(name);

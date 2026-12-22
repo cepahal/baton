@@ -8,7 +8,6 @@ import {
   type VersionedSpec,
 } from "./versioned-file.js";
 
-/** The notes file. Version 0 was a bare array of notes. */
 export const NOTES_FILE: VersionedSpec<Note[]> = {
   what: "notes",
   version: 1,
@@ -16,7 +15,6 @@ export const NOTES_FILE: VersionedSpec<Note[]> = {
   parse: parseRecords(Note, NOTES_MAX),
 };
 
-/** Ids: "n" + 10 base-36 characters. */
 export function newNoteId(): string {
   const alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
   let id = "n";
@@ -25,7 +23,6 @@ export function newNoteId(): string {
 }
 
 export type NoteStoreOptions = {
-  /** Where notes are saved (debounced). Default: in memory only. */
   file?: string;
   logger?: Logger;
   saveDelayMs?: number;
@@ -33,11 +30,6 @@ export type NoteStoreOptions = {
   newId?: () => string;
 };
 
-/**
- * The canvas's sticky notes, shared by everyone on the hub. A JSON file, not a
- * database: notes are few (NOTES_MAX) and small; their files live in the
- * BlobStore.
- */
 export class NoteStore {
   readonly #notes = new Map<string, Note>();
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -45,10 +37,6 @@ export class NoteStore {
 
   constructor(readonly options: NoteStoreOptions = {}) {}
 
-  /**
-   * Reads the saved file, if any, upgrading older versions. Never loses data
-   * (see `loadVersioned`); throws if the file is newer than this build.
-   */
   async load(): Promise<void> {
     const file = this.options.file;
     if (file === undefined) return;
@@ -68,7 +56,6 @@ export class NoteStore {
     return this.#notes.size;
   }
 
-  /** A new note, or undefined when the canvas already holds NOTES_MAX. */
   create(body: NoteCreate): Note | undefined {
     if (this.#notes.size >= NOTES_MAX) return undefined;
     const at = this.#now();
@@ -90,7 +77,6 @@ export class NoteStore {
     return note;
   }
 
-  /** The changed note, the same note when nothing changed, or undefined if it's gone. */
   update(id: string, patch: NotePatch): { note: Note; changed: boolean } | undefined {
     const prev = this.#notes.get(id);
     if (!prev) return undefined;
@@ -107,7 +93,6 @@ export class NoteStore {
     return { note: next, changed: true };
   }
 
-  /** Takes a note down; returns it, or undefined if it wasn't there. */
   remove(id: string): Note | undefined {
     const note = this.#notes.get(id);
     if (!note) return undefined;
@@ -116,14 +101,12 @@ export class NoteStore {
     return note;
   }
 
-  /** Every file some note holds. */
   blobsInUse(): Set<string> {
     const out = new Set<string>();
     for (const n of this.#notes.values()) for (const f of n.files) out.add(f.sha256);
     return out;
   }
 
-  /** Writes any pending change now. */
   async flush(): Promise<void> {
     if (this.#timer !== undefined) {
       clearTimeout(this.#timer);

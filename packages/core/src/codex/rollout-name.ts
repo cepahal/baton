@@ -1,12 +1,7 @@
-/** What a Codex rollout file name says about the session it belongs to. */
 export type RolloutName = {
-  /** `YYYY-MM-DDTHH-MM-SS`, local time; sorts in creation order. */
   time: string;
-  /** The thread (Baton session) the file belongs to. */
   threadId: string;
-  /** Set on segment files, which continue `threadId` after a rewind. */
   segmentId?: string;
-  /** `.jsonl.zst`: compressed by Codex once the session went idle. */
   compressed: boolean;
 };
 
@@ -16,7 +11,6 @@ const ROLLOUT_NAME_RE = new RegExp(
   "i",
 );
 
-/** Parses `rollout-<time>-<threadId>[_<segmentId>].jsonl[.zst]`; `undefined` for other names. */
 export function parseRolloutName(path: string): RolloutName | undefined {
   const name = path.split(/[\\/]/).pop() ?? path;
   const m = ROLLOUT_NAME_RE.exec(name);

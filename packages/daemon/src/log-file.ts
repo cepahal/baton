@@ -3,27 +3,17 @@ import * as zlib from "node:zlib";
 
 const CHUNK_BYTES = 256 * 1024;
 
-/** `x.jsonl.zst` → `x.jsonl`. Codex compresses an idle rollout under that name. */
 export const livePath = (path: string): string => path.replace(/\.zst$/i, "");
-/** `x.jsonl` → `x.jsonl.zst`. */
 export const compressedPath = (path: string): string => `${livePath(path)}.zst`;
 export const isCompressed = (path: string): boolean => /\.zst$/i.test(path);
 
-/** A session log opened for reading: a plain file read in place, or a `.zst` decompressed whole. */
 export type LogFile = {
   readonly path: string;
-  /** Bytes of log text; for `.zst`, the decompressed size. */
   readonly size: number;
-  /**
-   * File identity, to spot a replaced file. `undefined` for `.zst`: offsets
-   * count bytes of the text, which the compressed copy shares with the original.
-   */
   readonly ino: string | undefined;
-  /** Feeds `[start, end)` to `onChunk`; returns where reading stopped (end, or EOF if sooner). */
   read(start: number, end: number, onChunk: (chunk: Buffer) => void): Promise<number>;
 };
 
-/** Size and identity of a plain file. */
 export async function fileIdentity(
   path: string,
 ): Promise<{ size: number; ino: string | undefined }> {
@@ -51,7 +41,6 @@ export async function openLog(path: string): Promise<LogFile> {
   return { path, size, ino, read: (start, end, onChunk) => readRange(path, start, end, onChunk) };
 }
 
-/** Thrown for `.zst` logs when this Node has no zstd (it arrived in 22.15 / 23.8). */
 export class ZstdUnavailableError extends Error {
   readonly code = "ERR_BATON_NO_ZSTD";
   constructor() {
@@ -59,11 +48,9 @@ export class ZstdUnavailableError extends Error {
   }
 }
 
-/** Can this Node.js read `.zst` logs? */
 export const zstdAvailable = (): boolean =>
   typeof Reflect.get(zlib, "zstdDecompress") === "function";
 
-/** `zlib.zstdDecompress`, looked up at runtime: Baton supports Node versions without it. */
 function zstdDecompress(input: Buffer): Promise<Buffer> {
   const fn: unknown = Reflect.get(zlib, "zstdDecompress");
   if (typeof fn !== "function") return Promise.reject(new ZstdUnavailableError());

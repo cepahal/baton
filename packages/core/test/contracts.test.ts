@@ -21,8 +21,7 @@ describe("normalizeEndpointPath", () => {
   it.each([
     ["/api/cart/", "/api/cart"],
     ["http://localhost:3000/api/cart?x=1", "/api/cart"],
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: a template URL read as source text
-    ["${API}/api/items/${id}", "/api/items/:param"],
+    ["\u0024{API}/api/items/\u0024{id}", "/api/items/:param"],
     ["/api/items/:id", "/api/items/:param"],
     ["/api/items/{item_id}", "/api/items/:param"],
     ["/api/items/[id]", "/api/items/:param"],

@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { buildAgentChoices } from "../src/agent-catalog.js";
 import { buildLaunchPlan } from "../src/orchestrator-runner.js";
 import { checkoutRoot, currentVersionWarning } from "../src/version-check.js";
+import { listed } from "./santaro-listing.js";
 
 function checkout(version: string | undefined): string {
   const root = mkdtempSync(join(tmpdir(), "baton-version-"));
@@ -39,7 +40,9 @@ describe("version check", () => {
   });
 
   it("puts the warning first in what the orchestrator model is told", () => {
-    const choice = buildAgentChoices(["claude"]).find((item) => item.model === "haiku");
+    const choice = buildAgentChoices(listed({ claude: true })).find(
+      (item) => item.model === "haiku",
+    );
     if (!choice) throw new Error("Haiku should appear in this deterministic catalog.");
     const plan = buildLaunchPlan({
       run: {

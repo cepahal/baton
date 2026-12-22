@@ -9,7 +9,7 @@ import {
 import { EventStore } from "../src/lib/event-store.js";
 import { buildFeedRows } from "../src/lib/feed-rows.js";
 import { latestOnly } from "../src/lib/latest-only.js";
-import { formatAgo, isLive } from "../src/lib/time.js";
+import { formatAgo, formatDuration, isLive } from "../src/lib/time.js";
 
 function ev(seq: number, extra: Partial<BatonEvent> = {}): BatonEvent {
   return {
@@ -109,7 +109,6 @@ describe("ConnectionManager", () => {
       setTimer: (fn, ms) => timers.push({ fn, ms }),
       clearTimer: () => {},
     });
-    /** Reconnect timers, without the stable-connection timers. */
     const backoffs = () => timers.filter((t) => t.ms !== STABLE_MS);
     return { sockets, timers, backoffs, received, manager };
   }
@@ -217,5 +216,18 @@ describe("latestOnly", () => {
     pending[0]?.("old");
     await first;
     expect(seen).toEqual(["new"]);
+  });
+});
+
+describe("a turn's work", () => {
+  it("groups activity until the reply that ends it", () => {
+    const working = (seq: number) => ev(seq, { kind: "thinking", meta: { activity: true } });
+    const rows = buildFeedRows([working(1), working(2), ev(3), working(4)]);
+
+    expect(rows.map((row) => row.type)).toEqual(["work", "event", "work"]);
+    expect(rows[0]).toMatchObject({ endedAt: ev(3).ts });
+    expect(rows[2]).toMatchObject({ endedAt: undefined });
+    expect(formatDuration(134_000)).toBe("2m 14s");
+    expect(formatDuration(9_000)).toBe("9s");
   });
 });

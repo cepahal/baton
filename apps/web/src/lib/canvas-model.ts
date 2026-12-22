@@ -7,21 +7,14 @@ import type {
   TouchedFile,
 } from "@baton/core";
 
-/** Session card size on the canvas, px. */
 export const CARD_W = 236;
 export const CARD_H = 132;
-/** Space a repo group leaves around its cards: header height and padding. */
 export const GROUP_HEAD = 44;
 export const GROUP_PAD = 16;
-/** A card joining cards of its repo lands this far (corner to corner) from one of them. */
 export const SPAWN_DISTANCE = 2 * CARD_W;
 
 type KnownDomain = Exclude<DomainLabel, "unknown">;
 
-/**
- * Domain pairs with a distinct flow between them, upstream first: a link
- * between such sessions gets an arrow pointing downstream.
- */
 export const DOMAIN_FLOWS: readonly (readonly [KnownDomain, KnownDomain])[] = [
   ["frontend", "backend"],
   ["backend", "data"],
@@ -30,23 +23,17 @@ export const DOMAIN_FLOWS: readonly (readonly [KnownDomain, KnownDomain])[] = [
 ];
 
 export type CanvasCard = {
-  /** Canvas key: `session:<sessionId>`. */
   key: string;
   groupKey: string;
   session: SessionInfo;
-  /** Top-left corner, in canvas coordinates. */
   position: CanvasPoint;
-  /** The domain to show; undefined when it couldn't be determined (shown blank). */
   domain: { label: KnownDomain; confidence: number; manual: boolean } | undefined;
 };
 
 export type CanvasGroup = {
-  /** `repo:<repoId>`, or `repo:dir:<projectPath>` outside git. */
   key: string;
   title: string;
-  /** Full repoId, or the folder for sessions outside git. */
   subtitle: string;
-  /** The box drawn around the group's cards. */
   position: CanvasPoint;
   width: number;
   height: number;
@@ -57,15 +44,11 @@ export type LinkLevel = "none" | "file" | "lines";
 
 export type CanvasLink = {
   key: string;
-  /** The upstream card when the link has a direction. */
   source: string;
   target: string;
   label: string;
-  /** Files both sessions wrote (repo-relative). */
   shared: string[];
-  /** `lines`: some shared file's written line ranges overlap; `file`: only files in common. */
   level: LinkLevel;
-  /** The two domains form a flow (see `DOMAIN_FLOWS`), from source to target. */
   directed: boolean;
   santaro?: true;
 };
@@ -79,26 +62,25 @@ type CanvasOptions = {
 
 export const cardKey = (sessionId: string) => `session:${sessionId}`;
 
-/**
- * The canvas: every session with a saved position, as a card where it was put,
- * grouped by repo, each group's cards linked to one another. A session appears
- * at most once, however many times it's listed.
- */
 export function buildCanvas(
   sessions: readonly SessionInfo[],
   positions: CanvasPositions,
   options: CanvasOptions = {},
 ): CanvasModel {
   const groups = new Map<string, { title: string; subtitle: string; cards: CanvasCard[] }>();
+  const keyOf = options.personal ? taskKeys(dedupe(sessions)) : groupKey;
+  const titleOf = options.personal ? taskTitle : groupTitle;
   for (const session of dedupe(sessions)) {
     const key = cardKey(session.sessionId);
     const position = positions[key];
     if (!position) continue;
-    const gk = groupKey(session);
+    const gk = keyOf(session);
     let g = groups.get(gk);
     if (!g) {
-      g = { ...groupTitle(session), cards: [] };
+      g = { ...titleOf(session), cards: [] };
       groups.set(gk, g);
+    } else if (leadsTask(session) || !isSantaro(session)) {
+      g.title = titleOf(session).title;
     }
     g.cards.push({ key, groupKey: gk, session, position, domain: cardDomain(session) });
   }
@@ -112,7 +94,6 @@ export function buildCanvas(
   return { groups: out, links: [...links, ...santaroLinks(cards, options)] };
 }
 
-/** The box around a group's cards, leaving room for the header. */
 export function groupBox(
   cards: readonly Pick<CanvasCard, "position">[],
 ): Pick<CanvasGroup, "position" | "width" | "height"> {
@@ -127,12 +108,6 @@ export function groupBox(
   };
 }
 
-/**
- * Where a session dropped at `drop` (canvas coordinates) goes. The card is
- * centred where it's dropped, unless its repo already has cards on the
- * canvas: then it lands `SPAWN_DISTANCE` from the one nearest the drop, in a
- * random direction that doesn't cover another card. `random` returns [0, 1).
- */
 export function placeDrop(
   session: SessionInfo,
   drop: CanvasPoint,
@@ -168,11 +143,9 @@ export function placeDrop(
 
 const round = (p: CanvasPoint): CanvasPoint => ({ x: Math.round(p.x), y: Math.round(p.y) });
 
-/** Cards with these top-left corners would overlap (with some breathing room). */
 const overlaps = (a: CanvasPoint, b: CanvasPoint) =>
   Math.abs(a.x - b.x) < CARD_W + 24 && Math.abs(a.y - b.y) < CARD_H + 24;
 
-/** One entry per sessionId: the most recently active. */
 export function dedupe(sessions: readonly SessionInfo[]): SessionInfo[] {
   const byId = new Map<string, SessionInfo>();
   for (const s of sessions) {
@@ -188,6 +161,10 @@ function projectKey(s: SessionInfo): string {
 
 export function isSantaro(s: SessionInfo): boolean {
   return s.santaro !== undefined || s.sessionId.startsWith("santaro:");
+}
+
+function leadsTask(s: SessionInfo): boolean {
+  return s.santaro?.role === "prompt" || s.santaro?.role === "orchestrator";
 }
 
 export function groupKey(s: SessionInfo): string {
@@ -224,68 +201,333 @@ export function groupTitle(s: SessionInfo): { title: string; subtitle: string } 
   return { title: `${project.title || "Santaro"} · ${label}`, subtitle: project.subtitle };
 }
 
-/** Staggered, deterministic placement leaves room for cards, labels, and links. */
-export function personalLayout(sessions: readonly SessionInfo[]): CanvasPositions {
-  const positions: CanvasPositions = {};
-  const groups = new Map<string, SessionInfo[]>();
-  for (const session of dedupe(sessions)) {
-    const key = groupKey(session);
-    const cards = groups.get(key) ?? [];
-    cards.push(session);
-    groups.set(key, cards);
-  }
-  const columns = [1, 0, 2] as const;
-  const nextY = [135, 75, 155];
-  const widths = [CARD_W, CARD_W, CARD_W];
-  const ordered = [...groups].sort(([left, a], [right, b]) => {
-    const isParent = (cards: readonly SessionInfo[]) =>
-      cards.some(
-        (card) => card.santaro?.role === "prompt" || card.santaro?.role === "orchestrator",
-      );
-    return Number(isParent(b)) - Number(isParent(a)) || left.localeCompare(right);
-  });
-  const clusters = ordered.map(([, cards], index) => ({
-    cards,
-    column: columns[index % columns.length] ?? 1,
-  }));
-  for (const { cards, column } of clusters) {
-    if (cards.length > 1 && !cards.some((card) => card.santaro?.role === "prompt"))
-      widths[column] = CARD_W * 2 + 72;
-  }
-  const nextX = [
-    72,
-    72 + (widths[0] ?? CARD_W) + 104,
-    280 + (widths[0] ?? CARD_W) + (widths[1] ?? CARD_W),
+const taskName = (ref: string) => ref.replace(/^santaro-(prompt|orchestrator):/, "");
+
+export function taskKeys(sessions: readonly SessionInfo[]): (session: SessionInfo) => string {
+  const byId = new Map(sessions.map((session) => [session.sessionId, session]));
+  const root = (session: SessionInfo): string => {
+    const seen = new Set<string>();
+    let current = session;
+    while (!seen.has(current.sessionId)) {
+      seen.add(current.sessionId);
+      const ref = current.santaro?.parentSessionId;
+      if (!ref) break;
+      const parent = byId.get(ref) ?? byId.get(taskName(ref));
+      if (!parent) return taskName(ref);
+      current = parent;
+    }
+    return taskName(current.sessionId);
+  };
+  const delegated = new Set(sessions.filter(isSantaro).map(root));
+  return (session) =>
+    isSantaro(session) || delegated.has(session.sessionId)
+      ? `santaro:task:${root(session)}`
+      : projectKey(session);
+}
+
+export function taskTitle(s: SessionInfo): { title: string; subtitle: string } {
+  const project = projectTitle(s);
+  if (!isSantaro(s)) return project;
+  const task = (leadsTask(s) ? s.santaro?.title : undefined) ?? "Delegated task";
+  const short = task.length > 48 ? `${task.slice(0, 47)}…` : task;
+  return { title: `${project.title || "Santaro"} · ${short}`, subtitle: project.subtitle };
+}
+
+const ROW = CARD_H + 72;
+const COLUMN = CARD_W + 56;
+const PER_ROW = 8;
+const CLEAR_X = 40;
+const CLEAR_Y = GROUP_HEAD + GROUP_PAD + 8;
+const REACH = 8;
+const LEFT = 72;
+const TOP = 75;
+
+type Slot = { card: SessionInfo; column: number };
+type Span = { left: number; top: number; right: number; bottom: number };
+
+function feeders(session: SessionInfo, block: ReadonlyMap<string, SessionInfo>): string[] {
+  const parent = session.santaro?.parentSessionId ?? "";
+  const ids = [
+    block.has(parent) ? parent : parent.replace(/^santaro-orchestrator:/, ""),
+    ...(session.santaro?.dependencies ?? []),
   ];
-  for (const { cards, column } of clusters) {
-    const top = nextY[column] ?? 85;
-    if (cards.some((card) => card.santaro?.role === "prompt")) {
-      cards.sort(
-        (a, b) => Number(b.santaro?.role === "prompt") - Number(a.santaro?.role === "prompt"),
+  return ids.filter((id) => id !== session.sessionId && block.has(id));
+}
+
+function leans(session: SessionInfo, block: ReadonlyMap<string, SessionInfo>): string[] {
+  const needed = (session.santaro?.dependencies ?? []).filter(
+    (id) => id !== session.sessionId && block.has(id),
+  );
+  return needed.length > 0 ? needed : feeders(session, block);
+}
+
+function chainHead(card: SessionInfo, block: ReadonlyMap<string, SessionInfo>): string {
+  const seen = new Set<string>();
+  let current = card;
+  while (!seen.has(current.sessionId)) {
+    seen.add(current.sessionId);
+    const [above, ...others] = leans(current, block);
+    if (above === undefined || others.length > 0) break;
+    const tied = current.santaro?.dependencies?.includes(above) === true;
+    const sole = [...block.values()].every(
+      (other) => other === current || !leans(other, block).includes(above),
+    );
+    if (!tied && !sole) break;
+    current = block.get(above) as SessionInfo;
+  }
+  return current.sessionId;
+}
+
+function nudge(seed: string, reach: number): number {
+  let hash = 2166136261;
+  for (const char of seed) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619) >>> 0;
+  return (hash ^ (hash >>> 15)) % (reach + 1);
+}
+
+const sway = (seed: string): CanvasPoint => ({
+  x: nudge(`across ${seed}`, 28) - 14,
+  y: nudge(`down ${seed}`, 26),
+});
+
+function levelsOf(cards: readonly SessionInfo[]) {
+  const block = new Map(cards.map((card) => [card.sessionId, card]));
+  const depths = new Map<string, number>();
+  const depth = (card: SessionInfo, seen: ReadonlySet<string>): number => {
+    const known = depths.get(card.sessionId);
+    if (known !== undefined) return known;
+    const above = feeders(card, block).filter((id) => !seen.has(id));
+    const next = new Set([...seen, card.sessionId]);
+    const value = above.reduce(
+      (deepest, id) => Math.max(deepest, 1 + depth(block.get(id) as SessionInfo, next)),
+      0,
+    );
+    depths.set(card.sessionId, value);
+    return value;
+  };
+  const levels: SessionInfo[][] = [];
+  for (const card of cards) {
+    const level = depth(card, new Set());
+    levels[level] ??= [];
+    levels[level].push(card);
+  }
+  return { block, levels: levels.filter(Boolean) };
+}
+
+function tiers(cards: readonly SessionInfo[]): Slot[][] {
+  const { block, levels } = levelsOf(cards);
+  const column = new Map<string, number>();
+  const mean = (ids: readonly string[]) =>
+    ids.reduce((sum, id) => sum + (column.get(id) ?? 0), 0) / Math.max(1, ids.length);
+  const rows: Slot[][] = [];
+  for (const level of levels) {
+    const wanted = (card: SessionInfo) => mean(leans(card, block));
+    level.sort((a, b) => wanted(a) - wanted(b) || a.sessionId.localeCompare(b.sessionId));
+    let next = 0;
+    for (const [index, card] of level.entries()) {
+      const wraps = level.length > PER_ROW;
+      const at = wraps ? index % PER_ROW : Math.max(next, Math.round(wanted(card)));
+      column.set(card.sessionId, at);
+      next = at + 1;
+    }
+    for (let index = 0; index < level.length; index += PER_ROW) {
+      rows.push(
+        level
+          .slice(index, index + PER_ROW)
+          .map((card) => ({ card, column: column.get(card.sessionId) ?? 0 })),
       );
-      for (const [index, session] of cards.entries()) {
-        positions[cardKey(session.sessionId)] = {
-          x: nextX[column] ?? 72,
-          y: top + index * (CARD_H + 72),
-        };
-      }
-      nextY[column] = top + cards.length * (CARD_H + 72) + 76;
+    }
+  }
+  for (const row of rows.slice(0, -1).reverse()) {
+    const [only] = row;
+    if (!only || row.length > 1) continue;
+    const below = cards
+      .filter((card) => leans(card, block).includes(only.card.sessionId))
+      .map((card) => card.sessionId);
+    if (below.length === 0) continue;
+    only.column = mean(below);
+    column.set(only.card.sessionId, only.column);
+  }
+  return rows;
+}
+
+const span = (spots: readonly CanvasPoint[]): Span => ({
+  left: Math.min(...spots.map((spot) => spot.x)),
+  top: Math.min(...spots.map((spot) => spot.y)),
+  right: Math.max(...spots.map((spot) => spot.x)) + CARD_W,
+  bottom: Math.max(...spots.map((spot) => spot.y)) + CARD_H,
+});
+
+const touches = (a: Span, b: Span) =>
+  a.left < b.right + CLEAR_X &&
+  a.right + CLEAR_X > b.left &&
+  a.top < b.bottom + CLEAR_Y &&
+  a.bottom + CLEAR_Y > b.top;
+
+const NEARBY = [0, 1, 2]
+  .flatMap((down) =>
+    Array.from({ length: REACH * 2 + 1 }, (_, index) => ({ across: index - REACH, down })),
+  )
+  .sort(
+    (a, b) =>
+      Math.abs(a.across) + a.down * 1.5 - (Math.abs(b.across) + b.down * 1.5) ||
+      b.across - a.across,
+  );
+
+function roomFor(
+  wanted: CanvasPoint,
+  mine: readonly CanvasPoint[],
+  others: readonly Span[],
+): CanvasPoint | undefined {
+  const boxedIn = others.some((other) => touches(span(mine), other));
+  for (const { across, down } of NEARBY) {
+    const spot = { x: wanted.x + across * COLUMN, y: wanted.y + down * ROW };
+    if (mine.some((own) => overlaps(own, spot))) continue;
+    const grown = boxedIn ? span([spot]) : span([...mine, spot]);
+    if (!others.some((other) => touches(grown, other))) return spot;
+  }
+  return undefined;
+}
+
+function scattered(spots: readonly CanvasPoint[]): boolean {
+  const [first, ...rest] = spots;
+  if (!first) return false;
+  const reached = [first];
+  let apart = rest;
+  for (let index = 0; index < reached.length; index++) {
+    const from = reached[index] as CanvasPoint;
+    const near = (spot: CanvasPoint) =>
+      Math.abs(spot.x - from.x) <= 2 * COLUMN && Math.abs(spot.y - from.y) <= 2 * ROW;
+    reached.push(...apart.filter(near));
+    apart = apart.filter((spot) => !near(spot));
+  }
+  return apart.length > 0;
+}
+
+function freeSpot(
+  width: number,
+  height: number,
+  shelf: number,
+  taken: readonly Span[],
+  offset: CanvasPoint,
+): CanvasPoint {
+  const left = LEFT + offset.x;
+  for (let y = TOP + offset.y; ; y += ROW) {
+    for (let x = left; x === left || x + width <= LEFT + shelf; x += COLUMN) {
+      const spot = { left: x, top: y, right: x + width, bottom: y + height };
+      if (!taken.some((other) => touches(spot, other))) return { x, y };
+    }
+  }
+}
+
+export function personalLayout(
+  sessions: readonly SessionInfo[],
+  previous: CanvasPositions = {},
+  pinned: ReadonlySet<string> = new Set(),
+): CanvasPositions {
+  const blocks = new Map<string, SessionInfo[]>();
+  const keyOf = taskKeys(dedupe(sessions));
+  for (const session of dedupe(sessions)) {
+    const key = keyOf(session);
+    const cards = blocks.get(key) ?? [];
+    cards.push(session);
+    blocks.set(key, cards);
+  }
+  const positions: CanvasPositions = {};
+  for (const cards of blocks.values()) {
+    for (const card of cards) {
+      const placed = previous[cardKey(card.sessionId)];
+      if (placed) positions[cardKey(card.sessionId)] = placed;
+    }
+  }
+  const spotsOf = (cards: readonly SessionInfo[]) =>
+    cards.flatMap((card) => positions[cardKey(card.sessionId)] ?? []);
+  const absent = Object.entries(previous)
+    .filter(([key]) => positions[key] === undefined)
+    .map(([, spot]) => span([spot]));
+  const claimed = new Map<string, Span>();
+  for (const [key, cards] of blocks) {
+    const spots = spotsOf(cards);
+    if (spots.length > 0) claimed.set(key, span(spots));
+  }
+  const neighbours = (key: string) =>
+    [...claimed].filter(([other]) => other !== key).map(([, area]) => area);
+  const around = (key: string) => [...absent, ...neighbours(key)];
+  const size = (area: Span) => (area.right - area.left) * (area.bottom - area.top);
+  for (const [key, area] of [...claimed].sort(([, a], [, b]) => size(b) - size(a))) {
+    const cards = blocks.get(key) ?? [];
+    if (cards.some((card) => pinned.has(cardKey(card.sessionId)))) continue;
+    const spread = scattered(cards.flatMap((card) => positions[cardKey(card.sessionId)] ?? []));
+    if (!spread || !neighbours(key).some((other) => touches(area, other))) continue;
+    claimed.delete(key);
+    for (const card of cards) delete positions[cardKey(card.sessionId)];
+  }
+  const ordered = [...blocks].sort(
+    ([left, a], [right, b]) =>
+      Number(b.some(leadsTask)) - Number(a.some(leadsTask)) || left.localeCompare(right),
+  );
+  const fresh: [string, SessionInfo[]][] = [];
+  for (const [key, cards] of ordered) {
+    if (spotsOf(cards).length === 0) {
+      fresh.push([key, cards]);
       continue;
     }
-    cards.sort((a, b) => a.sessionId.localeCompare(b.sessionId));
-    for (const [index, session] of cards.entries()) {
-      const jitter = [...session.sessionId].reduce((sum, char) => sum + char.charCodeAt(0), 0) % 30;
-      positions[cardKey(session.sessionId)] = {
-        x: (nextX[column] ?? 72) + (index % 2) * (CARD_W + 72) + jitter,
-        y: top + Math.floor(index / 2) * (CARD_H + 72) + jitter,
-      };
+    const block = new Map(cards.map((card) => [card.sessionId, card]));
+    for (const { card } of tiers(cards).flat()) {
+      if (positions[cardKey(card.sessionId)]) continue;
+      const mine = spotsOf(cards);
+      const under = spotsOf(feeders(card, block).map((id) => block.get(id) as SessionInfo)).reduce<
+        CanvasPoint | undefined
+      >((low, spot) => (!low || spot.y > low.y ? spot : low), undefined);
+      const area = span(mine);
+      const needed = card.santaro?.dependencies ?? [];
+      const tied = leans(card, block).some((id) => needed.includes(id));
+      const lean = tied ? { x: 0, y: 0 } : sway(card.sessionId);
+      const wanted = under
+        ? { x: under.x + lean.x, y: under.y + ROW + lean.y }
+        : { x: area.left + lean.x, y: area.top + lean.y };
+      const spot = roomFor(wanted, mine, around(key));
+      if (!spot) {
+        for (const moving of cards) delete positions[cardKey(moving.sessionId)];
+        claimed.delete(key);
+        fresh.push([key, cards]);
+        break;
+      }
+      positions[cardKey(card.sessionId)] = spot;
+      claimed.set(key, span([...mine, spot]));
     }
-    nextY[column] = top + Math.ceil(cards.length / 2) * (CARD_H + 72) + 76;
+  }
+  const total = blocks.size === 0 ? 0 : [...blocks.values()].flat().length + absent.length;
+  const shelf = Math.max(PER_ROW, Math.ceil(Math.sqrt(total * 2.5))) * COLUMN;
+  for (const [key, cards] of fresh) {
+    const rows = tiers(cards);
+    const block = new Map(cards.map((card) => [card.sessionId, card]));
+    const first = Math.min(...rows.flat().map((slot) => slot.column));
+    const shape = rows.flatMap((row, level) =>
+      row.map(({ card, column }) => {
+        const lean = sway(chainHead(card, block));
+        return {
+          key: cardKey(card.sessionId),
+          x: Math.round((column - first) * COLUMN) + lean.x,
+          y: level * ROW + lean.y,
+        };
+      }),
+    );
+    const area = span(shape);
+    const origin = freeSpot(area.right - area.left, area.bottom - area.top, shelf, around(key), {
+      x: nudge(`left ${key}`, 32),
+      y: nudge(`top ${key}`, 44),
+    });
+    const placed: CanvasPoint[] = [];
+    for (const card of shape) {
+      const spot = { x: origin.x + card.x - area.left, y: origin.y + card.y - area.top };
+      positions[card.key] = spot;
+      placed.push(spot);
+    }
+    claimed.set(key, span(placed));
   }
   return positions;
 }
 
-/** `github.com/org/app` → `app`; a root-commit id → the repo folder's name. */
 export function projectTitle(s: SessionInfo): { title: string; subtitle: string } {
   const id = s.repo?.repoId;
   if (!id) return { title: lastSegment(s.projectPath) || s.projectName, subtitle: s.projectPath };
@@ -296,14 +538,12 @@ export function projectTitle(s: SessionInfo): { title: string; subtitle: string 
   return { title: lastSegment(id) || id, subtitle: id };
 }
 
-/** What a card shows for the domain: nothing when it's unknown. */
 export function cardDomain(s: SessionInfo): CanvasCard["domain"] {
   const d = s.domain;
   if (!d || d.label === "unknown") return undefined;
   return { label: d.label, confidence: d.confidence, manual: d.source === "override" };
 }
 
-/** Which way work flows between two domains, if it clearly does. */
 export function flowBetween(
   a: DomainLabel | undefined,
   b: DomainLabel | undefined,
@@ -315,7 +555,48 @@ export function flowBetween(
   return undefined;
 }
 
-/** Every pair of cards in a group. */
+export function cableRank(link: CanvasLink): number {
+  if (link.santaro) return link.label === "" ? 0 : link.directed ? 1 : OPTIONAL;
+  if (link.level !== "none") return 2;
+  return link.directed ? OPTIONAL : OPTIONAL + 1;
+}
+
+const OPTIONAL = 3;
+
+function impliedParents(links: readonly CanvasLink[]): Set<CanvasLink> {
+  const parents = links.filter((link) => cableRank(link) === 0);
+  const spawned = new Set(parents.map((link) => `${link.source}>${link.target}`));
+  const fed = links.filter((link) => cableRank(link) === 1);
+  return new Set(
+    parents.filter((parent) =>
+      fed.some(
+        (link) => link.target === parent.target && spawned.has(`${parent.source}>${link.source}`),
+      ),
+    ),
+  );
+}
+
+export function trunkLinks(links: readonly CanvasLink[]): CanvasLink[] {
+  const roots = new Map<string, string>();
+  const find = (id: string): string => {
+    const parent = roots.get(id);
+    if (parent === undefined || parent === id) return id;
+    const root = find(parent);
+    roots.set(id, root);
+    return root;
+  };
+  const implied = impliedParents(links);
+  const kept = new Set<CanvasLink>();
+  for (const link of [...links].sort((a, b) => cableRank(a) - cableRank(b))) {
+    const a = find(link.source);
+    const b = find(link.target);
+    if (implied.has(link) || (cableRank(link) >= OPTIONAL && a === b)) continue;
+    roots.set(a, b);
+    kept.add(link);
+  }
+  return links.filter((link) => kept.has(link));
+}
+
 function linksIn(cards: readonly CanvasCard[]): CanvasLink[] {
   const links: CanvasLink[] = [];
   for (let i = 0; i < cards.length; i++) {
@@ -328,7 +609,6 @@ function linksIn(cards: readonly CanvasCard[]): CanvasLink[] {
   return links;
 }
 
-/** Links between Santaro runs, and from a run to the chat that orchestrated it. */
 function santaroLinks(all: readonly CanvasCard[], options: CanvasOptions): CanvasLink[] {
   const byId = new Map(all.map((card) => [card.session.sessionId, card]));
   const cards = all.filter((card) => isSantaro(card.session));
@@ -357,10 +637,8 @@ function santaroLinks(all: readonly CanvasCard[], options: CanvasOptions): Canva
   };
   for (const card of cards) {
     const parentId = card.session.santaro?.parentSessionId ?? "";
-    // An orchestrator that used its own chat's session id as baton.orchestrator_id is that chat.
     const parent =
       byId.get(parentId.replace(/^santaro-orchestrator:/, "")) ?? runById.get(parentId);
-    // The arrow already says the orchestrator handed the work down; a label would repeat it.
     const verifying = card.session.agent === "local";
     for (const id of card.session.santaro?.dependencies ?? []) {
       const dependency = runById.get(id);
@@ -391,7 +669,6 @@ function santaroLinks(all: readonly CanvasCard[], options: CanvasOptions): Canva
       }
     }
   }
-  // No catch-all links between unrelated runs: only real relationships are drawn.
   return [...links.values()];
 }
 
@@ -413,7 +690,6 @@ function link(x: CanvasCard, y: CanvasCard): CanvasLink {
   };
 }
 
-/** Files two sessions both wrote, and whether any of their written lines overlap. */
 export function compareFiles(
   a: readonly TouchedFile[],
   b: readonly TouchedFile[],
@@ -438,7 +714,6 @@ export function rangesOverlap(
   return a.some(([a1, a2]) => b.some(([b1, b2]) => a1 <= b2 && b1 <= a2));
 }
 
-/** Windows paths compare case-insensitively with `/` separators. */
 function normalizePath(p: string): string {
   const s = p.replace(/\\/g, "/");
   return /^[a-z]:\//i.test(s) ? s.toLowerCase() : s;

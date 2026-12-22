@@ -1,7 +1,6 @@
 import { statSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 
-/** Device and inode of a path, or undefined when it doesn't exist. */
 export type FileIdentity = (
   path: string,
 ) => { dev: number | bigint; ino: number | bigint } | undefined;
@@ -20,14 +19,6 @@ const swapCase = (text: string) =>
 
 const volumeCaseCache = new Map<string, boolean>();
 
-/**
- * Whether the volume holding `dir` ignores case (the macOS default; APFS can also be formatted
- * case-sensitive). Asks the filesystem: the same path with the case of its last letters toggled
- * names the same inode on a case-insensitive volume, and nothing on a case-sensitive one.
- * Walks up to the nearest existing folder with a letter in its name, and remembers the answer
- * per folder. When nothing can be probed it assumes the default (insensitive), since there a
- * wrong "different file" costs a duplicate tail while a wrong "same file" would drop one.
- */
 export function volumeIgnoresCase(dir: string, identity: FileIdentity = statIdentity): boolean {
   const cached = identity === statIdentity ? volumeCaseCache.get(dir) : undefined;
   if (cached !== undefined) return cached;
@@ -49,10 +40,6 @@ export function volumeIgnoresCase(dir: string, identity: FileIdentity = statIden
   return answer;
 }
 
-/**
- * Whether paths under `anchor` compare case-insensitively on `platform`: always on Windows,
- * on macOS only when the volume really ignores case, never elsewhere.
- */
 export function pathsFoldCase(
   platform: NodeJS.Platform,
   anchor: string,
@@ -61,10 +48,6 @@ export function pathsFoldCase(
   return platform === "win32" || (platform === "darwin" && probe(anchor));
 }
 
-/**
- * Key for a file in maps and the state file. Windows paths compare case-insensitively, and so do
- * macOS paths on a case-insensitive volume (a case-sensitive APFS volume keeps distinct files distinct).
- */
 export function fileKey(
   path: string,
   platform: NodeJS.Platform = process.platform,
@@ -76,10 +59,6 @@ export function fileKey(
 
 export const isTranscript = (path: string): boolean => path.toLowerCase().endsWith(".jsonl");
 
-/**
- * A session directory as the OS can use it. Claude Code on Windows sometimes
- * records Git Bash paths (`/c/Users/...`); Node and git need `C:\Users\...`.
- */
 export function osDir(dir: string, platform: NodeJS.Platform = process.platform): string {
   if (platform !== "win32") return dir;
   const m = /^\/([a-zA-Z])(?:\/(.*))?$/.exec(dir);

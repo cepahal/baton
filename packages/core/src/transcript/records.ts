@@ -1,11 +1,6 @@
 import { z } from "zod";
 import { JsonValue } from "../event.js";
 
-/**
- * Zod schemas for the Claude Code transcript records core understands.
- * Objects are loose: Claude Code adds fields often, and we only read a few.
- */
-
 export const TextBlock = z.looseObject({ type: z.literal("text"), text: z.string() });
 export type TextBlock = z.infer<typeof TextBlock>;
 
@@ -22,7 +17,6 @@ export const ToolUseBlock = z.looseObject({
 });
 export type ToolUseBlock = z.infer<typeof ToolUseBlock>;
 
-/** Content of a tool_result: a string, or blocks (text, image, …). */
 export const ToolResultContent = z.union([
   z.string(),
   z.array(z.looseObject({ type: z.string(), text: z.string().optional() })),
@@ -37,11 +31,6 @@ export const ToolResultBlock = z.looseObject({
 });
 export type ToolResultBlock = z.infer<typeof ToolResultBlock>;
 
-/**
- * A content block of any type. Records keep blocks loose; the parser narrows
- * each one with the specific block schema above, so one malformed or unknown
- * block (image, document, redacted_thinking, …) never rejects the whole record.
- */
 export const ContentBlock = z.looseObject({ type: z.string() });
 export type ContentBlock = z.infer<typeof ContentBlock>;
 
@@ -86,14 +75,8 @@ export const SystemRecord = z.looseObject({
 });
 export type SystemRecord = z.infer<typeof SystemRecord>;
 
-/** Record types that can produce events. Everything else is dropped. */
 export const HANDLED_RECORD_TYPES = ["user", "assistant", "system"] as const;
 
-/**
- * Record types known to hold nothing a human reads. They're dropped quietly;
- * any other unhandled type is also dropped, but reported to the debug hook so
- * format changes get noticed.
- */
 export const IGNORED_RECORD_TYPES = [
   "attachment",
   "api-request",

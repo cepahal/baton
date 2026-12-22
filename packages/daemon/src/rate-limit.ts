@@ -1,4 +1,3 @@
-/** At most `limit` hits per `windowMs` for each key (e.g. a source IP). Memory is bounded. */
 export class SlidingWindowLimiter {
   readonly #hits = new Map<string, number[]>();
 
@@ -8,7 +7,6 @@ export class SlidingWindowLimiter {
     readonly maxKeys = 1024,
   ) {}
 
-  /** Records a hit and says whether it is allowed. */
   allow(key: string, now = Date.now()): boolean {
     const recent = (this.#hits.get(key) ?? []).filter((at) => now - at < this.windowMs);
     if (recent.length >= this.limit) {

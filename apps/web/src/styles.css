@@ -1,6 +1,3 @@
-/* Baton viewer. Soft clay surfaces (puffy, pastel, inner highlights) with
-   glossy Frutiger-style orange accents: warm sky, glass orbs, tactile edges. */
-
 :root {
   --bg-top: #fff4e8;
   --bg-bottom: #f7efe6;
@@ -62,8 +59,6 @@ body,
   margin: 0;
 }
 
-/* The page itself never scrolls: without this, the desktop app's WebView
-   rubber-bands the whole window on a trackpad scroll and snaps it back. */
 html,
 body {
   overflow: hidden;
@@ -87,8 +82,6 @@ button {
   outline-offset: 2px;
 }
 
-/* ---- layout ---------------------------------------------------------------- */
-
 .app {
   display: grid;
   grid-template-columns: 290px 1fr;
@@ -101,8 +94,6 @@ button {
   --panel-w: max(420px, 46vw);
   grid-template-columns: 290px minmax(0, 1fr) var(--panel-w);
 }
-
-/* ---- canvas ---------------------------------------------------------------- */
 
 .canvas {
   position: relative;
@@ -122,7 +113,6 @@ button {
   box-shadow: none;
 }
 
-/* Links between sessions of one repo: label pinned to the line's midpoint. */
 .link-label {
   position: absolute;
   padding: 2px 8px;
@@ -140,7 +130,6 @@ button {
   font-weight: 700;
 }
 
-/* Links: a soft halo under a gradient core, a thin sheen on top. Static. */
 .link-halo {
   stroke-linecap: round;
   opacity: 0.12;
@@ -259,6 +248,10 @@ button {
 }
 
 .repo-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 700;
   font-size: 15px;
 }
@@ -464,7 +457,6 @@ button {
   color: var(--ink-faint);
 }
 
-/* Possible I/O mismatch with another session: a caution sign + one line. */
 .scard-caution {
   display: flex;
   align-items: flex-start;
@@ -472,9 +464,9 @@ button {
   margin: 6px 0 0;
   padding: 4px 8px;
   border-radius: 8px;
-  background: #fff7e0;
-  box-shadow: inset 0 0 0 1px #f2c14e;
-  color: #7a4b00;
+  background: var(--warn);
+  box-shadow: inset 0 0 0 1px var(--warn-edge);
+  color: var(--warn-ink);
   font-size: 11px;
   line-height: 1.35;
 }
@@ -524,8 +516,6 @@ button {
   box-shadow: var(--clay-shadow);
 }
 
-/* ---- sidebar --------------------------------------------------------------- */
-
 .sidebar {
   display: flex;
   flex-direction: column;
@@ -549,14 +539,12 @@ button {
   line-height: 0;
 }
 
-/* The navy wordmark; its height sets the brand row. */
 .brand-logo {
   display: block;
   height: 30px;
   width: auto;
 }
 
-/* A glossy aqua bubble. */
 .brand-orb {
   position: relative;
   display: inline-block;
@@ -700,8 +688,6 @@ button {
   color: var(--ink-faint);
 }
 
-/* ---- agent icon ------------------------------------------------------------- */
-
 .agent-icon {
   display: grid;
   flex: none;
@@ -738,8 +724,6 @@ button {
   color: #6b4bb8;
   background: linear-gradient(180deg, #f3eeff, #e4dafb);
 }
-
-/* ---- live dot and connection ----------------------------------------------- */
 
 .live-dot {
   position: relative;
@@ -826,8 +810,6 @@ button {
   color: var(--coral);
 }
 
-/* ---- columns --------------------------------------------------------------- */
-
 .column {
   display: flex;
   flex-direction: column;
@@ -849,7 +831,6 @@ button {
   border-bottom: 1px solid var(--line);
 }
 
-/* A thin aqua sheen along the header's bottom edge. */
 .column-head::after {
   content: "";
   position: absolute;
@@ -895,8 +876,6 @@ button {
 .icon-btn:active {
   box-shadow: var(--clay-pressed);
 }
-
-/* ---- feed ------------------------------------------------------------------ */
 
 .feed {
   position: relative;
@@ -947,8 +926,6 @@ button {
   text-shadow: 0 1px 1px rgba(0, 50, 80, 0.35);
   cursor: pointer;
 }
-
-/* ---- events ---------------------------------------------------------------- */
 
 .ev {
   border-radius: var(--radius);
@@ -1021,7 +998,7 @@ button {
 }
 
 .ev-sidechain {
-  background: #f4f1e6;
+  background: var(--clay-2);
 }
 
 .ev-toggle {
@@ -1033,13 +1010,13 @@ button {
   background: none;
   font-size: 12.5px;
   font-style: italic;
-  color: #6c5aa8;
+  color: var(--thinking-ink);
   cursor: pointer;
 }
 
 .ev-sidechain .ev-toggle {
   font-style: normal;
-  color: #7a6631;
+  color: var(--ink-soft);
 }
 
 .ev-toggle:disabled {
@@ -1073,7 +1050,6 @@ button {
   transform: rotate(90deg);
 }
 
-/* Tool, system and start lines: compact, monospaced. */
 .ev-tool,
 .ev-system,
 .ev-start {
@@ -1189,7 +1165,7 @@ button.tool-main {
   padding: 8px 10px;
   overflow: auto;
   border-radius: var(--radius-sm);
-  background: #fbfcfe;
+  background: var(--clay-2);
   box-shadow: var(--clay-pressed);
   font-family: var(--mono);
   font-size: 11.5px;
@@ -1197,8 +1173,6 @@ button.tool-main {
   overflow-wrap: anywhere;
   color: var(--ink);
 }
-
-/* ---- markdown -------------------------------------------------------------- */
 
 .md {
   overflow-wrap: anywhere;
@@ -1246,7 +1220,7 @@ button.tool-main {
   padding: 10px 12px;
   overflow-x: auto;
   border-radius: var(--radius-sm);
-  background: #f3f6fa;
+  background: var(--clay-2);
   box-shadow: var(--clay-pressed);
 }
 
@@ -1297,7 +1271,6 @@ button.tool-main {
   flex: 1;
 }
 
-/* ---- handoff ---- */
 .scard-grip {
   cursor: grab;
   color: var(--ink-faint, #8a95aa);
@@ -1344,7 +1317,6 @@ button.tool-main {
 .feed-grip:active {
   cursor: grabbing;
 }
-/* Replies and prompts read like a document: select and copy freely. */
 .ev,
 .ev .md,
 .ev-plain {
@@ -1352,11 +1324,10 @@ button.tool-main {
   cursor: auto;
 }
 
-/* The whole-chat bubble at the bottom of a feed: dragged like a card's grip. */
 .column-foot {
   padding: 10px 12px 12px;
   border-top: 1px solid var(--line);
-  background: linear-gradient(180deg, #fff0e0 0%, #ffffff 100%);
+  background: var(--clay);
 }
 
 .chat-bubble {
@@ -1415,7 +1386,6 @@ button.tool-main {
   font-size: 11.5px;
   color: var(--ink-faint);
 }
-/* ---- handoffs -------------------------------------------------------------- */
 
 .handoff-backdrop {
   position: fixed;
@@ -1423,7 +1393,7 @@ button.tool-main {
   z-index: 50;
   display: grid;
   place-items: center;
-  background: rgba(247, 239, 230, 0.55);
+  background: rgba(10, 7, 7, 0.62);
   backdrop-filter: blur(6px) saturate(1.1);
 }
 
@@ -1523,13 +1493,13 @@ button.tool-main {
 }
 
 .handoff-warning {
-  background: #fff3d6;
-  color: #7a5200;
+  background: var(--warn);
+  color: var(--warn-ink);
 }
 
 .handoff-error {
   background: var(--error);
-  color: #a3283c;
+  color: var(--error-ink);
 }
 
 .handoff-text {
@@ -1650,7 +1620,6 @@ button.tool-main {
   font-size: 13px;
 }
 
-/* Over the canvas, clear of the open feed panel (and its "Whole chat" bubble). */
 @media (min-width: 901px) {
   .app.has-panel .handoff-tray {
     right: calc(var(--panel-w) + 18px + 16px);
@@ -1734,13 +1703,13 @@ button.tool-main {
 }
 
 .handoff-status.is-pending {
-  background: #fff3d6;
-  color: #9a6500;
+  background: var(--warn);
+  color: var(--warn-ink);
 }
 
 .handoff-status.is-accepted {
-  background: #e3f7ea;
-  color: var(--leaf-deep);
+  background: var(--tool);
+  color: var(--tool-ink);
 }
 
 .handoff-status.is-declined {
@@ -1753,8 +1722,6 @@ button.scard-grip {
   border: 0;
   font: inherit;
 }
-
-/* ---- sticky notes ------------------------------------------------------------ */
 
 .note-yellow {
   --note: #fff1a8;
@@ -1787,7 +1754,6 @@ button.scard-grip {
   box-shadow: none;
 }
 
-/* The pad in the canvas's top-left corner: two stacked sheets, the top one curling. */
 .note-pad {
   position: absolute;
   top: 14px;
@@ -1846,7 +1812,6 @@ button.scard-grip {
   box-shadow: -1px -1px 3px rgba(120, 90, 10, 0.25);
 }
 
-/* A note on the canvas. */
 .note {
   position: relative;
   width: 100%;
@@ -1874,7 +1839,6 @@ button.scard-grip {
     box-shadow 0.15s ease;
 }
 
-/* The lifted bottom-right corner casts a longer shadow. */
 .react-flow__node-note::after {
   content: "";
   position: absolute;
@@ -2040,7 +2004,6 @@ button.scard-grip {
     0 0 18px rgba(255, 138, 43, 0.45);
 }
 
-/* The note opened up. */
 .note-preview {
   position: relative;
   display: flex;
@@ -2148,7 +2111,7 @@ button.scard-grip {
   overflow: auto;
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.7);
-  color: var(--ink);
+  color: var(--note-ink);
   font-family: var(--mono);
   font-size: 12px;
   white-space: pre-wrap;
@@ -2235,8 +2198,6 @@ button.scard-grip {
 .report-link {
   color: var(--ink-soft, #5d6a82);
 }
-
-/* ---- Standalone pages: /handoffs/:id and /pair ---- */
 
 .handoff-options label.handoff-check {
   font-weight: 500;
@@ -2458,7 +2419,6 @@ button.scard-grip {
   }
 }
 
-/* Session views */
 .app {
   grid-template-rows: auto minmax(0, 1fr);
 }
@@ -2804,7 +2764,6 @@ button.scard-grip {
   }
 }
 
-/* Claude's embedded panel keeps the session controls and the review drawer in the iframe. */
 .mcp-app {
   gap: 10px;
   padding: 10px;
@@ -2888,7 +2847,6 @@ button.scard-grip {
   overflow: auto;
   background: var(--clay);
 }
-/* Handoffs is one more pill in the tab row, its list dropping down under it. */
 .workspace-tabs .mcp-handoff-tray {
   position: relative;
   flex: 0 0 auto;
@@ -3008,7 +2966,6 @@ button.scard-grip {
   }
 }
 
-/* Night workspace: charcoal clay, warm phosphor, and sakura highlights. */
 :root {
   color-scheme: dark;
   --bg-top: #191617;
@@ -3029,6 +2986,11 @@ button.scard-grip {
   --tool-ink: #b1d6c9;
   --result: #282b30;
   --error: #512e39;
+  --error-ink: #ffb8c2;
+  --warn: #3b3020;
+  --warn-edge: #8a6a2a;
+  --warn-ink: #f5c978;
+  --thinking-ink: #c9bbef;
   --clay-shadow: 6px 8px 19px #09070888, inset 1px 1px 2px #ffffff15, inset -2px -3px 5px #0b090b80;
   --clay-shadow-sm:
     3px 4px 9px #09070880, inset 1px 1px 1px #ffffff13, inset -1px -2px 3px #08070966;
@@ -3217,7 +3179,6 @@ body {
   transition: opacity 0.9s ease;
 }
 .opening.complete {
-  /* The tree reports complete once loading is done and the logo has settled; then fade. */
   animation: opening-out 0.9s ease 0.2s forwards;
 }
 
@@ -3258,7 +3219,6 @@ body {
   color: var(--ink-soft);
 }
 
-/* Composer "+" menu: add files or a folder, as in Claude's composer. */
 .attach {
   position: relative;
   display: flex;
@@ -3516,7 +3476,6 @@ body {
   background: var(--clay);
 }
 
-/* File and folder paths in session output open in Explorer. */
 .path-link {
   display: inline;
   padding: 0;
@@ -3534,7 +3493,6 @@ body {
   text-decoration-style: solid;
 }
 
-/* Reference vault indicator, top-right of the workspace. */
 .vault-badge {
   display: flex;
   align-items: center;
@@ -3599,7 +3557,6 @@ body {
   cursor: pointer;
 }
 
-/* Session tabs join the canvas below, like browser or Obsidian tabs. */
 .workspace-tabs {
   align-self: end;
   margin-bottom: -18px;
@@ -3628,7 +3585,6 @@ body {
   color: var(--ink);
   background: #ffffff08;
 }
-/* Short dividers between inactive tabs. */
 .workspace-tablist
   [role="tab"]:not([aria-selected="true"])
   + [role="tab"]:not([aria-selected="true"])::before {
@@ -3668,12 +3624,10 @@ body {
   border-top-left-radius: 0;
 }
 
-/* ---- opening and closing motion ---- */
 .app > .panel {
   animation: panel-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 .app > .panel.is-leaving {
-  /* 200ms: PANEL_EXIT_MS in App.tsx */
   animation: panel-out 200ms cubic-bezier(0.4, 0, 1, 1) both;
   pointer-events: none;
 }
@@ -3689,7 +3643,6 @@ body {
     transform: translateX(32px);
   }
 }
-/* Drawers grow open and shut instead of snapping. */
 .usage-drawer,
 .mcp-team {
   interpolate-size: allow-keywords;
@@ -3796,7 +3749,6 @@ body {
   font-family: var(--mono);
 }
 
-/* Files tab: the project map with crawling agents, then file claims. */
 .files-surface {
   gap: 12px;
 }
@@ -4155,7 +4107,6 @@ body {
   font-size: 10px;
 }
 
-/* ---- single status dot next to the logo ---- */
 .brand {
   display: flex;
   align-items: center;
@@ -4180,7 +4131,6 @@ body {
   background: #e9677a;
 }
 
-/* ---- tabs are the top edge of the surface below them ---- */
 .workspace-tabs {
   margin-bottom: 0;
   position: relative;
@@ -4207,7 +4157,6 @@ body {
   border-top-left-radius: var(--radius-lg);
 }
 
-/* ---- agent picker behind a + in the canvas corner ---- */
 .agent-fab {
   position: absolute;
   right: 14px;
@@ -4295,6 +4244,7 @@ body {
 }
 .delegation-slot {
   display: flex;
+  margin: 0;
   align-items: center;
   gap: 10px;
   min-width: 0;
@@ -4314,6 +4264,30 @@ body {
 .delegation-slot[data-over="true"] {
   background: var(--prompt);
   box-shadow: var(--clay-pressed);
+}
+.delegation-picked,
+.delegation-picked:hover {
+  border: 1px dashed var(--ink-faint);
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-soft);
+}
+.delegation-picked-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 14px var(--font);
+  color: var(--ink);
+}
+.delegation-by {
+  font-size: 11px;
+}
+.delegation-why {
+  font-size: 12px;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
 }
 .delegation-grip {
   color: var(--ink-faint);
@@ -4434,7 +4408,6 @@ body {
     padding: 2px 5px;
   }
 }
-/* ---- shared compute settings ---- */
 .remote-settings {
   display: grid;
   gap: 10px;
@@ -4525,4 +4498,83 @@ body {
 .project-options > div {
   display: grid;
   gap: 5px;
+}
+
+.work {
+  padding: 2px 4px;
+}
+.work-head {
+  font-style: normal;
+  color: var(--ink-soft);
+}
+.work-head:disabled {
+  opacity: 1;
+}
+.work-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--aqua);
+  animation: work-dot 1.2s ease-in-out infinite;
+}
+.work-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 0 6px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+  font-size: 13px;
+}
+.work-thought {
+  margin: 0;
+  color: var(--ink-soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.work-thought .md {
+  white-space: normal;
+}
+.work-pulse {
+  background: linear-gradient(90deg, var(--ink-faint) 30%, #fff 50%, var(--ink-faint) 70%);
+  background-size: 250% 100%;
+  background-clip: text;
+  color: transparent;
+  font-weight: 600;
+  animation: work-shimmer 1.6s linear infinite;
+}
+@keyframes work-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -25% 0;
+  }
+}
+@keyframes work-dot {
+  50% {
+    opacity: 0.35;
+    transform: scale(0.65);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .work-dot,
+  .work-pulse {
+    animation: none;
+  }
+  .work-pulse {
+    color: var(--ink);
+  }
+}
+
+.link-label {
+  background: var(--clay);
+}
+
+.link.is-lit .link-halo {
+  opacity: 0.45;
+}
+
+.link.is-lit .link-core {
+  filter: none;
 }

@@ -9,17 +9,13 @@ import {
   type VersionedSpec,
 } from "./versioned-file.js";
 
-/** Cookie that binds a browser to one machine. Its value is a random id; the server keeps only its hash. */
 export const PAIR_COOKIE = "baton_pair";
 
-/** Pairings kept; beyond it the oldest go. */
 export const MAX_PAIRINGS = 1000;
-/** Unclaimed codes kept at once; beyond it the oldest go. */
 const MAX_CODES = 1000;
 
 const hash = (secret: string): string => createHash("sha256").update(secret).digest("hex");
 
-/** A paired browser: the hash of its cookie id, and the machine it speaks for. */
 export const PairingRecord = Pairing.extend({
   idHash: z.string().regex(/^[0-9a-f]{64}$/),
   createdAt: z.iso.datetime({ offset: true }),
@@ -29,23 +25,14 @@ export type PairingRecord = z.infer<typeof PairingRecord>;
 export const PAIRINGS_FILE: VersionedSpec<PairingRecord[]> = {
   what: "browser pairings",
   version: 1,
-  // Version 0 would be a bare array, the same records without the envelope.
   migrations: [(data) => data],
   parse: parseRecords(PairingRecord, MAX_PAIRINGS),
 };
 
-/** `Set-Cookie` value for a paired browser. */
 export function pairCookieHeader(id: string, secure: boolean): string {
   return `${PAIR_COOKIE}=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${secure ? "; Secure" : ""}`;
 }
 
-/**
- * Browser ↔ machine pairings on a team server. A daemon asks for a one-time
- * code; a logged-in browser that presents it gets a cookie binding it to that
- * daemon's name and machine id. Codes are single-use, expire after
- * `PAIRING_CODE_TTL_MS`, and are kept (like cookie ids) only as hashes, so
- * neither a log nor the state file holds one.
- */
 export class PairingStore {
   readonly #codes = new Map<string, { pairing: Pairing; expiresAt: number }>();
   readonly #pairings = new Map<string, PairingRecord>();
@@ -60,7 +47,6 @@ export class PairingStore {
     for (const r of records ?? []) this.#pairings.set(r.idHash, r);
   }
 
-  /** A fresh code for `pairing`. */
   newCode(pairing: Pairing): { code: string; expiresAt: number } {
     this.#sweep();
     const code = randomBytes(32).toString("base64url");
@@ -77,11 +63,6 @@ export class PairingStore {
     return { code, expiresAt };
   }
 
-  /**
-   * Uses up a code. Returns the new cookie id and its pairing, or undefined
-   * when the code is unknown, used or expired. `previous` (the browser's old
-   * cookie id) is forgotten: a browser is paired with one machine at a time.
-   */
   claim(code: string, previous?: string): { id: string; pairing: Pairing } | undefined {
     const key = hash(code);
     const entry = this.#codes.get(key);
@@ -104,14 +85,12 @@ export class PairingStore {
     return { id, pairing: entry.pairing };
   }
 
-  /** The machine a browser's cookie id is paired with, or null. */
   lookup(id: string | undefined): Pairing | null {
     if (id === undefined || id === "") return null;
     const r = this.#pairings.get(hash(id));
     return r ? { name: r.name, machine: r.machine } : null;
   }
 
-  /** Unpairs a browser. */
   forget(id: string): void {
     if (this.#pairings.delete(hash(id))) this.#save();
   }

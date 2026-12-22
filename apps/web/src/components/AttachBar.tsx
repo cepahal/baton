@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { hasDesktopBridge, postPickRequest, subscribePicked } from "../lib/picker.js";
 
-/** A "+" button that adds files or a folder to the message, like Claude's composer. */
 export function AttachButton({
   disabled,
   onAddPaths,
@@ -130,7 +129,6 @@ export function AttachButton({
   );
 }
 
-/** The files and folders added to a message, each removable. */
 export function AttachedPaths({
   paths,
   disabled,

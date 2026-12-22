@@ -11,10 +11,6 @@ import { LiveDot } from "./LiveDot.js";
 
 const LIVE_MS = 2 * 60 * 1000;
 
-/**
- * A local session's header and feed. Laid out like Team Sessions' FeedColumn,
- * so a delegated Santaro run reads the same before and after it is shared.
- */
 export function MySessionDetails({
   session,
   actions,

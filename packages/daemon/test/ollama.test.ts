@@ -102,7 +102,6 @@ describe("Ollama client", () => {
       format: "json",
     });
     expect(chats[1]?.body).not.toHaveProperty("format");
-    // The model list is fetched once.
     expect(calls.filter((c) => c.url.endsWith("/api/tags"))).toHaveLength(1);
   });
 
@@ -136,7 +135,6 @@ describe("Ollama client", () => {
     });
     expect(await ollama.ask("x")).toBeUndefined();
     up = true;
-    // Within the pause: no new lookup.
     expect(await ollama.ask("x")).toBeUndefined();
     expect(calls).toHaveLength(1);
     clock += OLLAMA_RETRY_MS + 1;

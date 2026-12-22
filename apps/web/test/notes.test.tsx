@@ -103,7 +103,6 @@ describe("notes on the canvas", () => {
     const html = renderToStaticMarkup(createElement(NotePad, { onClick: () => {} }));
     expect(html).toContain('draggable="true"');
     expect(html).toContain('aria-label="Add a sticky note"');
-    // No visible text: only the accessible name.
     expect(html.replace(/<[^>]*>/g, "").trim()).toBe("");
   });
 

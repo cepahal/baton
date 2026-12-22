@@ -5,13 +5,14 @@ import { describe, expect, it } from "vitest";
 import { buildAgentChoices } from "../src/agent-catalog.js";
 import { writeService } from "../src/agentlink.js";
 import { orchestratorInstructions } from "../src/delegation.js";
+import { userFlow } from "../src/delegation-flow.js";
 import { findKeegan, projectNames, ReferenceVault, vaultInstructions } from "../src/vault.js";
+import { listed } from "./santaro-listing.js";
 
 function home() {
   return mkdtempSync(join(tmpdir(), "baton-vault-"));
 }
 
-/** A registered Keegan install and a vault with Projects Home. */
 function keegan(dir: string) {
   const vault = join(dir, "vault");
   mkdirSync(join(vault, "Keegan", "Projects"), { recursive: true });
@@ -38,7 +39,6 @@ describe("reference vault", () => {
     expect(found?.graph?.command).toBe("python");
     expect(found?.vault).toBe(vault);
     const reference = await new ReferenceVault(undefined, dir).current();
-    // Keegan's own index names the projects search_project accepts.
     expect(reference).toMatchObject({ vault, source: "keegan", projects: ["baton"] });
     expect(vaultInstructions(reference)).toContain("search_project");
   });
@@ -67,67 +67,74 @@ describe("reference vault", () => {
 });
 
 describe("orchestrator instructions", () => {
-  it("tell it to wait, split work by file, spill over and verify without asking", () => {
-    const text = orchestratorInstructions(
-      { id: "00000000-0000-4000-8000-000000000000", cwd: "C:\\repo" },
-      { source: "none", projects: [] },
-    );
+  const run = { id: "00000000-0000-4000-8000-000000000000", cwd: "C:\\repo" };
+  const nothing = { source: "none" as const, projects: [] };
+  const choices = buildAgentChoices(
+    listed({ claude: true, codex: ["gpt-6-sol"], agy: true, ollama: ["qwen3.5:4b"] }),
+  );
+  const selected = new Set(choices.map((choice) => choice.id));
+  const pick = (id: string) => {
+    const choice = choices.find((candidate) => candidate.id === id);
+    if (!choice) throw new Error(`${id} should appear in this deterministic catalog.`);
+    return choice;
+  };
+  const local = "ollama:qwen3.5:4b";
+
+  it("require a delegation, waiting, file claims and verification", () => {
+    const flow = userFlow(["antigravity:default"], choices, selected);
+    const text = orchestratorInstructions(run, nothing, { flow });
     for (const phrase of [
+      "must have delegated at least one task",
       "wait_for_tasks",
       "`files`",
       "cancel_task",
-      "next-layer agent",
       "pnpm check",
       "[INPUT]",
+      "no more than 2 local-model tasks at once",
     ])
       expect(text).toContain(phrase);
     expect(text).not.toContain("reference vault");
+    expect(text).not.toContain("classifier chose");
   });
 
-  it("offers only the immediate next layer and requires a split for multipart work", () => {
-    const choices = buildAgentChoices(["claude", "codex", "agy", "opencode"], ["qwen3.5:4b"]);
-    const codex = choices.find((choice) => choice.id === "codex:default");
-    if (!codex) throw new Error("Codex should appear in this deterministic catalog.");
-    const text = orchestratorInstructions(
-      { id: "00000000-0000-4000-8000-000000000000", cwd: "C:\\repo" },
-      { source: "none", projects: [] },
-      { orchestrator: codex, availableAgents: choices },
+  it("offer the next layer and later local models, in the configured order", () => {
+    const flow = userFlow(["antigravity:default", "codex:gpt-6-sol", local], choices, selected);
+    const text = orchestratorInstructions(run, nothing, {
+      orchestrator: pick("claude-code:opus"),
+      flow,
+    });
+    expect(text).toContain(
+      `Delegation flow: ${pick("claude-code:opus").label} -> ${pick("antigravity:default").label} -> ${pick("codex:gpt-6-sol").label} -> ${pick(local).label}.`,
     );
     expect(text).toContain('preferred_model="agy"');
-    expect(text).not.toContain('preferred_model="claude"');
-    expect(text).not.toContain('preferred_model="ollama"');
-    expect(text).toContain("delegate at least one bounded part to the next layer");
-    expect(text).toContain("no more than 2 local-model tasks at once");
-  });
-
-  it("passes the configured slot order into the roster and nested delegation instructions", () => {
-    const choices = buildAgentChoices(["claude", "codex", "agy"], []);
-    const agy = choices.find((choice) => choice.id === "antigravity:default");
-    const codex = choices.find((choice) => choice.id === "codex:default");
-    if (!agy || !codex) throw new Error("Expected both configured worker models.");
-    const text = orchestratorInstructions(
-      { id: "00000000-0000-4000-8000-000000000000", cwd: "C:\\repo" },
-      { source: "none", projects: [] },
-      { availableAgents: choices, order: [agy.id, codex.id] },
-    );
-    expect(text).toContain(`Orchestrator -> ${agy.label} -> ${codex.label}`);
-    expect(text).toContain('preferred_model="agy"');
+    expect(text).toContain('preferred_model="ollama", model_name="qwen3.5:4b"');
     expect(text).not.toContain('preferred_model="codex"');
   });
 
-  it("passes the exact third-layer local model to a Codex worker", () => {
-    const choices = buildAgentChoices(["codex", "opencode"], ["huihui_ai/qwen3.5-abliterated:4b"]);
-    const codex = choices.find((choice) => choice.id === "codex:default");
-    const local = choices.find(
-      (choice) => choice.id === "opencode:ollama/huihui_ai/qwen3.5-abliterated:4b",
-    );
-    if (!codex || !local) throw new Error("Expected Codex and the local model.");
+  it("say why the classifier chose a flow and leave Keegan to the orchestrator", () => {
+    const flow = { ...userFlow([local], choices, selected), reason: "a small change" };
     const text = orchestratorInstructions(
-      { id: "00000000-0000-4000-8000-000000000000", cwd: "C:\\repo" },
-      { source: "none", projects: [] },
-      { availableAgents: choices, order: [codex.id, local.id] },
+      run,
+      {
+        vault: "C:/vault",
+        source: "keegan",
+        graph: { command: "k", args: [], env: {} },
+        projects: [],
+      },
+      { flow },
     );
-    expect(text).toContain("--model ollama --model-name huihui_ai/qwen3.5-abliterated:4b");
-    expect(text).toContain(`Your only delegation target is ${local.label}`);
+    expect(text).toContain("classifier chose this flow for the task: a small change");
+    expect(text).toContain("Workers can only read Keegan; you alone update it");
+    expect(text).toContain("rebuild_project");
+  });
+
+  it("refuse a flow naming an agent that cannot be used", () => {
+    expect(() => userFlow(["codex:gpt-6-sol"], choices, new Set())).toThrow(
+      "is in your delegation order but cannot be used",
+    );
+    expect(() => userFlow(["codex:missing"], choices, selected)).toThrow("codex:missing");
+    expect(userFlow(["ollama:qwen3.5:4b"], choices, new Set()).steps).toMatchObject([
+      { backend: "ollama", model: "qwen3.5:4b" },
+    ]);
   });
 });

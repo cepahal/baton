@@ -2,24 +2,16 @@ import { execFile } from "node:child_process";
 import { z } from "zod";
 import { openUrl } from "./open-url.js";
 
-/** Shows an OS notification. Failures are the caller's to log; nothing depends on it. */
 export type Notifier = (n: { title: string; body: string; url: string }) => Promise<void>;
 
-/**
- * `BATON_NOTIFY`: `banner` (default) shows an OS notification, `open` opens
- * the handoff's page in the default browser instead, `off` does nothing.
- */
 export const NotifyMode = z.enum(["banner", "open", "off"]);
 export type NotifyMode = z.infer<typeof NotifyMode>;
 
-/** The mode from the environment; anything unrecognised means the default. */
 export function notifyMode(env: NodeJS.ProcessEnv = process.env): NotifyMode {
   const parsed = NotifyMode.safeParse(env.BATON_NOTIFY?.trim().toLowerCase());
   return parsed.success ? parsed.data : "banner";
 }
 
-// A fixed script: the text and URL arrive base64-encoded in env vars and are
-// XML-escaped here, so nothing from a handoff is ever parsed as PowerShell.
 const WINDOWS_TOAST = `
 $ErrorActionPreference = 'Stop'
 function D($v) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($v)) }
@@ -35,17 +27,10 @@ $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powersh
 
 const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64");
 
-/** One program to run. */
 export type NotifyCommand = { file: string; args: string[]; env?: Record<string, string> };
 
-/** What macOS shows when the notification can't open a link: clicking it does nothing useful. */
 export const MAC_BANNER_TEXT = "Open Baton to review";
 
-/**
- * The commands that show a notification on `platform`, best first: on macOS
- * `terminal-notifier` (its click opens the URL) and then `osascript`, whose
- * banner can't carry a link and so only says where to look.
- */
 export function notifyCommands(
   n: { title: string; body: string; url: string },
   platform: NodeJS.Platform,
@@ -91,7 +76,6 @@ export type ExecFileFn = (
   callback: (error: (Error & { code?: unknown }) | null) => void,
 ) => unknown;
 
-/** Whether an exec error means the program isn't installed. */
 const notInstalled = (err: Error & { code?: unknown }) => err.code === "ENOENT";
 
 export function createNotifier(
@@ -115,7 +99,6 @@ export function createNotifier(
         (err) => (err ? reject(err) : resolve()),
       );
     });
-  /** Programs found missing, so later notifications skip them. */
   const missing = new Set<string>();
 
   return async (n) => {

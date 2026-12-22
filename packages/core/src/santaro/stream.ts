@@ -5,25 +5,12 @@ import { JsonValue } from "../event.js";
 import { createTranscriptParser } from "../transcript/parser.js";
 import { oneLine, summarizeText } from "../transcript/tool-format.js";
 
-/**
- * Santaro runs a delegated task through a CLI in print mode and saves the CLI's
- * stdout. This turns those streams into the same drafts the session-log
- * adapters produce, so a delegated run reads like any other session. See
- * "Santaro streams" in docs/spec.md.
- */
-
-/**
- * The CLIs Santaro delegates to (opencode runs a local model such as Qwen3.6
- * 35B-A3B), plus its own local command runner.
- */
 export const SANTARO_MODELS = ["codex", "agy", "claude", "opencode", "local", "ollama"] as const;
 export const SantaroModel = z.enum(SANTARO_MODELS);
 export type SantaroModel = z.infer<typeof SantaroModel>;
 
 export type SantaroStreamParser = {
-  /** One stdout line → drafts. Never throws. */
   parseLine(line: string): Draft[];
-  /** Drafts held back while a reply streams in, emitted when the run ends. */
   flush(): Draft[];
 };
 
@@ -49,7 +36,6 @@ function parseJson(line: string): Record<string, unknown> | undefined {
   }
 }
 
-/** Claude Code `--output-format stream-json`: transcript records without session fields. */
 function claudeParser(): SantaroStreamParser {
   const transcript = createTranscriptParser();
   let n = 0;
@@ -86,7 +72,6 @@ function claudeParser(): SantaroStreamParser {
         return [];
       }
       if (type !== "user" && type !== "assistant") return [];
-      // Fill in the fields the session log has and the stream leaves out.
       const events = transcript.parseLine(
         JSON.stringify({
           ...record,
@@ -107,7 +92,6 @@ function claudeParser(): SantaroStreamParser {
   };
 }
 
-/** `codex exec --json`: thread/turn/item events. */
 function codexParser(cwd: string | undefined): SantaroStreamParser {
   return {
     parseLine(line) {
@@ -213,7 +197,6 @@ function codexParser(cwd: string | undefined): SantaroStreamParser {
   };
 }
 
-/** Antigravity `--output-format stream-json`: step updates and a final result. */
 function agyParser(): SantaroStreamParser {
   const replies = new Map<number, string>();
   let replied = false;
@@ -312,7 +295,6 @@ function agyParser(): SantaroStreamParser {
   };
 }
 
-/** opencode `run --format json`: text, reasoning and tool_use parts, one record each. */
 function opencodeParser(): SantaroStreamParser {
   return {
     parseLine(line) {
@@ -376,7 +358,6 @@ function opencodeParser(): SantaroStreamParser {
   };
 }
 
-/** Santaro's `run_local`: command, command_result, refused, and message records. */
 function localParser(): SantaroStreamParser {
   const commands = new Map<string, string>();
   return {
@@ -448,7 +429,6 @@ function localParser(): SantaroStreamParser {
   };
 }
 
-/** Santaro's direct Ollama editor emits tool actions and a final result. */
 function ollamaParser(): SantaroStreamParser {
   return {
     parseLine(line) {
@@ -478,7 +458,6 @@ function ollamaParser(): SantaroStreamParser {
   };
 }
 
-/** A fresh parser for one attempt's stdout. */
 export function createSantaroStreamParser(
   model: SantaroModel,
   options: { cwd?: string | undefined } = {},

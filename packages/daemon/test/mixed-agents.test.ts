@@ -8,7 +8,6 @@ import { silent, start, TestClient, tempProjects, wsUrl } from "./helpers.js";
 
 const FIXTURES = join(import.meta.dirname, "../../core/test/fixtures");
 
-/** Claude Code sessions, Codex threads and a Cursor conversation, written together. */
 const REPLAYS = [
   { fixture: "heavy-tools.jsonl", as: "alice" },
   { fixture: "codex/speech-tool.rollout.jsonl", as: "bob" },
@@ -22,12 +21,7 @@ let client: TestClient | undefined;
 
 beforeEach(async () => {
   dirs = await tempProjects();
-  // The daemon only watches source roots that exist at startup.
   await mkdir(dirs.cursorDir, { recursive: true });
-  // Today's rollout folder, where the replays write (UTC, like rolloutPath).
-  // Made up front so the watcher sees it from the start: a folder appearing
-  // mid-test is noticed late on a loaded machine, and the Codex replays then
-  // arrive only after the Claude ones, which defeats the overlap check.
   const [y = "", m = "", d = ""] = new Date().toISOString().slice(0, 10).split("-");
   await mkdir(join(dirs.codexDir, y, m, d), { recursive: true });
 });
@@ -88,9 +82,6 @@ describe("Claude Code, Codex and Cursor sessions at once", () => {
           fixture: join(FIXTURES, r.fixture),
           projectsDir: dirs.projectsDir,
           codexDir: dirs.codexDir,
-          // Slow enough that each replay lasts a few seconds (a fast one is over
-          // before a busy watcher notices the other agent's file), with pauses
-          // capped so the test stays short.
           speed: 100,
           maxGapMs: 40,
           as: r.as,
@@ -116,7 +107,6 @@ describe("Claude Code, Codex and Cursor sessions at once", () => {
       "cursor",
     ]);
 
-    // What the parser makes of each written file is what the viewer must get.
     const expected = new Map<string, BatonEvent[]>();
     for (const plan of plans) {
       const raw = await readFile(plan.file, "utf8");
@@ -136,14 +126,12 @@ describe("Claude Code, Codex and Cursor sessions at once", () => {
     const total = [...expected.values()].reduce((n, e) => n + e.length, 0);
     const c = client;
     await c.until(() => c.events.length >= total, `${total} events`, 30_000);
-    // Nothing more trickles in late (duplicates would).
     await new Promise((r) => setTimeout(r, 500));
 
     const received = c.events;
     expect(received).toHaveLength(total);
     const hubSeqs = received.map((m) => m.seq);
     expect(hubSeqs).toEqual([...hubSeqs].sort((a, b) => a - b));
-    // Ids are unique per session; the forked Codex fixture shares item ids with the other.
     expect(new Set(received.map((m) => `${m.event.sessionId} ${m.event.id}`)).size).toBe(total);
 
     for (const plan of plans) {
@@ -153,7 +141,6 @@ describe("Claude Code, Codex and Cursor sessions at once", () => {
         want.map((e) => [e.seq, e.id, e.kind, e.agent]),
       );
     }
-    // Sessions from all three agents really did overlap in time.
     const ranges = plans.map((p) => {
       const idx = received.flatMap((m, i) => (m.event.sessionId === p.sessionId ? [i] : []));
       return { agent: p.agent, range: [idx[0] ?? -1, idx.at(-1) ?? -1] as const };

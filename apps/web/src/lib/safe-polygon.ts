@@ -1,10 +1,6 @@
 export type PointerPoint = { x: number; y: number };
 export type PointerRect = { left: number; top: number; right: number; bottom: number };
 
-/**
- * Safe polygon for a hover submenu: the pointer's exit point plus the panel's
- * four corners. This is also known as menu aim / a pointer grace area.
- */
 export function insideSubmenuSafePolygon(
   point: PointerPoint,
   origin: PointerPoint,

@@ -9,18 +9,12 @@ type State =
   | { kind: "failed"; error: string }
   | { kind: "no-code" };
 
-/** Reads the one-time code from the fragment once, and wipes it from the address bar. */
 function takeCode(): string | undefined {
   const code = window.location.hash.replace(/^#/, "");
   if (code !== "") window.history.replaceState(null, "", window.location.pathname);
   return code === "" ? undefined : code;
 }
 
-/**
- * `/pair#<code>`: binds this browser to the machine that printed the link,
- * so it can answer handoffs sent there. The code travels in the fragment,
- * which never reaches the server's logs; it is posted once and works once.
- */
 export function PairPage({ onPaired }: { onPaired(): void }) {
   const [code] = useState(takeCode);
   const [state, setState] = useState<State>(code ? { kind: "claiming" } : { kind: "no-code" });

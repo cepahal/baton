@@ -4,12 +4,6 @@ import { z } from "zod";
 import { type AgentCommand, agentlinkHome, readService } from "./agentlink.js";
 import { loadVersioned, saveVersioned, type VersionedSpec } from "./versioned-file.js";
 
-/**
- * The user's Obsidian reference vault, and the Keegan graph server that
- * searches it, so the orchestrator answers project questions from indexed
- * notes instead of reading code.
- */
-
 export type McpServer = AgentCommand;
 
 const KeeganInfo = z.object({
@@ -29,22 +23,22 @@ const SPEC: VersionedSpec<z.infer<typeof Saved>> = {
 };
 
 export const KEEGAN_SERVER = "keegan";
-export const KEEGAN_TOOLS = ["search_project", "list_projects", "santaro_activity"].map(
-  (name) => `mcp__${KEEGAN_SERVER}__${name}`,
-);
+export const KEEGAN_TOOLS = [
+  "search_project",
+  "list_projects",
+  "santaro_activity",
+  "list_templates",
+  "rebuild_project",
+  "new_note",
+].map((name) => `mcp__${KEEGAN_SERVER}__${name}`);
 
 export type Reference = {
-  /** The vault folder, when known. */
   vault?: string;
-  /** How the vault was found. */
   source: "chosen" | "keegan" | "none";
-  /** The Keegan graph server from the user's Claude config, when present. */
   graph?: McpServer;
-  /** Project names from the vault's Projects Home, for search_project. */
   projects: string[];
 };
 
-/** Keegan as it registered itself in the agentlink registry: its MCP server, vault and projects. */
 export function findKeegan(
   home = agentlinkHome(),
 ): { graph?: McpServer; vault?: string; projects: string[] } | undefined {
@@ -60,7 +54,6 @@ export function findKeegan(
   };
 }
 
-/** The `[[links]]` in a Projects Home note, when Keegan's own index can't be read. */
 export function projectNames(home: string): string[] {
   const names = new Set<string>();
   for (const match of home.matchAll(/\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]/g)) {
@@ -109,9 +102,7 @@ export class ReferenceVault {
       if (existsSync(home)) {
         try {
           projects = projectNames(readFileSync(home, "utf8"));
-        } catch {
-          /* An unreadable index only costs the project list. */
-        }
+        } catch {}
       }
     }
     return { ...(vault ? { vault } : {}), source, ...(graph ? { graph } : {}), projects };
@@ -125,19 +116,24 @@ export class ReferenceVault {
   }
 }
 
-/** What the orchestrator is told about the vault. */
-export function vaultInstructions(reference: Reference): string {
+export function vaultInstructions(reference: Reference, delegating = true): string {
   if (!reference.vault) return "";
   const parts = [`The user's Obsidian reference vault is ${reference.vault}.`];
   if (reference.graph) {
     parts.push(
-      "Before planning work in, or answering questions about, an indexed project, call search_project with the exact project name and a focused question; it returns source locations and linked notes for a few hundred tokens. Pass those locations to workers so they read only what matters.",
+      "Before planning work in, or answering questions about, an indexed project, call search_project with the exact project name and a focused question; it returns source locations and linked notes for a few hundred tokens.",
+      delegating
+        ? "Pass those locations to workers so they read only what matters. Workers can only read Keegan; you alone update it, from your own review of their changes."
+        : "You keep Keegan current from your own changes.",
+      "When components, public interfaces or cross-component dependencies changed, call rebuild_project for the project and verify with search_project; record a decision worth keeping with new_note.",
     );
     if (reference.projects.length)
       parts.push(`Indexed projects: ${reference.projects.join(", ")}.`);
   } else {
     parts.push(
-      "Tell workers to start from Keegan/Projects/Projects Home.md in that vault for project context before reading code.",
+      delegating
+        ? "Tell workers to start from Keegan/Projects/Projects Home.md in that vault for project context before reading code."
+        : "Start from Keegan/Projects/Projects Home.md in that vault for project context before reading code.",
     );
   }
   return parts.join(" ");

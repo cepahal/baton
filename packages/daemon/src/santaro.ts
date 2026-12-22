@@ -52,11 +52,6 @@ const Runtime = z.object({
   token: z.string().min(1),
 });
 
-/**
- * Santaro's live feed endpoint, while the router runs: the registry's `http`, else the
- * `runtime.json` the router writes in its advertised state directory. Routers built before
- * they registered `http` (still held open by Claude Desktop) only write the latter.
- */
 function endpoint(home: string): Endpoint | undefined {
   const service = readService("santaro", home);
   const stateDir = service?.info.stateDir;
@@ -72,9 +67,7 @@ function endpoint(home: string): Endpoint | undefined {
       const { port, token } = runtime.data;
       return { url: `http://127.0.0.1:${port}`, token, identity };
     }
-  } catch {
-    // No router has run, or it is rewriting the file.
-  }
+  } catch {}
   return undefined;
 }
 
@@ -88,11 +81,9 @@ function fetchSantaro(endpoint: Endpoint, path: string, signal?: AbortSignal) {
   });
 }
 
-/** Restore the same feed from Santaro's database when its router is offline. */
 async function savedFeed(stateDir: string, after: number): Promise<Row[]> {
   const file = join(stateDir, "state.db");
   if (!existsSync(file)) return [];
-  // Node 22+ exposes SQLite directly. Older supported Nodes keep the live feed.
   const moduleName = "node:sqlite";
   const { DatabaseSync } = await import(moduleName);
   const database = new DatabaseSync(file, { readOnly: true });
@@ -105,7 +96,6 @@ async function savedFeed(stateDir: string, after: number): Promise<Row[]> {
   }
 }
 
-/** Live file claims and recent claim events, while the router runs. */
 export async function readSantaroClaims(
   home = agentlinkHome(),
 ): Promise<SantaroClaims | undefined> {
@@ -117,9 +107,7 @@ export async function readSantaroClaims(
       const parsed = SantaroClaims.safeParse(await response.json());
       if (parsed.success) return parsed.data;
     }
-  } catch {
-    // An older router has no claims route; the router can also exit mid-read.
-  }
+  } catch {}
   return undefined;
 }
 
@@ -129,9 +117,7 @@ export async function readSantaroUsage(home = agentlinkHome()): Promise<SantaroU
   try {
     const response = await fetchSantaro(live, "/v1/usage");
     if (response.ok) return SantaroUsage.parse(await response.json());
-  } catch {
-    // The router can exit between discovery and the read.
-  }
+  } catch {}
   return undefined;
 }
 
@@ -141,9 +127,7 @@ function subagent(row: Row) {
     try {
       const parsed = Context.safeParse(JSON.parse(row.baton_context));
       if (parsed.success) graph = parsed.data;
-    } catch {
-      // An unreadable optional label must not block the live output feed.
-    }
+    } catch {}
   }
   return {
     role: "subagent" as const,
@@ -175,7 +159,6 @@ export function watchSantaro(
   const decoders = new Map<string, TextDecoder>();
   const files = new Map<number, SantaroFiles>();
   const models = new Map<string, NonNullable<Row["model"]>>();
-  /** Line-buffered stream parsers, one per attempt. */
   const streams = new Map<number, { parser: SantaroStreamParser; partial: string }>();
   const agentOf = (model: Row["model"] | undefined): BatonEvent["agent"] =>
     model === "claude"
@@ -198,7 +181,6 @@ export function watchSantaro(
     }
     const lines = (stream.partial + text).split("\n");
     stream.partial = final ? "" : (lines.pop() ?? "");
-    // A runaway line without a newline must not grow without bound.
     if (stream.partial.length > 2 * 1024 * 1024) stream.partial = "";
     const drafts = lines.flatMap((line) => stream.parser.parseLine(line.replace(/\r$/, "")));
     if (final) {
@@ -269,7 +251,6 @@ export function watchSantaro(
       agent: agentOf(model),
       projectPath: row.working_dir ?? "",
       ts: new Date(row.at * 1000).toISOString(),
-      // Several events can come from one feed row; keep seq increasing.
       seq: row.id * 1000 + index,
       kind: draft.kind,
       text: draft.text,
@@ -315,7 +296,6 @@ export function watchSantaro(
     const stateDir = service?.info.stateDir;
     const identity = live?.identity || (typeof stateDir === "string" ? stateDir : "");
     if (!identity && !live) return;
-    // A different state directory is a different feed: start it from the top.
     if (identity !== databaseIdentity) {
       databaseIdentity = identity;
       cursor = 0;
@@ -324,7 +304,6 @@ export function watchSantaro(
       models.clear();
       streams.clear();
     }
-    // Cap catch-up work per tick so a busy feeder doesn't monopolize the daemon.
     for (let page = 0; page < 8 && !controller.signal.aborted; page++) {
       let events: Row[] | undefined;
       if (live) {
@@ -335,15 +314,12 @@ export function watchSantaro(
             controller.signal,
           );
           if (response.ok) events = Feed.parse(await response.json());
-        } catch {
-          // The router may have exited after writing its registry entry.
-        }
+        } catch {}
       }
       if (controller.signal.aborted) return;
       if (!events && identity) events = await savedFeed(identity, cursor);
       if (!events) return;
       if (events.length === 0) break;
-      // A task's first row comes before the attempt row that names its model.
       for (const row of events) {
         if (row.model && !models.has(row.task_id)) models.set(row.task_id, row.model);
       }

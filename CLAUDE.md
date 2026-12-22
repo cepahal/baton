@@ -37,6 +37,11 @@ described in [docs/team.md](docs/team.md).
 
 ## Coding standards
 
+- **No comments.** Not in source, config, scripts or templates, and no lint or
+  type suppression directives: fix the code instead. `pnpm lint` fails on any
+  comment (`scripts/comments.mjs`). Say it with names and tests; anything longer
+  goes in `docs/`. A `#!` line, `#requires` and a Dockerfile `# syntax=` line
+  are instructions, not comments.
 - **No `any`.** Use `unknown` and narrow it, usually with a zod schema. Biome
   reports `noExplicitAny` as an error.
 - **Use zod at every boundary.** Validate anything that enters a package from

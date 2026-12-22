@@ -16,7 +16,6 @@ const N = {
 
 type Call = { file: string; args: readonly string[]; env: NodeJS.ProcessEnv };
 
-/** A fake `execFile`: programs in `installed` succeed, others fail with ENOENT. */
 function fakeExec(installed: string[]) {
   const calls: Call[] = [];
   const exec: ExecFileFn = (file, args, options, callback) => {
@@ -54,7 +53,6 @@ describe("notifications", () => {
       await notify(N);
       expect(calls.map((c) => c.file)).toEqual(["terminal-notifier", "osascript"]);
       const args = calls[1]?.args ?? [];
-      // The text goes in as arguments, never into the AppleScript source.
       expect(args.slice(0, 6)).toEqual([
         "-e",
         "on run argv",
@@ -67,7 +65,6 @@ describe("notifications", () => {
       expect(args[7]).toContain(MAC_BANNER_TEXT);
       expect(args.join(" ")).not.toContain(N.url);
 
-      // Once terminal-notifier is known to be missing, it isn't tried again.
       await notify(N);
       expect(calls.map((c) => c.file)).toEqual(["terminal-notifier", "osascript", "osascript"]);
     });
@@ -148,7 +145,6 @@ describe("notifications", () => {
     expect(openCommand(N.url, "linux")).toEqual({ file: "xdg-open", args: [N.url] });
     const win = openCommand(`${N.url}?a=1&b=2`, "win32");
     expect(win.file).toBe("cmd.exe");
-    // `&` would end the `start` command; it has to arrive escaped.
     expect(win.args.at(-1)).toContain("^&");
   });
 });

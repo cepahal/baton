@@ -6,7 +6,6 @@ import { nextSpider } from "./spider-focus.js";
 
 type Agent = GraphAgents["agents"][number];
 
-/** Cluster colours, one per top-level folder (the reference map's hull strokes). */
 const GROUPS = [
   "#5fb8d9",
   "#4cc77a",
@@ -24,7 +23,6 @@ const RED = "#ef4b4b";
 const ORANGE = "#ff8a2b";
 const AGENT = ["#7fdcf0", "#b9f27c", "#f0a8ff", "#ffd36e", "#8fb4ff"];
 
-/** A short bridge between file visits observed by the live agent poll. */
 const WALK_MS = 620;
 
 type View = { x: number; y: number; k: number };
@@ -42,12 +40,10 @@ export function FileGraph({ graph, agents }: { graph: ProjectGraph; agents: Agen
   const agentsRef = useRef(agents);
   agentsRef.current = agents;
   const motionsRef = useRef(new Map<string, AgentMotion>());
-  // Tab centres a spider: the latest positions drawn, the one followed, and the glide target.
   const crawlRef = useRef<Crawl[]>([]);
   const followedRef = useRef<string | undefined>(undefined);
   const glideRef = useRef<{ x: number; y: number } | undefined>(undefined);
 
-  // Path → node, for agents' visits (a folder visit lands on the folder's centre).
   const byPath = useMemo(() => {
     const map = new Map<string, Placed>();
     for (const p of layout.placed.values()) {
@@ -79,7 +75,6 @@ export function FileGraph({ graph, agents }: { graph: ProjectGraph; agents: Agen
     fit();
   }, [fit]);
 
-  // Pan by dragging, zoom with the wheel around the pointer.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -156,8 +151,6 @@ export function FileGraph({ graph, agents }: { graph: ProjectGraph; agents: Agen
     };
   }, [layout, fit, graph.root]);
 
-  // Tab centres the spider nearest the middle of the view; each further Tab
-  // moves on to the next active spider (Shift+Tab goes back).
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Tab" || e.ctrlKey || e.altKey || e.metaKey) return;
@@ -182,7 +175,6 @@ export function FileGraph({ graph, agents }: { graph: ProjectGraph; agents: Agen
     return () => window.removeEventListener("keydown", key);
   }, []);
 
-  // The render loop: hulls, links, nodes, then the crawling agents on top.
   useEffect(() => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
@@ -208,7 +200,6 @@ export function FileGraph({ graph, agents }: { graph: ProjectGraph; agents: Agen
       crawlRef.current = crawl;
       const glide = glideRef.current;
       if (glide) {
-        // Ease the view towards the Tab-selected spider, keeping it centred while it walks.
         const followed = crawl.find((c) => c.agent.id === followedRef.current);
         if (followed) glideRef.current = { x: followed.x, y: followed.y };
         const target = glideRef.current ?? glide;
@@ -382,7 +373,6 @@ function drawHulls(ctx: CanvasRenderingContext2D, layout: Layout, k: number) {
     ctx.strokeStyle = withAlpha(color, 0.62);
     ctx.lineWidth = 1.2 / k;
     ctx.stroke();
-    // Label at the hull's top-left edge, like the reference map.
     const top = pts.reduce((a, b) => (b[1] < a[1] ? b : a));
     const size = Math.max(9, 14 - hull.depth) / k;
     let minX = Infinity;
@@ -391,7 +381,6 @@ function drawHulls(ctx: CanvasRenderingContext2D, layout: Layout, k: number) {
       minX = Math.min(minX, x);
       maxX = Math.max(maxX, x);
     }
-    // Only label hulls wide enough on screen to own their label.
     if (size * k < 7 || (maxX - minX) * k < 70) continue;
     ctx.font = `600 ${size}px "Cascadia Code", Consolas, monospace`;
     ctx.fillStyle = withAlpha(color, 0.95);
@@ -420,11 +409,9 @@ function drawLinks(
     const d = Math.hypot(dx, dy) || 1;
     const ux = dx / d;
     const uy = dy / d;
-    // Start and end at each file's rim. The nodes stay legible when many links meet.
     const start = { x: a.x + ux * (a.r + 1 / k), y: a.y + uy * (a.r + 1 / k) };
     const end = { x: b.x - ux * (b.r + 1 / k), y: b.y - uy * (b.r + 1 / k) };
     if (Math.hypot(end.x - start.x, end.y - start.y) < 2 / k) continue;
-    // Bow each link sideways so parallel links fan out instead of stacking.
     const bow = 0.18 + (hash(l.source + l.target) % 1) * 0.12;
     const cx = (start.x + end.x) / 2 - dy * bow;
     const cy = (start.y + end.y) / 2 + dx * bow;
@@ -436,7 +423,6 @@ function drawLinks(
     ctx.lineWidth = (lit ? 2.2 : Math.min(2.4, 0.6 + Math.log2(1 + l.weight) * 0.35)) / k;
     ctx.stroke();
     if (lit) {
-      // A pulse travelling along a focused link, source to target.
       const s = (((t / 1400 + (hash(l.target) % 1)) % 1) + 1) % 1;
       const px = (1 - s) ** 2 * start.x + 2 * (1 - s) * s * cx + s * s * end.x;
       const py = (1 - s) ** 2 * start.y + 2 * (1 - s) * s * cy + s * s * end.y;
@@ -466,7 +452,6 @@ function drawNodes(
   for (const p of layout.placed.values()) {
     const kind = p.node.kind;
     if (kind === "folder") {
-      // An agent sitting on a whole folder (a folder-wide claim or a search there).
       if (!state.stopped.has(p.id)) continue;
       const pulse = 0.5 + 0.5 * Math.sin(state.t / 260);
       ctx.beginPath();
@@ -497,7 +482,6 @@ function drawNodes(
       continue;
     }
     if (kind === "note") {
-      // Keegan notes: violet diamonds.
       const s = p.r;
       ctx.beginPath();
       ctx.moveTo(p.x, p.y - s);
@@ -533,8 +517,6 @@ function drawNodes(
       ctx.fillStyle = withAlpha(stopped ? RED : ORANGE, 0.16 + pulse * 0.12);
       ctx.fill();
     }
-    // A small colored aura and bright rim give each file a jewel-like point without
-    // sacrificing the graph's dark, high-contrast backdrop.
     ctx.beginPath();
     ctx.arc(p.x, p.y, p.r + 2.6 / k, 0, Math.PI * 2);
     ctx.fillStyle = withAlpha(stopped ? RED : intended ? ORANGE : color, 0.1);
@@ -593,14 +575,12 @@ type Crawl = {
   y: number;
   heading: number;
   stoppedOn: Placed | undefined;
-  /** The last nodes it walked, oldest first. */
   trail: Placed[];
   intends: Placed[];
   contacts: Placed[];
   walking: boolean;
 };
 
-/** Move only when the live agent snapshot reports a different latest file. */
 function agentPositions(
   agents: Agent[],
   byPath: Map<string, Placed>,
@@ -680,7 +660,6 @@ function lookup(byPath: Map<string, Placed>, path: string): Placed | undefined {
 
 const ease = (s: number) => (s < 0.5 ? 2 * s * s : 1 - (-2 * s + 2) ** 2 / 2);
 
-/** A simple rectangular crawler; bent line legs reach nearby files. */
 function drawSpider(ctx: CanvasRenderingContext2D, c: Crawl, accent: string, t: number) {
   const white = "#eafaff";
   const rotation = c.heading + Math.PI / 2;
@@ -759,7 +738,6 @@ function drawSpider(ctx: CanvasRenderingContext2D, c: Crawl, accent: string, t: 
     }
   }
 
-  // Plain rectangular body and a single circular mark near the front.
   ctx.strokeStyle = white;
   ctx.lineWidth = 1.5;
   ctx.strokeRect(-4, -20, 8, 40);
@@ -769,7 +747,6 @@ function drawSpider(ctx: CanvasRenderingContext2D, c: Crawl, accent: string, t: 
   ctx.fill();
   ctx.restore();
 
-  // A square tag keeps agents distinguishable while the spider stays pale cyan-white.
   const name = c.agent.label.length > 34 ? `${c.agent.label.slice(0, 32)}…` : c.agent.label;
   ctx.font = `600 11px "Segoe UI", system-ui, sans-serif`;
   const w = ctx.measureText(name).width + 12;

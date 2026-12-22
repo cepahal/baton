@@ -5,59 +5,33 @@ import { type AgentId, cursorTimestamp, sniffAgent } from "@baton/core";
 import type { Logger } from "pino";
 
 export type ReplayOptions = {
-  /** Session log (`.jsonl`) to replay: a Claude Code transcript or a Codex rollout. */
   fixture: string;
-  /** Claude Code projects directory to write into, as a daemon would watch it. */
   projectsDir?: string | undefined;
-  /** Codex sessions directory to write into, as a daemon would watch it. */
   codexDir?: string | undefined;
-  /** Cursor projects directory to write into, as a daemon would watch it. */
   cursorDir?: string | undefined;
-  /** Recorded gaps are divided by this. */
   speed: number;
-  /** Simulated user: replaces the home-directory username in paths, and labels the run. */
   as: string;
-  /** Plays the session as if it ran in this folder: the recorded working directory is replaced everywhere. */
   cwd?: string;
-  /** Longest pause, in ms after scaling; longer recorded gaps are cut to it. */
   maxGapMs?: number | undefined;
-  /** Seeds the new UUIDs, so a run can be reproduced. Default random. */
   seed?: string | undefined;
   logger: Logger;
   signal?: AbortSignal | undefined;
-  /** Clock, for tests. */
   now?: () => number;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 };
 
-/** One line to write, `delayMs` after the replay starts. */
 export type PlannedLine = { delayMs: number; text: string };
 
 export type ReplayPlan = {
   agent: AgentId;
   sessionId: string;
-  /**
-   * Claude Code: `<projectsDir>/<slug>/<sessionId>.jsonl`.
-   * Codex: `<codexDir>/YYYY/MM/DD/rollout-<start time>-<threadId>.jsonl`.
-   */
   file: string;
   lines: PlannedLine[];
 };
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
-/** Home-directory usernames in Windows paths, POSIX paths, and project slugs. */
 const HOME_USER = /(Users[\\/]+|Users-|\/home\/+)([^\\/\s"'-]+)/g;
 
-/**
- * Plans a replay: every UUID gets a fresh one (consistently, so `parentUuid`
- * chains and the session id still line up, and replaying a fixture twice gives
- * two distinct sessions), the home-directory username becomes `as`, and each
- * line's delay and `timestamp` follow the recorded timestamps divided by
- * `speed`. Timestamps that go backwards are kept relative (written straight
- * away). Lines that aren't JSON are written unchanged, as Claude Code might.
- * The fixture's agent is sniffed from its first record; its directory option
- * must be set.
- */
 export function planReplay(
   fixtureText: string,
   options: Pick<
@@ -137,7 +111,6 @@ export function planReplay(
           elapsed += Math.min((ts - latestTs) / options.speed, maxGap);
           latestTs = ts;
         }
-        // Out-of-order records keep their (scaled) distance behind the latest one.
         offset = (ts - latestTs) / options.speed;
         const replayTs = new Date(options.startMs + elapsed + offset).toISOString();
         if (isObject(value) && typeof value.timestamp === "string") value.timestamp = replayTs;
@@ -152,7 +125,6 @@ export function planReplay(
       if (sessionId === undefined && typeof value.sessionId === "string")
         sessionId = value.sessionId;
       if (cwd === undefined && typeof value.cwd === "string") cwd = value.cwd;
-      // Codex: the thread id is in the first session_meta.
       const payload = value.payload;
       if (sessionId === undefined && value.type === "session_meta" && isObject(payload)) {
         if (typeof payload.id === "string") sessionId = payload.id;
@@ -174,7 +146,6 @@ export function planReplay(
   return { agent, sessionId: session, file, lines };
 }
 
-/** Where Codex would put a new thread's rollout, by its start time (UTC here). */
 function rolloutPath(codexDir: string, threadId: string, startMs: number): string {
   const iso = new Date(startMs).toISOString();
   const [y = "", m = "", d = ""] = iso.slice(0, 10).split("-");
@@ -182,7 +153,6 @@ function rolloutPath(codexDir: string, threadId: string, startMs: number): strin
   return join(codexDir, y, m, d, `rollout-${time}-${threadId}.jsonl`);
 }
 
-/** The first working directory a transcript records (Claude `cwd`, Codex `payload.cwd`), rewritten. */
 export function recordedCwd(
   fixtureText: string,
   rewrite: (s: string) => string,
@@ -243,12 +213,6 @@ function findWorkingDirectory(value: unknown): string | undefined {
   return undefined;
 }
 
-/**
- * `baton replay`: writes a fixture into a fresh session log at its recorded
- * pace, so a watching daemon sees what looks like a live Claude Code, Codex or Cursor
- * session.
- * Resolves when every line is written (or rejects with the signal's reason).
- */
 export async function runReplay(options: ReplayOptions): Promise<ReplayPlan> {
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? abortableSleep;
@@ -278,7 +242,6 @@ export async function runReplay(options: ReplayOptions): Promise<ReplayPlan> {
   );
 
   await mkdir(join(plan.file, ".."), { recursive: true });
-  // A fresh file: replaying with the same seed starts the session over.
   await writeFile(plan.file, "");
   let i = 0;
   while (i < plan.lines.length) {
@@ -286,7 +249,6 @@ export async function runReplay(options: ReplayOptions): Promise<ReplayPlan> {
     const due = plan.lines[i]?.delayMs ?? 0;
     const wait = startMs + due - now();
     if (wait > 0) await sleep(wait, options.signal);
-    // Everything due by now goes out in one write, like a burst from Claude Code.
     const batch: string[] = [];
     while (i < plan.lines.length && startMs + (plan.lines[i]?.delayMs ?? 0) <= now()) {
       batch.push(`${plan.lines[i]?.text}\n`);
@@ -298,14 +260,12 @@ export async function runReplay(options: ReplayOptions): Promise<ReplayPlan> {
   return plan;
 }
 
-/** A v4-shaped UUID derived from a seed and a name. */
 function derivedUuid(seed: string, name: string): string {
   const h = createHash("sha256").update(`${seed}\0${name}`).digest("hex");
   const variant = ((Number.parseInt(h.slice(16, 17), 16) & 0x3) | 0x8).toString(16);
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
-/** Characters safe in a path segment and a project slug. */
 function pathSafe(name: string): string {
   const clean = name.replace(/[^A-Za-z0-9._]/g, "_");
   return clean === "" ? "user" : clean;
@@ -315,7 +275,6 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Copies a JSON value, passing every string (values and keys) through `f`. */
 function mapStrings(value: unknown, f: (s: string) => string): unknown {
   if (typeof value === "string") return f(value);
   if (Array.isArray(value)) return value.map((v) => mapStrings(v, f));

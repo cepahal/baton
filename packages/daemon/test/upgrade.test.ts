@@ -59,7 +59,6 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-/** The files exactly as Baton wrote them before versioning (0.0.0, commit 360bfda). */
 async function writeLegacyFiles() {
   const files = {
     notesFile: join(dir, "team-notes.json"),
@@ -99,7 +98,6 @@ describe("upgrading from the unversioned files", () => {
     } finally {
       await server.close();
     }
-    // The pre-upgrade copies are kept next to each file.
     for (const f of [files.notesFile, files.handoffsFile, files.canvasFile]) {
       await expect(access(`${f}.v0.bak`)).resolves.toBeUndefined();
     }

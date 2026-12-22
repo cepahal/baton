@@ -8,10 +8,8 @@ const LABELS: Record<AgentId, string> = {
   local: "Local model",
 };
 
-/** Display name of a coding agent. */
 export const agentLabel = (agent: AgentId): string => LABELS[agent];
 
-/** Spark: eight rounded rays. */
 function Spark() {
   const rays = [0, 45, 90, 135];
   return (
@@ -23,7 +21,6 @@ function Spark() {
   );
 }
 
-/** Prompt: a chevron and a cursor bar. */
 function Prompt() {
   return (
     <g
@@ -39,12 +36,10 @@ function Prompt() {
   );
 }
 
-/** Cursor arrow. */
 function CursorMark() {
   return <path fill="currentColor" d="M4 2.5v15l4.2-4 2.7 5 2.5-1.4-2.7-5h5.8z" />;
 }
 
-/** Local model: a terminal window. */
 function Terminal() {
   return (
     <g
@@ -60,7 +55,6 @@ function Terminal() {
   );
 }
 
-/** Small badge showing which coding agent a session runs in. */
 export function AgentIcon({ agent }: { agent: AgentId }) {
   const label = agentLabel(agent);
   return (

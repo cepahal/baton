@@ -2,7 +2,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
-/** Network shares can hang forever; give up after this long. */
 export const WORKSPACE_PROBE_TIMEOUT_MS = 5000;
 
 function within(root: string, target: string): boolean {
@@ -10,7 +9,6 @@ function within(root: string, target: string): boolean {
   return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
 }
 
-/** Rejects if `work` takes longer than `timeoutMs`; the filesystem call is abandoned, not the event loop. */
 export function withTimeout<T>(work: Promise<T>, timeoutMs: number, what: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
@@ -24,7 +22,6 @@ export function withTimeout<T>(work: Promise<T>, timeoutMs: number, what: string
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }
 
-/** Async twin of `resolveSharedPath`: rejects traversal and escaping symlinks without blocking. */
 export async function resolveSharedPathAsync(
   root: string,
   relativePath: string,
@@ -62,7 +59,6 @@ export async function resolveSharedPathAsync(
   );
 }
 
-/** Async twin of `verifySharedWorkspace`: mounted, writable, atomic rename, bounded by a timeout. */
 export async function verifySharedWorkspaceAsync(
   root: string,
   timeoutMs = WORKSPACE_PROBE_TIMEOUT_MS,
@@ -95,7 +91,6 @@ export async function verifySharedWorkspaceAsync(
   );
 }
 
-/** Async twin of `sharedWorkspaceId`: a configured ID wins, otherwise a hash of the real root path. */
 export async function sharedWorkspaceIdAsync(
   root: string,
   configured?: string,

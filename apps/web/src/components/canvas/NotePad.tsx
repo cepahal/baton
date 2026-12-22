@@ -1,16 +1,9 @@
-/** The drag payload type for a fresh note pulled off the pad. */
 export const NOTE_PAD_DRAG_TYPE = "application/x-baton-note-pad";
 
 type Props = {
-  /** Clicked rather than dragged: stick a note in the middle of the view. */
   onClick(canvasBox: DOMRect): void;
 };
 
-/**
- * The pad of sticky notes in the canvas's top-left corner. Drag a note off it
- * onto the canvas (it comes out yellow, pink, orange or baby blue), or click it.
- * No label: it's a picture of a sticky note, named for screen readers only.
- */
 export function NotePad({ onClick }: Props) {
   return (
     <button

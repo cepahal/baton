@@ -61,8 +61,6 @@ it("reports a malformed overview while keeping the settings available", () => {
 });
 
 it("classifies each named model on its own, not by its backend", () => {
-  // The bug: every row used `remote:<backend>` as its key, so the Codex models all shared
-  // one setting and changing one changed them all.
   const model = (name: string) => ({
     id: `remote:codex:${name}`,
     label: name,

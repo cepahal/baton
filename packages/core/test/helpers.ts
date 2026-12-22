@@ -2,8 +2,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
-/** Synthetic transcript records for unit tests. */
-
 export const SESSION = "00000000-0000-4000-8000-000000000001";
 export const CWD = "/home/dev/proj";
 
@@ -35,7 +33,6 @@ export const toolResult = (id: string, content: unknown, isError = false) =>
 
 export const jsonl = (...lines: string[]) => lines.join("\n");
 
-/** The redacted real transcripts in test/fixtures. */
 export const FIXTURES = [
   "heavy-tools",
   "api-requests",
@@ -48,7 +45,6 @@ export const FIXTURES = [
 export const fixturePath = (name: string) => join(import.meta.dirname, "fixtures", `${name}.jsonl`);
 export const readFixture = (name: string) => readFileSync(fixturePath(name), "utf8");
 
-/** The redacted Codex sessions in test/fixtures/codex (see its README). */
 export const CODEX_FIXTURES = ["speech-tool", "forked-frontend"] as const;
 
 export const codexRolloutPath = (name: string) =>
@@ -60,7 +56,6 @@ export const readCodexThreadItems = (name: string) =>
     "utf8",
   );
 
-/** Pre-redaction byte size of each Codex fixture (see the fixtures README). */
 export const codexOriginalBytes = (name: string): number => {
   const sizes = z
     .record(z.string(), z.number().int().positive())

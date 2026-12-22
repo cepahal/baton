@@ -4,25 +4,19 @@ import { BlobId } from "@baton/core";
 import type { Logger } from "pino";
 
 export const DAY_MS = 24 * 60 * 60_000;
-/** Snapshots kept by default: a week of nightly ones. */
 export const DEFAULT_BACKUP_KEEP = 7;
 
 export type BackupOptions = {
-  /** JSON state files to copy (missing ones are skipped). */
   files: readonly string[];
-  /** The note files folder (content-addressed). */
   blobsDir: string;
-  /** Where snapshots go: one folder per snapshot plus a shared `blobs/`. */
   backupDir: string;
   keep?: number;
   intervalMs?: number;
-  /** Writes pending changes first, so a snapshot is current. */
   flush?: () => Promise<void>;
   logger?: Logger;
   now?: () => Date;
 };
 
-/** Snapshot folders are named by time, so sorting them sorts by age. */
 const SNAPSHOT = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z$/;
 const BLOB_LIST = "blobs.txt";
 
@@ -34,17 +28,10 @@ async function list(dir: string): Promise<string[]> {
   return readdir(dir).catch(() => [] as string[]);
 }
 
-/** Snapshot folders, oldest first. */
 export async function snapshots(backupDir: string): Promise<string[]> {
   return (await list(backupDir)).filter((n) => SNAPSHOT.test(n)).sort();
 }
 
-/**
- * Copies the state files into `<backupDir>/<time>/` and any note files not
- * yet backed up into `<backupDir>/blobs/` (each file once, however many
- * snapshots need it). Then drops snapshots past `keep`, and backed-up note
- * files no remaining snapshot lists. Returns the snapshot folder.
- */
 export async function snapshot(options: BackupOptions): Promise<string> {
   await options.flush?.();
   const now = options.now?.() ?? new Date();
@@ -84,10 +71,6 @@ async function prune(options: BackupOptions): Promise<void> {
   }
 }
 
-/**
- * Takes a snapshot now if the newest is older than the interval (a server
- * that restarts nightly still gets one a day), then one per interval.
- */
 export function startBackups(options: BackupOptions): { stop(): void; ready: Promise<void> } {
   const interval = options.intervalMs ?? DAY_MS;
   const run = async () => {

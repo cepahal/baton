@@ -4,16 +4,14 @@ import { AgentIcon } from "./AgentIcon.js";
 
 type Model = Usage["sessions"][number]["model"];
 
-/** Fixed order and identity colors (validated for CVD; secondary encoding: legend, gaps, labels). */
 const MODELS: readonly { id: Model; agent: AgentId; label: string; color: string }[] = [
   { id: "codex", agent: "codex", label: "Codex", color: "#2d6fb8" },
   { id: "claude", agent: "claude-code", label: "Claude", color: "#c2562f" },
   { id: "agy", agent: "agy", label: "Antigravity", color: "#1a8a5e" },
-  { id: "opencode", agent: "local", label: "Qwen 3.6 · opencode", color: "#7656c4" },
-  { id: "local", agent: "local", label: "Local model", color: "#c43d8f" },
+  { id: "opencode", agent: "local", label: "OpenCode", color: "#7656c4" },
+  { id: "ollama", agent: "local", label: "Local model", color: "#c43d8f" },
 ];
-/** Cloud CLIs with limits, plus opencode, which runs locally and shows tokens only. */
-const CARD_MODELS = MODELS.filter((model) => model.id !== "local");
+const named = (model: Model): Model => (model === "local" ? "ollama" : model);
 const HOUR = 3600;
 const HOURS = 7 * 24;
 const SESSION_ROWS = 10;
@@ -37,21 +35,21 @@ export function SantaroUsage({ usage, now }: { usage?: Usage | undefined; now: n
         </span>
       </div>
       <div className="usage-grid">
-        {CARD_MODELS.map(({ id, agent, label, color }) => {
+        {MODELS.filter(
+          ({ id }) => id !== "opencode" || usage?.models.some((quota) => quota.model === id),
+        ).map(({ id, agent, label, color }) => {
           const quota = usage?.models.find((model) => model.model === id);
-          const history = (usage?.history ?? []).filter((point) => point.model === id);
+          const history = (usage?.history ?? []).filter((point) => named(point.model) === id);
           const cooldown = quota?.cooldown_until_unix ?? undefined;
           return (
             <article key={id} className="usage-card" style={{ "--usage-accent": color } as never}>
               <h3>
                 <AgentIcon agent={agent} /> {label}
               </h3>
-              {id === "opencode" && (
-                <p className="usage-local-note">
-                  {quota ? "Runs on this machine: no quota" : "Not set up in Santaro"}
-                </p>
+              {(id === "opencode" || id === "ollama") && (
+                <p className="usage-local-note">Runs on this machine: no quota</p>
               )}
-              {id !== "opencode" && (
+              {id !== "opencode" && id !== "ollama" && (
                 <>
                   <Quota
                     name="5-hour limit"
@@ -148,7 +146,12 @@ function TokenChart({
   const height = 62;
   const end = Math.floor(now / 1000 / HOUR) * HOUR;
   const start = end - (HOURS - 1) * HOUR;
-  const points = history.filter((point) => point.at >= start && point.at <= end);
+  const hours = new Map<number, number>();
+  for (const point of history) {
+    if (point.at < start || point.at > end) continue;
+    hours.set(point.at, (hours.get(point.at) ?? 0) + point.tokens);
+  }
+  const points = [...hours].map(([at, count]) => ({ at, tokens: count }));
   const peak = Math.max(1, ...points.map((point) => point.tokens));
   const total = points.reduce((sum, point) => sum + point.tokens, 0);
   return (
@@ -209,7 +212,7 @@ type SessionRow = {
 function sessionRows(sessions: Usage["sessions"]): SessionRow[] {
   const byTask = new Map<string, SessionRow>();
   for (const entry of sessions) {
-    const model = MODELS.find((m) => m.id === entry.model);
+    const model = MODELS.find((m) => m.id === named(entry.model));
     if (!model) continue;
     const row = byTask.get(entry.task_id) ?? {
       id: entry.task_id,
@@ -221,7 +224,9 @@ function sessionRows(sessions: Usage["sessions"]): SessionRow[] {
     };
     row.at = Math.max(row.at, entry.at);
     row.total += entry.tokens;
-    row.parts.push({ model, tokens: entry.tokens });
+    const part = row.parts.find((p) => p.model === model);
+    if (part) part.tokens += entry.tokens;
+    else row.parts.push({ model, tokens: entry.tokens });
     byTask.set(entry.task_id, row);
   }
   for (const row of byTask.values()) {
@@ -230,7 +235,6 @@ function sessionRows(sessions: Usage["sessions"]): SessionRow[] {
   return [...byTask.values()].sort((a, b) => b.at - a.at).slice(0, SESSION_ROWS);
 }
 
-/** Horizontal stacked bars: one row per delegated session, one segment per model. */
 function SessionTokens({ sessions }: { sessions: Usage["sessions"] }) {
   const [table, setTable] = useState(false);
   const rows = sessionRows(sessions);

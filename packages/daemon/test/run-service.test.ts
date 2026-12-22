@@ -10,7 +10,7 @@ describe("a refused daemon", () => {
     const steps: string[] = [];
     await runService({
       start: async (onRefused) => {
-        onRefused("name taken"); // e.g. during sink.start(), before close exists
+        onRefused("name taken");
         return async () => {
           steps.push("close");
         };
@@ -46,7 +46,6 @@ describe("a refused daemon", () => {
       const file = join(dir, "logs", "daemon.log");
       const logger = createLogger("info", file);
       logger.error("the team server refused this daemon");
-      // Read straight away, as if process.exit came next.
       expect(await readFile(file, "utf8")).toContain("the team server refused this daemon");
     } finally {
       await rm(dir, { recursive: true, force: true });

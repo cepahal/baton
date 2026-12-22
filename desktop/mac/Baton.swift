@@ -261,7 +261,6 @@ private final class BatonAppDelegate: NSObject, NSApplicationDelegate, WKScriptM
         let webConfig = WKWebViewConfiguration()
         let contentController = WKUserContentController()
         contentController.add(self, name: "baton")
-        // Shim window.chrome.webview solely on the baton-app:// opening page so opening.html works unchanged.
         let shimSource = """
         (function () {
           if (window.location.protocol !== '\(loaderScheme):') return;
@@ -427,7 +426,6 @@ private final class BatonAppDelegate: NSObject, NSApplicationDelegate, WKScriptM
               let arrayLiteral = String(data: encoded, encoding: .utf8) else {
             return
         }
-        // Extract the quoted JS string literal from JSON array encoding.
         let jsString = String(arrayLiteral.dropFirst().dropLast())
         let script = """
         (function () {
@@ -453,8 +451,6 @@ private final class BatonAppDelegate: NSObject, NSApplicationDelegate, WKScriptM
         }
     }
 
-    // MARK: WKNavigationDelegate
-
     func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
@@ -475,8 +471,6 @@ private final class BatonAppDelegate: NSObject, NSApplicationDelegate, WKScriptM
             decisionHandler(.cancel)
         }
     }
-
-    // MARK: WKScriptMessageHandler
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "baton" else { return }

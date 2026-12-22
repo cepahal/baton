@@ -25,11 +25,6 @@ export function partyLabel(s: SessionInfo | undefined): string {
   return `${s.user ?? s.source ?? "local"}'s ${agentLabel(s.agent)} (${s.projectName})`;
 }
 
-/**
- * The sender's preview: the drafted packet, editable. Code is sent only when
- * "Attach my uncommitted changes" is ticked, which the hub offers only to a
- * browser paired with the sending machine. Nothing is sent until "Send handoff".
- */
 const DIALOG_TITLES = {
   full: "Hand off session",
   chat: "Hand off the whole chat",
@@ -45,7 +40,6 @@ export function HandoffDialog({ drag, from, to, onSent, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [attachCode, setAttachCode] = useState(false);
   const toId = to?.sessionId;
-  // The sender name only labels the draft's header: read it, don't redraft as it is typed.
   const senderRef = useRef(sender);
   senderRef.current = sender;
 
@@ -68,7 +62,6 @@ export function HandoffDialog({ drag, from, to, onSent, onClose }: Props) {
         setMarkdown(d.markdown);
       },
       (err: unknown) => {
-        // Drafting failed: still let the sender write the handoff by hand.
         if (!abort.signal.aborted) {
           setError(
             `Couldn't draft this handoff (${err instanceof Error ? err.message : String(err)}). Write it below and send.`,

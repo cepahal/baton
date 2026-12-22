@@ -27,7 +27,7 @@ The daemon persists its machine key, paired peers, and task journal under its no
 - Revoking is reliable: a signed revoke notice is queued and retried automatically until the other machine is reachable. If a machine that still thinks it is paired (it was offline when it was revoked) sends a new request, it becomes a "re-pair" request that needs local approval instead of being rejected.
 - Reconnecting is automatic: the Tailscale node ID is stored at pairing time, and when a paired machine's Tailscale address changes Baton follows it. Used request nonces are stored in the peers file, so replay protection survives a restart; clocks may differ by up to 120 seconds either way, and a rejection reports the measured skew.
 - Signed, expiring request/response envelopes with Ed25519 fingerprints and replay tracking.
-- Worker capabilities fetched from the paired target. The current Santaro bridge offers its configured default for installed Claude Code, Codex, Antigravity, and OpenCode backends. It intentionally excludes Cursor and Amp because Santaro's current `Backend` type does not accept them. Santaro chooses the concrete configured model; Baton cannot force a per-variant Haiku/Sonnet/etc. through the current `route_task` schema.
+- Worker capabilities fetched from the paired target. The current Santaro bridge offers its configured default for the Claude Code, Codex and Antigravity backends `santaro-router models` lists on the worker, plus each listed Claude Code and Codex model. It does not offer Cursor, Amp or OpenCode. Santaro chooses the concrete configured model; Baton cannot force a per-variant Haiku/Sonnet/etc. through the current `route_task` schema.
 - Structured task dispatch with an absolute shared-workspace-relative directory and Santaro `files`, `reads`, and `intents` claims. Empty `files` means Santaro's existing default whole-directory claim.
 - Worker resource metrics, approval state, task state, result, and the worker Santaro claims are included in the local remote task panel and its session events. Task states include checking, waiting for local approval, queued, starting, running, complete, failed, cancelled, denied, and disconnected.
 - Target-local Yes/No buttons are available only through the target's loopback Baton UI. The remote protocol has no approval endpoint.
@@ -139,10 +139,10 @@ BATON_SHARED_WORKSPACE_ID=baton-workspace-1
 BATON_REMOTE_PORT=7778
 ```
 
-The root paths may differ (`B:\BatonWork`, `/Volumes/BatonWork`, `/mnt/baton-work`), but the workspace ID must match exactly. Classification is configured on the worker with JSON keys `remote:claude-code`, `remote:codex`, `remote:antigravity`, or `remote:opencode`, for example:
+The root paths may differ (`B:\BatonWork`, `/Volumes/BatonWork`, `/mnt/baton-work`), but the workspace ID must match exactly. Classification is configured on the worker with JSON keys `remote:claude-code`, `remote:codex`, `remote:antigravity`, or `remote:local`, for example:
 
 ```text
-BATON_MODEL_CLASSIFICATIONS={"remote:codex":"non-open","remote:opencode":"open"}
+BATON_MODEL_CLASSIFICATIONS={"remote:codex":"non-open","remote:local":"open"}
 ```
 
 Unknown classifications are gated as non-open. Provider names do not set openness. Keep Santaro's CLI credentials and model runtimes on the worker. Start Santaro once so it registers in agentlink, then start Baton:

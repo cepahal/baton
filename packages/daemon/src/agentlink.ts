@@ -3,13 +3,6 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 
-/**
- * The agentlink service registry Baton shares with Santaro and Keegan: each
- * tool writes `<home>/.agentlink/services/<name>.json` and reads the others'.
- * A missing or unreadable entry only means that link is off. See
- * docs/agentlink.md.
- */
-
 export const AGENTLINK_VERSION = 1;
 
 const Command = z.object({
@@ -37,7 +30,6 @@ const Service = z.object({
 });
 export type AgentService = z.infer<typeof Service>;
 
-/** `$AGENTLINK_HOME`, else `~/.agentlink`. */
 export function agentlinkHome(): string {
   const override = z.string().min(1).safeParse(process.env.AGENTLINK_HOME);
   return override.success ? override.data : join(homedir(), ".agentlink");
@@ -67,7 +59,6 @@ export function writeService(
   renameSync(temporary, path);
 }
 
-/** A loopback endpoint and its bearer token, when the entry has a live one. */
 export function loopbackEndpoint(
   service: AgentService | undefined,
 ): { url: string; token: string } | undefined {

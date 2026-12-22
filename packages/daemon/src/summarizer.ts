@@ -1,7 +1,6 @@
 import { SummarizerReply } from "@baton/core";
 import type { Logger } from "pino";
 
-/** Turns a compacted session (JSONL) into the handoff template, or undefined if it can't. */
 export type Summarizer = (compactJsonl: string) => Promise<SummarizerReply | undefined>;
 
 const INSTRUCTIONS = `You are writing a handoff note so another engineer's coding agent can pick up this coding session.
@@ -16,7 +15,6 @@ Answer with only a JSON object, no prose and no code fence, with these keys:
 - "nextSteps": array of concrete next steps, in order
 Use empty arrays when there is nothing to say. Be specific: name files, functions and commands.`;
 
-/** Pulls the first JSON object out of a model reply and checks it. */
 export function parseSummarizerReply(text: string): SummarizerReply | undefined {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
@@ -29,7 +27,6 @@ export function parseSummarizerReply(text: string): SummarizerReply | undefined 
   }
 }
 
-/** The prompt both summarizers send. Exported for tests. */
 export const summarizerPrompt = (compactJsonl: string) =>
   `${INSTRUCTIONS}
 
@@ -37,10 +34,6 @@ export const summarizerPrompt = (compactJsonl: string) =>
 ${compactJsonl}
 </session>`;
 
-/**
- * A summarizer over any prompt-in, text-out model (`BATON_SUMMARIZER=ollama`).
- * `ask` resolves undefined when the model can't answer.
- */
 export function modelSummarizer(
   ask: (prompt: string) => Promise<string | undefined>,
   logger: Logger,

@@ -75,7 +75,6 @@ describe("Sidebar", () => {
   it("lets sessions be dragged but not clicked onto the canvas", () => {
     const html = render([session("c1"), session("d1")]);
     expect(html.match(/draggable="true"/g)).toHaveLength(2);
-    // The rows are drag-only; the only button is the status dot by the logo.
     expect(html.slice(html.indexOf('class="session-groups"'))).not.toContain("<button");
     expect(html).toContain('class="session is-selected"');
   });

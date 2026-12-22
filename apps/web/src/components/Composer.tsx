@@ -12,6 +12,7 @@ export type Conversation = {
   model: string;
   effort: string;
   state: "running" | "ready" | "waiting" | "failed";
+  activity?: { text: string } | undefined;
 };
 export const Conversations = createContext<Conversation[]>([]);
 const NEW_COMPOSER_KEY = "baton.new-composer";
@@ -30,6 +31,8 @@ function savedNewComposer(): { delegation: boolean; folders: string[] } {
     return { delegation: false, folders: [] };
   }
 }
+const isFullPath = (path: string) => /^(?:[a-z]:[\\/]|\/|\\\\)/i.test(path);
+
 export function useConversation(id: string) {
   return useContext(Conversations).find((run) => `santaro-orchestrator:${run.id}` === id);
 }
@@ -39,17 +42,9 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
   const [delegation, setDelegation] = useState(run ? false : saved.delegation);
   const [folders, setFolders] = useState<string[]>(run ? [] : saved.folders);
   const [delegationOrder, setDelegationOrder] = useState<string[]>([]);
-  const automatic = !run && delegation;
-  const folder = automatic ? (folders.at(-1) ?? "") : "";
-  const needsFolder = automatic && !folder;
-  // Changing projects invalidates project-specific paths and verification settings.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: folder is the reset trigger
-  useEffect(() => {
-    setFiles("");
-    setReads("");
-    setTest("");
-    setError("");
-  }, [folder]);
+  const delegating = !run && delegation;
+  const folder = delegating ? (folders.at(-1) ?? "") : "";
+  const needsFolder = delegating && !folder;
   const [files, setFiles] = useState("");
   const [reads, setReads] = useState("");
   const [test, setTest] = useState("");
@@ -58,6 +53,14 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
   const [effort, setEffort] = useState(run?.effort ?? "medium");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [fieldsFolder, setFieldsFolder] = useState(folder);
+  if (fieldsFolder !== folder) {
+    setFieldsFolder(folder);
+    setFiles("");
+    setReads("");
+    setTest("");
+    setError("");
+  }
   const { catalog, error: agentError } = useAgentCatalog();
   const runChoice = catalog?.available.find(
     (choice) => choice.backend === run?.agent && (choice.model ?? "default") === run?.model,
@@ -89,7 +92,7 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
     (newPaths: string[], kind: "files" | "folder") => {
       if (kind === "folder") {
         setFolders((prev) =>
-          automatic
+          delegating
             ? newPaths.slice(-1)
             : [...prev.filter((p) => !newPaths.includes(p)), ...newPaths],
         );
@@ -101,19 +104,19 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
         return added.length > 0 ? [...prev, ...added] : prev;
       });
     },
-    [automatic],
+    [delegating],
   );
   const handleRemovePath = useCallback((target: string) => {
     setFolders((prev) => prev.filter((p) => p !== target));
     setAttachedPaths((prev) => prev.filter((p) => p !== target));
   }, []);
   async function send() {
-    if (!message.trim() || busy || needsFolder || (!run && !automatic && !currentChoice)) return;
+    if (!message.trim() || busy || needsFolder || (!run && !delegating && !currentChoice)) return;
     setPending(true);
     setError("");
     try {
       if (!run) {
-        if (automatic && !/^(?:[a-z]:[\\/]|\/|\\\\)/i.test(folder))
+        if (delegating && !isFullPath(folder))
           throw new Error("Select the project folder in Baton Desktop to provide its full path.");
         const support = await batonFetch("/local/delegation-order", { cache: "no-store" });
         if (!support.ok || support.headers.get("X-Baton-Composer") !== "1")
@@ -121,14 +124,16 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
       }
       const fullMessage = appendAttachedPaths(
         message,
-        automatic ? attachedPaths : [...new Set([...folders, ...attachedPaths])],
+        delegating ? attachedPaths : [...new Set([...folders, ...attachedPaths])],
       );
+      const directory = folders.filter(isFullPath).at(-1);
       const response = await batonFetch("/local/delegation", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           message: fullMessage,
-          project: automatic
+          ...(!run && !delegating ? { orchestratorOnly: true, directory } : {}),
+          project: delegating
             ? {
                 directory: folder,
                 files: files.trim() || undefined,
@@ -159,7 +164,7 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
     ? run.state === "waiting"
       ? "Answer the orchestrator"
       : "Send a follow-up"
-    : automatic
+    : delegating
       ? "Delegate a task"
       : "Message the orchestrator";
   return (
@@ -173,7 +178,7 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
       <label>
         <span className="terminal-label">
           <b aria-hidden>›_</b>{" "}
-          {run ? "Conversation" : automatic ? "Project delegation" : "Santaro orchestrator"}
+          {run ? "Conversation" : delegating ? "Project delegation" : "Orchestrator only"}
         </span>
         <textarea
           aria-label={label}
@@ -196,8 +201,8 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
           <summary>Project options</summary>
           <div>
             <small>
-              Uses Settings → Delegation order. Earlier workers may leave partial edits. Only choose
-              a trusted project.
+              Uses Settings → Delegation order. Workers edit this folder, so only choose a trusted
+              project.
             </small>
             <input
               aria-label="Editable paths"
@@ -222,7 +227,7 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
       )}
       <AttachedPaths
         paths={[
-          ...new Set([...(automatic ? (folder ? [folder] : []) : folders), ...attachedPaths]),
+          ...new Set([...(delegating ? (folder ? [folder] : []) : folders), ...attachedPaths]),
         ]}
         disabled={pending}
         onRemovePath={handleRemovePath}
@@ -231,7 +236,7 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
         <AttachButton
           disabled={pending}
           onAddPaths={handleAddPaths}
-          delegation={automatic}
+          delegation={delegating}
           {...(!run
             ? {
                 onDelegationChange: (value: boolean) => {
@@ -241,9 +246,13 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
               }
             : {})}
         />
-        {automatic ? (
+        {delegating ? (
           <small>
-            {needsFolder ? "Choose a project folder with +" : "Delegation · saved order"}
+            {needsFolder
+              ? "Choose a project folder with +"
+              : delegationOrder.length === 1
+                ? "Delegation · Qwen picks the workers"
+                : "Delegation · your flow"}
           </small>
         ) : run ? (
           <small>
@@ -251,7 +260,9 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
           </small>
         ) : (
           <>
-            <small>{currentChoice?.label ?? "Set delegation order in Settings"}</small>
+            <small>
+              {currentChoice ? `${currentChoice.label} only` : "Set delegation order in Settings"}
+            </small>
             <select
               aria-label="Reasoning effort"
               value={effort}
@@ -272,7 +283,7 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
           className="send-turn"
           aria-label={label}
           disabled={
-            busy || !message.trim() || needsFolder || (!run && !automatic && !currentChoice)
+            busy || !message.trim() || needsFolder || (!run && !delegating && !currentChoice)
           }
         >
           ↑

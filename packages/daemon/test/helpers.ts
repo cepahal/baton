@@ -13,7 +13,6 @@ export const SESSION_A = "00000000-0000-4000-8000-00000000000a";
 export const SESSION_B = "00000000-0000-4000-8000-00000000000b";
 
 let n = 0;
-/** One transcript line: a user prompt or an assistant reply. */
 export function record(
   session: string,
   kind: "user" | "assistant",
@@ -34,7 +33,6 @@ export function record(
   });
 }
 
-/** Temporary Claude, Codex and Cursor roots that never scan the user's agent logs. */
 export async function tempProjects() {
   const root = await mkdtemp(join(tmpdir(), "baton-daemon-"));
   const projectsDir = join(root, "projects");
@@ -44,7 +42,6 @@ export async function tempProjects() {
     root,
     projectsDir,
     codexDir: join(root, "codex"),
-    // Daemon tests never scan the user's actual Cursor transcripts.
     cursorDir: join(root, "cursor"),
     stateFile: join(root, "state.json"),
     transcript: (session: string) => join(project, `${session}.jsonl`),
@@ -61,7 +58,6 @@ export function start(
     port: 0,
     logLevel: "silent",
     recent: 0,
-    // Tests never reach for a real model.
     summarizer: "off",
     ...dirs,
     ...overrides,
@@ -69,7 +65,6 @@ export function start(
   return startDaemon(config, silent);
 }
 
-/** A WebSocket client that records every server message. */
 export class TestClient {
   readonly messages: ServerMessage[] = [];
   readonly ws: WebSocket;
@@ -82,7 +77,6 @@ export class TestClient {
       this.ws.once("open", () => resolve());
       this.ws.once("error", reject);
       this.ws.once("unexpected-response", (req, res) => {
-        // With this listener attached, ws leaves aborting the request to us.
         req.destroy();
         reject(new Error(`HTTP ${res.statusCode}`));
       });
@@ -97,12 +91,10 @@ export class TestClient {
     return this.messages.filter((m): m is EventMessage => m.type === "event");
   }
 
-  /** Event texts in arrival order. */
   get texts(): string[] {
     return this.events.map((m) => m.event.text);
   }
 
-  /** Waits until `predicate` holds, failing after `timeoutMs`. */
   async until(predicate: () => boolean, what: string, timeoutMs = 5000): Promise<void> {
     const deadline = Date.now() + timeoutMs;
     while (!predicate()) {

@@ -24,16 +24,12 @@ function PathButton({ path }: { path: string }) {
   );
 }
 
-/**
- * Render plain text with detected OS file/folder paths as clickable buttons.
- */
 export function PathText({ text }: { text: string }) {
   const segments = splitTextWithPaths(text);
   if (segments.length === 1 && segments[0]?.type === "text") {
     return <>{text}</>;
   }
 
-  // Segments never move, so their character offset is a stable key.
   let offset = 0;
   return (
     <>
@@ -50,10 +46,6 @@ export function PathText({ text }: { text: string }) {
   );
 }
 
-/**
- * Replace string children in React elements with PathText so markdown
- * paragraphs, list items, table cells, and inline code get clickable paths.
- */
 export function renderChildrenWithPaths(children: ReactNode): ReactNode {
   return Children.map(children, (child) =>
     typeof child === "string" ? <PathText text={child} /> : child,

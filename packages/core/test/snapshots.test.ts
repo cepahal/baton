@@ -15,7 +15,6 @@ import {
   readFixture,
 } from "./helpers.js";
 
-/** One line per event: seq, kind, label, and the start of its text. */
 const digest = (events: BatonEvent[]) =>
   events
     .map((e) => {

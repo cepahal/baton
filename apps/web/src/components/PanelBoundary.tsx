@@ -1,9 +1,5 @@
 import { Component, type ReactNode } from "react";
 
-/**
- * Keeps a crash inside a side panel from blanking the whole app: the panel
- * shows what went wrong and can still be closed.
- */
 export class PanelBoundary extends Component<
   { children: ReactNode; onClose(): void },
   { error?: Error }

@@ -1,7 +1,6 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-// Materialize the installed lockfile graph into a portable (junction-free) tree.
 const output = resolve(process.argv[2]);
 const installed = new Map();
 function locate(parent, name) {

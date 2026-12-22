@@ -1,16 +1,10 @@
 export type BackoffOptions = {
-  /** Delay before the first retry. */
   baseMs: number;
-  /** Upper bound on any delay. */
   maxMs: number;
 };
 
 export const DEFAULT_BACKOFF: BackoffOptions = { baseMs: 500, maxMs: 15_000 };
 
-/**
- * Exponential backoff with jitter: `base * 2^attempt`, capped at `max`, then
- * scaled into [50%, 100%] so many viewers don't reconnect in lockstep.
- */
 export function backoffDelay(
   attempt: number,
   options: BackoffOptions = DEFAULT_BACKOFF,

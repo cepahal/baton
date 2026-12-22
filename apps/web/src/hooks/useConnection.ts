@@ -10,10 +10,6 @@ export type Connection = {
   retryNow(): void;
 };
 
-/**
- * The app's single WebSocket to the hub. Every event goes into `store`;
- * components read events from the store, not from here.
- */
 export function useConnection(
   store: EventStore,
   onCanvas?: (message: CanvasMessage) => void,
@@ -21,7 +17,6 @@ export function useConnection(
   onNotes?: (message: NotesMessage) => void,
   url = defaultSocketUrl(window.location),
 ): Connection {
-  // The socket outlives renders; it reaches the latest canvas handler through a ref.
   const canvasRef = useRef(onCanvas);
   canvasRef.current = onCanvas;
   const handoffRef = useRef(onHandoff);

@@ -14,13 +14,11 @@ export type NotesState = {
   create(body: NoteCreate): Promise<Note | undefined>;
   update(id: string, patch: NotePatch): void;
   remove(id: string): void;
-  /** Uploads files and pins them to the note. */
   attach(id: string, files: readonly File[]): Promise<void>;
   error: string | undefined;
   clearError(): void;
 };
 
-/** The canvas's sticky notes, shared with everyone on the hub and kept live by the socket. */
 export function useNotes(personal = false): NotesState {
   const [notes, setNotes] = useState<Note[]>([]);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -66,7 +64,6 @@ export function useNotes(personal = false): NotesState {
 
   const update = useCallback(
     (id: string, patch: NotePatch) => {
-      // Shown at once; the hub's echo (or the response) confirms it.
       setNotes((n) => n.map((x) => (x.id === id ? applyPatch(x, patch) : x)));
       patchNote(id, patch, personal).then((note) => setNotes((n) => mergeNotes(n, [note])), fail);
     },
@@ -119,7 +116,6 @@ function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** `current` with `incoming` notes added or replaced (the newer `updatedAt` wins). */
 export function mergeNotes(current: readonly Note[], incoming: readonly Note[]): Note[] {
   const byId = new Map(current.map((n) => [n.id, n]));
   for (const n of incoming) {
@@ -129,7 +125,6 @@ export function mergeNotes(current: readonly Note[], incoming: readonly Note[]):
   return [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
-/** The notes after a `notes` message: a snapshot replaces them; otherwise merged, removals dropped. */
 export function applyNotesMessage(current: readonly Note[], m: NotesMessage): Note[] {
   const base = m.snapshot ? [] : current;
   const removed = new Set(m.removed ?? []);
@@ -139,7 +134,6 @@ export function applyNotesMessage(current: readonly Note[], m: NotesMessage): No
   );
 }
 
-/** `note` with the fields `patch` sets (undefined fields are left alone). */
 export function applyPatch(note: Note, patch: NotePatch): Note {
   return {
     ...note,

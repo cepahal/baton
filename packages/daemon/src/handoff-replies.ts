@@ -7,17 +7,11 @@ import type {
 } from "@baton/core";
 import type { CodeReply } from "./handoff-route.js";
 
-/** An error as one short line for the other side, within the protocol's limits. */
 const describe = (err: unknown, max: number): string => {
   const text = err instanceof Error ? err.message : String(err);
   return (text.split("\n")[0] ?? "").slice(0, max) || "unknown error";
 };
 
-/**
- * The answer to `handoff_write`. Always resolves: a failed write is reported
- * as such, so the receiver's browser shows why instead of waiting out the
- * server's timeout and blaming the connection.
- */
 export async function writtenReply(
   message: HandoffWriteMessage,
   write: (id: string, folder?: string) => Promise<HandoffWriteResult>,
@@ -31,10 +25,6 @@ export async function writtenReply(
   return { type: "handoff_written", requestId: message.requestId, id: message.id, result };
 }
 
-/**
- * The answer to `handoff_code_request`. Always resolves: if collecting the
- * changes fails, the code is reported unavailable with the reason.
- */
 export async function codeMessage(
   message: HandoffCodeRequestMessage,
   code: (sessionId: string) => Promise<CodeReply>,

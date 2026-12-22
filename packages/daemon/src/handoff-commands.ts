@@ -8,14 +8,8 @@ import { readHandoffMeta } from "./handoff-meta.js";
 
 type Out = { write(text: string): void };
 
-/** Runs a program in this terminal and resolves its exit code. */
 export type RunInTerminal = (file: string, args: string[], cwd: string) => Promise<number>;
 
-/**
- * `baton handoff apply <id>`, run by the receiver in the folder the handoff was
- * accepted into: puts `changes.patch` on a new branch `baton/handoff-<id>`.
- * Only ever run by hand; nothing on a server can start it.
- */
 export async function runHandoffApply(
   input: { dir: string; id: string },
   out: Out,
@@ -57,10 +51,6 @@ export async function runHandoffApply(
   return result.conflicts.length > 0 ? 3 : 0;
 }
 
-/**
- * `baton handoff start <id>`: starts the receiving agent in this terminal with
- * the handoff's prompt. A convenience for typing `claude "<prompt>"` yourself.
- */
 export async function runHandoffStart(
   input: { dir: string; id: string },
   err: Out,
@@ -83,8 +73,6 @@ export async function runHandoffStart(
 
 const runInTerminal: RunInTerminal = (file, args, cwd) =>
   new Promise((resolve, reject) => {
-    // npm installs `claude` and `codex` as .cmd shims on Windows, which only a shell runs.
-    // The prompt is fixed text plus a validated id, so quoting it is enough.
     const windows = process.platform === "win32";
     const child = spawn(file, windows ? args.map((a) => `"${a}"`) : args, {
       cwd,

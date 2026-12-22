@@ -7,9 +7,7 @@ import { readSharing } from "./sharing.js";
 export type CheckStatus = "ok" | "warn" | "fail";
 export type Check = { status: CheckStatus; what: string; fix?: string };
 
-/** Oldest Node Baton supports (root package.json `engines`). */
 export const MIN_NODE: readonly [number, number] = [20, 19];
-/** Clock difference past which times on the canvas start to look wrong. */
 export const SKEW_WARN_MS = 2 * 60_000;
 
 export type DoctorInput = {
@@ -25,7 +23,6 @@ export type DoctorInput = {
 
 export type DoctorDeps = {
   fetch: typeof fetch;
-  /** Resolves `git --version` output, or undefined when git can't run. */
   gitVersion: () => Promise<string | undefined>;
   isDir: (path: string) => Promise<boolean>;
   now: () => number;
@@ -47,7 +44,6 @@ export const defaultDoctorDeps: DoctorDeps = {
   now: Date.now,
 };
 
-/** Every check `baton doctor` runs, in order. Never throws. */
 export async function runDoctor(
   input: DoctorInput,
   deps: DoctorDeps = defaultDoctorDeps,

@@ -8,18 +8,11 @@ import type {
   ShapeField,
 } from "./schema.js";
 
-/** Text longer than this is only scanned up to here. */
 const MAX_SCAN_CHARS = 200_000;
-/** Shapes with more fields than this are cut (and still compared on what's kept). */
 const MAX_FIELDS = 200;
 
-/** A file a tool call wrote, with the text it wrote (whole file or fragment). */
 export type WrittenText = { path: string; text: string; whole: boolean };
 
-/**
- * Text a tool call wrote: Claude/Cursor writes and replacements, Codex added
- * files and the added lines of Codex diffs.
- */
 export function writtenTexts(event: BatonEvent): WrittenText[] {
   if (event.kind !== "tool_call") return [];
   const input = asRecord(event.meta?.input);
@@ -71,7 +64,6 @@ export function writtenTexts(event: BatonEvent): WrittenText[] {
   }
 }
 
-/** Routes, calls and shapes in one file's text. Never throws. */
 export function extractContracts(file: string, rawText: string): FileContracts {
   const text = rawText.length > MAX_SCAN_CHARS ? rawText.slice(0, MAX_SCAN_CHARS) : rawText;
   return {
@@ -81,18 +73,14 @@ export function extractContracts(file: string, rawText: string): FileContracts {
   };
 }
 
-// ---------------------------------------------------------------- endpoints
-
 const METHOD = "get|post|put|patch|delete";
 const QUOTED = "(['\"`])([^'\"`\\n]*)\\";
 
-/** `app.get("/x")`, `router.post('/x')`, `@app.get("/x")`, `@bp.route("/x")`. */
 const ROUTE_CALL = new RegExp(
   `(@?)\\b(?:app|router|api|server|fastify|hono|routes?|bp|blueprint|r)\\.(${METHOD}|route|all)\\(\\s*${QUOTED}3`,
   "gi",
 );
 const FLASK_METHODS = /methods\s*=\s*\[\s*['"](\w+)['"]/i;
-/** Go: `http.HandleFunc("/x"`, `mux.HandleFunc`, `r.HandleFunc`, gin's `r.GET("/x"`. */
 const GO_ROUTE = /\b\w+\.(HandleFunc|Handle|GET|POST|PUT|PATCH|DELETE)\(\s*"([^"\n]*)"/g;
 
 function declaredRoutes(file: string, text: string): Endpoint[] {
@@ -118,7 +106,6 @@ function declaredRoutes(file: string, text: string): Endpoint[] {
   return out;
 }
 
-/** Next.js: `app/api/x/route.ts` exporting `GET`, `pages/api/x.ts`. */
 function fileRoutes(file: string, text: string): Endpoint[] {
   const p = file.replace(/\\/g, "/");
   const app = /(?:^|\/)app(\/api\/.*)\/route\.[jt]sx?$/.exec(p);
@@ -154,7 +141,6 @@ function calledEndpoints(file: string, text: string): Endpoint[] {
     const path = normalizeEndpointPath(m[2] ?? "");
     if (!path) continue;
     const end = (m.index ?? 0) + m[0].length;
-    // The options object usually follows within a few lines.
     const tail = text.slice(end, end + 200).split(/\bfetch\(/)[0] ?? "";
     const verb = FETCH_METHOD.exec(tail)?.[1]?.toUpperCase();
     out.push({ method: verb && isMethod(verb) ? verb : "GET", path, file });
@@ -168,11 +154,6 @@ function calledEndpoints(file: string, text: string): Endpoint[] {
   return out;
 }
 
-/**
- * An endpoint path in comparable form, or undefined if it isn't one: origins,
- * `${base}` prefixes, queries and trailing slashes dropped; `:id`, `{id}`,
- * `[id]`, `<id>`, `${id}` all become `:param`.
- */
 export function normalizeEndpointPath(raw: string): string | undefined {
   let p = raw.trim();
   p = p.replace(/^https?:\/\/[^/]+/i, "");
@@ -191,7 +172,6 @@ export function normalizeEndpointPath(raw: string): string | undefined {
   return `/${segs.join("/")}`;
 }
 
-/** Literal ids in called URLs (`/items/42`, a UUID, a long hex hash) stand for a param. */
 function isIdLike(seg: string): boolean {
   return (
     /^\d+$/.test(seg) ||
@@ -203,8 +183,6 @@ function isIdLike(seg: string): boolean {
 const isMethod = (s: string): s is HttpMethod =>
   ["GET", "POST", "PUT", "PATCH", "DELETE", "ANY"].includes(s);
 
-// ------------------------------------------------------------------- shapes
-
 function shapes(file: string, text: string): Shape[] {
   return [
     ...tsShapes(file, text),
@@ -214,7 +192,6 @@ function shapes(file: string, text: string): Shape[] {
   ];
 }
 
-/** `interface X {…}` and `type X = {…}`; fields at the top level of the braces only. */
 function tsShapes(file: string, text: string): Shape[] {
   const out: Shape[] = [];
   const re =
@@ -233,7 +210,6 @@ function tsShapes(file: string, text: string): Shape[] {
   return out;
 }
 
-/** `const X = z.object({ a: z.string(), … })`. */
 function zodShapes(file: string, text: string): Shape[] {
   const out: Shape[] = [];
   for (const m of text.matchAll(/\b(?:const|let|var)\s+(\w+)\s*=\s*z\.object\(\s*\{/g)) {
@@ -248,7 +224,6 @@ function zodShapes(file: string, text: string): Shape[] {
   return out;
 }
 
-/** Pydantic models, TypedDicts, dataclasses: `class X(BaseModel):` then `name: type` lines. */
 function pyShapes(file: string, text: string): Shape[] {
   const out: Shape[] = [];
   const re = /^(@dataclass[^\n]*\n)?class\s+(\w+)\s*(?:\(([^)]*)\))?\s*:[^\n]*\n/gm;
@@ -274,7 +249,6 @@ function pyShapes(file: string, text: string): Shape[] {
   return out;
 }
 
-/** `type X struct {…}`; JSON tags name the wire field when present. */
 function goShapes(file: string, text: string): Shape[] {
   const out: Shape[] = [];
   for (const m of text.matchAll(/\btype\s+(\w+)\s+struct\s*\{/g)) {
@@ -298,7 +272,6 @@ function push(out: Shape[], name: string, fields: ShapeField[], file: string) {
   out.push({ name, fields: unique.slice(0, MAX_FIELDS), file });
 }
 
-/** Text between the `{` just before `start` and its matching `}`; undefined if unclosed. */
 function braceBody(text: string, start: number): string | undefined {
   let depth = 1;
   for (let i = start; i < text.length; i++) {
@@ -309,7 +282,6 @@ function braceBody(text: string, start: number): string | undefined {
   return undefined;
 }
 
-/** `body` with nested `{…}`, `(…)`, `[…]`, `<…>` contents blanked out. */
 function topLevel(body: string): string {
   let depth = 0;
   let out = "";

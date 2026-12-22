@@ -12,7 +12,6 @@ import "./styles.css";
 const root = document.getElementById("root");
 if (!root) throw new Error("#root element missing from index.html");
 
-/** The viewer is one page; `/handoffs/:id` and `/pair` are standalone pages next to it. */
 function Root() {
   const { me, refresh } = useMe();
   const path = window.location.pathname;

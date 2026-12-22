@@ -59,11 +59,9 @@ import { deleteSession } from "./lib/sessions.js";
 import { isLive } from "./lib/time.js";
 import { HandoffPage } from "./pages/HandoffPage.js";
 
-/** How long the session panel takes to slide out; matches .panel.is-leaving in styles.css. */
 const PANEL_EXIT_MS = 200;
 
 export function App({ me }: { me: MeResponse | undefined }) {
-  // Batch store notifications: a replay of thousands of events renders once per frame.
   const [store] = useState(() => new EventStore({ schedule: (flush) => setTimeout(flush, 16) }));
   const snapshot = useSyncExternalStore(subscribeMcp, mcpSnapshot);
   const displayMode = useSyncExternalStore(subscribeMcp, mcpDisplayMode);
@@ -94,7 +92,6 @@ export function App({ me }: { me: MeResponse | undefined }) {
   const { sessions: listed, error, loaded } = sessionsState;
   const visibleSessions = snapshot?.sessions ?? listed;
   const now = useNow(1000);
-  // One entry per session, newest activity first.
   const sessions = useMemo(
     () => dedupe(visibleSessions).sort((a, b) => b.lastActivity.localeCompare(a.lastActivity)),
     [visibleSessions],
@@ -134,6 +131,9 @@ export function App({ me }: { me: MeResponse | undefined }) {
   const [positions, setPositions] = useState<CanvasPositions>(savedLayout.positions);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set(savedLayout.hidden));
   const [placed, setPlaced] = useState<ReadonlySet<string>>(() => new Set(savedLayout.placed));
+  const [pinned, setPinned] = useState<ReadonlySet<string>>(
+    () => new Set(savedLayout.pinned ?? Object.keys(savedLayout.positions)),
+  );
   const localUsage = useLocalUsage(personal && !embedded);
   const localClaims = useLocalClaims(loopback || embedded);
   const notes = personal ? personalNotes : teamNotes;
@@ -147,13 +147,12 @@ export function App({ me }: { me: MeResponse | undefined }) {
           positions,
           hidden: [...hidden],
           placed: [...placed],
+          pinned: [...pinned],
           conversation: canvasRun,
         }),
       );
-    } catch {
-      /* Some MCP hosts provide ephemeral viewer storage. */
-    }
-  }, [positions, hidden, placed, canvasRun]);
+    } catch {}
+  }, [positions, hidden, placed, pinned, canvasRun]);
   const focusRun = (id: string) => {
     setOpenId(undefined);
     setCanvasRun(id);
@@ -178,7 +177,6 @@ export function App({ me }: { me: MeResponse | undefined }) {
   const [publishError, setPublishError] = useState<string>();
   const [composing, setComposing] = useState<{ drag: HandoffDrag; to: string }>();
 
-  // The canvas is shared: a session is on it when the team has placed it.
   const model = useMemo(
     () => buildCanvas(sessions, canvas.positions, { handoffs: canvasHandoffs }),
     [sessions, canvas.positions, canvasHandoffs],
@@ -188,21 +186,24 @@ export function App({ me }: { me: MeResponse | undefined }) {
     [model],
   );
 
+  const layout = useMemo(
+    () => personalLayout(personalSessions, positions, pinned),
+    [personalSessions, positions, pinned],
+  );
+  useEffect(() => {
+    const stale = Object.entries(layout).some(
+      ([key, spot]) => positions[key]?.x !== spot.x || positions[key]?.y !== spot.y,
+    );
+    if (stale) setPositions((current) => ({ ...current, ...layout }));
+  }, [layout, positions]);
   const personalModel = useMemo(
-    () =>
-      buildCanvas(
-        personalSessions,
-        { ...personalLayout(personalSessions), ...positions },
-        {
-          personal: true,
-          handoffs: canvasHandoffs,
-        },
-      ),
-    [personalSessions, positions, canvasHandoffs],
+    () => buildCanvas(personalSessions, layout, { personal: true, handoffs: canvasHandoffs }),
+    [personalSessions, layout, canvasHandoffs],
   );
   const localIds = useMemo(() => new Set(local.map((session) => session.sessionId)), [local]);
   const movePersonal = useCallback((moved: CanvasPositions) => {
     setPositions((current) => ({ ...current, ...moved }));
+    setPinned((current) => new Set([...current, ...Object.keys(moved)]));
   }, []);
   const dropPersonal = useCallback(
     (id: string, point: CanvasPoint) => {
@@ -214,6 +215,7 @@ export function App({ me }: { me: MeResponse | undefined }) {
       });
       setPlaced((current) => new Set(current).add(id));
       setPositions((current) => ({ ...current, [cardKey(id)]: point }));
+      setPinned((current) => new Set(current).add(cardKey(id)));
     },
     [localIds],
   );
@@ -224,7 +226,6 @@ export function App({ me }: { me: MeResponse | undefined }) {
 
   const { move, remove } = canvas;
   const [armedClear, setArmedClear] = useState(false);
-  /** Takes every card off the canvas in view, so a new project starts on a blank one. */
   const clearCanvas = useCallback(() => {
     if (personal) {
       const ids = personalModel.groups.flatMap((g) => g.cards.map((c) => c.session.sessionId));
@@ -394,13 +395,11 @@ export function App({ me }: { me: MeResponse | undefined }) {
     );
   }
 
-  // A card taken off the canvas closes its panel.
   const shownId =
     openId !== undefined &&
     (personal ? localIds.has(openId) : embedded ? teamContains(openId) : onCanvas.includes(openId))
       ? openId
       : undefined;
-  // A closing panel stays mounted for its slide-out.
   const { value: panelId, leaving: panelLeaving } = usePresence(shownId, PANEL_EXIT_MS);
   const openInfo =
     panelId === undefined
@@ -424,8 +423,6 @@ export function App({ me }: { me: MeResponse | undefined }) {
   const filesTabRef = useRef<HTMLButtonElement>(null);
   const computeTabRef = useRef<HTMLButtonElement>(null);
   const settingsTabRef = useRef<HTMLButtonElement>(null);
-  // Files and Shared compute talk to this machine's daemon: the desktop viewer
-  // reaches it directly, Claude's panel through Santaro's baton_sync_state.
   const localTabs = loopback || embedded;
   const files = view === "files";
   const compute = view === "compute";
@@ -790,6 +787,7 @@ const PersonalLayout = z.object({
   positions: CanvasPositions.default({}),
   hidden: z.array(z.string()).default([]),
   placed: z.array(z.string()).default([]),
+  pinned: z.array(z.string()).optional(),
   conversation: z.string().default("all"),
 });
 

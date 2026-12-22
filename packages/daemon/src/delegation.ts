@@ -2,21 +2,33 @@ import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, extname, isAbsolute, join } from "node:path";
+import { dirname, extname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
-import type { BatonEvent } from "@baton/core";
 import {
   type AgentChoiceData,
   AgentSelectionUpdate,
-  DEFAULT_DELEGATION_ORDER,
-  type DelegationOrder,
-  delegationWorkers,
+  type BatonEvent,
+  createCliStreamParser,
+  type DelegationPicks,
 } from "@baton/core";
 import { z } from "zod";
-import { agentCommand, availableAgentChoices } from "./agent-catalog.js";
+import {
+  agentCommand,
+  availableAgentChoices,
+  conversationChoice,
+  runsAlone,
+} from "./agent-catalog.js";
 import { type AgentCommand, agentlinkHome, readService } from "./agentlink.js";
 import { isDirectLoopback } from "./auth.js";
 import type { Run } from "./conversation-store.js";
+import {
+  chainValue,
+  type DelegationFlow,
+  plannedFlow,
+  routerBinary,
+  userFlow,
+  userWorkers,
+} from "./delegation-flow.js";
 import { registerDelegationOrder } from "./delegation-order-store.js";
 import type { BatonApp } from "./handoff-routes.js";
 import type { LocalSessions } from "./local-sessions.js";
@@ -24,8 +36,12 @@ import { NETWORK_SERVER, NETWORK_TOOLS, networkServer } from "./network-mcp.js";
 import {
   buildLaunchPlan,
   finalReply,
+  type LaunchPlan,
   externalSessionId as readExternalSessionId,
 } from "./orchestrator-runner.js";
+import { ensureSantaroModels, refreshSantaroModels, santaroModels } from "./santaro-models.js";
+import { santaroServer } from "./santaro-server.js";
+import { runSantaroWorker } from "./santaro-worker.js";
 import {
   isDirectory,
   KEEGAN_SERVER,
@@ -51,12 +67,19 @@ const Project = z.object({
     .optional(),
 });
 const Turn = z.object({
+  directory: z
+    .string()
+    .trim()
+    .min(1)
+    .max(2048)
+    .refine((p) => isAbsolute(p) && isDirectory(p))
+    .optional(),
   project: Project.optional(),
   orchestratorOnly: z.boolean().optional(),
   message: z.string().trim().min(1).max(32000),
   session: z.uuid().optional(),
   agent: z
-    .enum(["claude-code", "codex", "cursor", "amp", "opencode", "antigravity"])
+    .enum(["claude-code", "codex", "cursor", "amp", "opencode", "antigravity", "ollama"])
     .default("claude-code"),
   model: z.string().max(256).default("sonnet"),
   effort: z.string().max(32).default("medium"),
@@ -69,35 +92,18 @@ export type SpawnSpec = {
   windowsVerbatimArguments: boolean;
 };
 
-/** cmd.exe stops reading a command at a line break and cannot represent NUL. */
 const CMD_UNREPRESENTABLE = /[\r\n\0]/;
-/** cmd.exe truncates command lines at 8191 characters; leave room for `cmd.exe /d /s /c`. */
 const CMD_LINE_LIMIT = 8000;
 
-/**
- * One argument as `cmd.exe /d /s /c` hands it, unchanged, to a `.cmd` shim's `%*`. The argument
- * is wrapped for the C runtime's parser (backslashes before quotes), then every cmd metacharacter,
- * quotes included, is caret-escaped so cmd never enters quote mode and the carets are consumed.
- * `%` is different: cmd expands `%NAME%` and `%NAME:a=b%` (it reads the name before the colon)
- * before it looks at carets, so `^%` does not stop `%PATH:;=&%`. A caret directly after the `%`
- * makes the name start with `^`, which can never be defined, so the text is left alone.
- */
 function escapeCmdToken(value: string): string {
   const quoted = `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
   const meta = /[()!^"<>&|]/g;
-  // Escaped twice: cmd.exe consumes one layer, and the shim re-parses `%*` and consumes the other.
   return quoted
     .replace(meta, "^$&")
     .replace(meta, "^$&")
     .replace(/%(?!\^)/g, "%^");
 }
 
-/**
- * Resolves a CLI path and argv into a `spawn()`-safe specification.
- * On Windows, libuv cannot execute `.cmd`, `.bat`, or `.ps1` shims directly,
- * so `.cmd`/`.bat` go through `cmd.exe /d /s /c` with escaping and `.ps1`
- * goes through `powershell.exe -NoProfile -ExecutionPolicy Bypass -File`.
- */
 export function resolveSpawnSpec(
   command: string,
   args: readonly string[],
@@ -110,7 +116,6 @@ export function resolveSpawnSpec(
   const ext = extname(command).toLowerCase();
   if (ext === ".cmd" || ext === ".bat") {
     const comSpec = env.ComSpec || env.COMSPEC || "cmd.exe";
-    // Inside quotes cmd still expands %VAR%, and a caret would be literal, so such a path can't be quoted safely.
     if (/[%"\r\n\0]/.test(command))
       throw new Error(
         `Cannot run ${command} through cmd.exe: its path has a %, a quote or a line break.`,
@@ -141,32 +146,23 @@ export function resolveSpawnSpec(
   return { command, args: [...args], windowsVerbatimArguments: false };
 }
 
-/**
- * How to launch Santaro's MCP server: SANTARO_BINARY (and SANTARO_CONFIG) when
- * set, else the command Santaro registered in the agentlink registry.
- */
-export function santaroServer(
-  env: NodeJS.ProcessEnv = process.env,
-  home = agentlinkHome(),
-): AgentCommand | undefined {
-  if (env.SANTARO_BINARY) {
-    if (!existsSync(env.SANTARO_BINARY)) return undefined;
-    return {
-      command: env.SANTARO_BINARY,
-      args: [],
-      env: env.SANTARO_CONFIG ? { SANTARO_CONFIG: env.SANTARO_CONFIG } : {},
-    };
-  }
-  const registered = readService("santaro", home)?.mcp;
-  return registered && existsSync(registered.command) ? registered : undefined;
-}
+const DIRECT_INSTRUCTIONS =
+  "Delegation is off. Handle this request yourself with your own tools: do not delegate, start workers or subagents, or use Santaro. If you cannot perform an action, explain the limitation.";
+
+const DELEGATE_NOW =
+  "You have not delegated anything yet, and delegation is on. Hand at least one bounded task to the next agent in the flow with route_task now (a remaining change, tests, or a review of your work), wait for it, check the result, then give your final answer. If no agent can take it, begin your reply with [INPUT] and say why.";
+
+const NEEDS_INPUT = /^\s*\[INPUT\]/i;
 
 export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
+  void refreshSantaroModels();
   const store = catalog.conversations;
+  const plans = new Map<string, DelegationFlow & { task: string }>();
   const delegationOrder = registerDelegationOrder(
     app,
     store.directory ? join(dirname(store.directory), "delegation-order.json") : undefined,
     () => catalog.agentPreferences.catalog().selected,
+    () => latestPicks([...plans.values()].at(-1)),
   );
   const controller = new AbortController();
   const active = new Set<Promise<void>>();
@@ -178,7 +174,15 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
     store.directory ? `${store.directory.replace(/\.conversations$/, "")}.vault.json` : undefined,
   );
 
-  function record(run: Run, kind: BatonEvent["kind"], text: string, child = kind === "reply") {
+  const live = new Map<string, { text: string }>();
+
+  function record(
+    run: Run,
+    kind: BatonEvent["kind"],
+    text: string,
+    child = kind === "reply",
+    detail: NonNullable<BatonEvent["meta"]> = {},
+  ) {
     const agent: BatonEvent["agent"] =
       run.agent === "codex"
         ? "codex"
@@ -186,7 +190,7 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
           ? "cursor"
           : run.agent === "antigravity"
             ? "agy"
-            : run.agent === "opencode" || run.agent === "amp"
+            : run.agent === "opencode" || run.agent === "amp" || run.agent === "ollama"
               ? "local"
               : "claude-code";
     const event: BatonEvent = {
@@ -200,6 +204,7 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
       kind,
       text,
       meta: {
+        ...detail,
         santaro: run.promptSession
           ? child
             ? {
@@ -218,17 +223,11 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
     catalog.observe([event]);
   }
 
-  // A project turn is controlled by Baton. Each worker gets one pinned
-  // Santaro request. No model decides whether another provider may see it.
   async function projectTurn(run: Run, message: string, project: z.infer<typeof Project>) {
     const prompt = join(tmpdir(), "baton-task-" + randomUUID() + ".txt");
     try {
       const server = santaroServer();
       if (!server) throw new Error("Santaro is unavailable.");
-      const binary = /^santaro(\.exe)?$/i.test(basename(server.command))
-        ? join(dirname(server.command), "santaro-router" + extname(server.command))
-        : server.command;
-      if (!existsSync(binary)) throw new Error("Santaro router missing: " + binary);
       const catalog = catalogForTurn();
       const order = [...delegationOrder()];
       const errors: string[] = [];
@@ -275,29 +274,18 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
         if (reads) args.push("--reads", reads);
         if (project.test) args.push("--verify", "python " + project.test);
         record(run, "system", "Running " + id);
-        let raw: string;
-        try {
-          const response = await promisify(execFile)(binary, args, {
-            cwd: project.directory,
-            windowsHide: true,
-            signal: controller.signal,
-            env: { ...process.env, ...server.env },
-            encoding: "utf8",
-            maxBuffer: 4000000,
-          });
-          raw = response.stdout;
-        } catch (error) {
-          const failure = error as { stdout?: string; stderr?: string; message: string };
-          if (!failure.stdout) throw new Error(failure.stderr?.slice(-800) || failure.message);
-          const failed = JSON.parse(failure.stdout);
-          const reason = id + " — " + (failed.reason ?? failed.status);
-          if (!["failed", "timed_out", "incomplete", "unavailable"].includes(failed.status))
-            throw new Error(reason);
+        const result = await runSantaroWorker({
+          server,
+          args,
+          cwd: project.directory,
+          signal: controller.signal,
+        });
+        if (["failed", "timed_out", "incomplete", "unavailable"].includes(result.status)) {
+          const reason = id + " — " + (result.reason ?? result.status);
           errors.push(reason);
           record(run, "system", reason);
           continue;
         }
-        const result = JSON.parse(raw);
         if (result.status !== "completed" || result.latest?.model !== backend)
           throw new Error("Unexpected worker result from " + id);
         run.state = "ready";
@@ -317,118 +305,255 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
     return catalog.agentPreferences.catalog(availableAgentChoices());
   }
 
-  async function execute(run: Run, message: string) {
-    const reference = await vault.current();
-    const router = run.orchestratorOnly ? undefined : santaroServer();
-    if (!run.orchestratorOnly && !router)
-      throw new Error("Santaro is not installed or has not registered yet.");
-    const available = availableAgentChoices();
-    const choice = available.find(
-      (candidate) =>
-        candidate.available &&
-        candidate.backend === run.agent &&
-        (candidate.model ?? "default") === run.model,
-    );
-    if (!choice?.canOrchestrate) throw new Error("The selected orchestrator is not installed.");
-    const selectedIds = new Set(run.selectedAgents);
-    const currentSelection = new Set(catalog.agentPreferences.catalog(available).selected);
-    const selectedChoices = available.filter(
-      (candidate) =>
-        candidate.available && selectedIds.has(candidate.id) && currentSelection.has(candidate.id),
-    );
-    const instructions = run.orchestratorOnly
-      ? "Handle this request yourself. Do not delegate, start workers, or use Santaro. If you cannot perform an action, explain the limitation."
-      : orchestratorInstructions(run, reference, {
-          orchestrator: choice,
-          availableAgents: selectedChoices,
-          order: delegationOrder(),
-          network: networkServer() !== undefined,
-        }) +
-        (run.project
-          ? `\nProject: ${run.project.directory}. ${run.project.files ? `Edit only: ${run.project.files}.` : ""} ${run.project.reads ? `Read-only paths: ${run.project.reads}.` : ""} ${run.project.test ? `Run python ${run.project.test} to verify.` : ""}`
-          : "");
-    const fileBase = join(tmpdir(), `baton-${run.id}-${randomUUID()}`);
-    const plan = buildLaunchPlan({
-      run,
-      choice,
-      router,
-      instructions,
-      message: conversationPrompt(run, message, store.records.get(run.id)?.events ?? []),
-      command: agentCommand(run.agent),
-      files: {
-        result: `${fileBase}.txt`,
-        config: `${fileBase}.json`,
-        prompt: `${fileBase}.md`,
-      },
-      ...extraServers(reference),
-      ...versionField(),
+  async function flowFor(
+    run: Run,
+    message: string,
+    answering: boolean,
+    context: {
+      server: AgentCommand;
+      orchestrator: AgentChoiceData;
+      available: AgentChoiceData[];
+      selected: ReadonlySet<string>;
+    },
+  ): Promise<DelegationFlow> {
+    const workers = userWorkers(delegationOrder(), context.orchestrator.id);
+    if (workers.length > 0) return userFlow(workers, context.available, context.selected);
+    const previous = answering ? plans.get(run.id) : undefined;
+    if (previous) return previous;
+    const flow = await plannedFlow({
+      ...context,
+      cwd: run.cwd,
+      task: message,
+      signal: controller.signal,
     });
-    const temporaryFiles = [
-      ...plan.files.map((file) => file.path),
-      ...(plan.resultFile ? [plan.resultFile] : []),
-    ];
-    try {
-      for (const file of plan.files) writeFileSync(file.path, file.contents, { mode: 0o600 });
-      const output = await new Promise<string>((accept, reject) => {
-        const spawnSpec = resolveSpawnSpec(plan.command, plan.args, process.platform, plan.env);
-        const child = spawn(spawnSpec.command, spawnSpec.args, {
-          cwd: run.cwd,
-          windowsHide: true,
-          windowsVerbatimArguments: spawnSpec.windowsVerbatimArguments,
-          signal: controller.signal,
-          env: plan.env,
-        });
-        let stdout = "",
-          stderr = "";
-        child.once("error", reject);
-        child.stdin.on("error", () => {});
-        child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-          stdout += chunk;
-          if (stdout.length > 4_000_000) {
-            child.kill();
-            reject(new Error("The orchestrator response was too large."));
-          }
-        });
-        child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-          stderr = (stderr + chunk).slice(-4000);
-        });
-        child.once("close", (code) =>
-          code === 0
-            ? accept(stdout)
-            : reject(
-                new Error(
-                  stderr || stdout.slice(-1500) || `${choice.label} exited with code ${code}`,
-                ),
-              ),
-        );
-        child.stdin.end(plan.input);
+    plans.delete(run.id);
+    plans.set(run.id, { ...flow, task: run.title });
+    const names = flow.steps.map((step) => step.label).join(" -> ");
+    record(run, "system", `Qwen's delegation plan: ${names}. ${flow.reason ?? ""}`);
+    return flow;
+  }
+
+  function activity(run: Run) {
+    if (run.agent !== "claude-code" && run.agent !== "codex") return undefined;
+    const parser = createCliStreamParser(run.agent);
+    return (line: string) => {
+      for (const step of parser.push(line)) {
+        if (step.type === "partial") live.set(run.id, { text: step.text });
+        else {
+          live.delete(run.id);
+          record(run, step.kind, step.text, true, { ...step.meta, activity: true });
+        }
+      }
+    };
+  }
+
+  function launch(plan: LaunchPlan, cwd: string, label: string, watch?: (line: string) => void) {
+    return new Promise<string>((accept, reject) => {
+      const spawnSpec = resolveSpawnSpec(plan.command, plan.args, process.platform, plan.env);
+      const child = spawn(spawnSpec.command, spawnSpec.args, {
+        cwd,
+        windowsHide: true,
+        windowsVerbatimArguments: spawnSpec.windowsVerbatimArguments,
+        signal: controller.signal,
+        env: plan.env,
       });
-      const outputFile =
-        plan.resultFile && existsSync(plan.resultFile)
-          ? readFileSync(plan.resultFile, "utf8")
-          : undefined;
-      const parsed = finalReply(run.agent, output, outputFile);
-      if (parsed.error) throw new Error(parsed.error);
-      const reply = parsed.reply.trim();
-      if (!reply) throw new Error("The orchestrator returned an empty response.");
-      run.externalSessionId = readExternalSessionId(run.agent, output) ?? run.externalSessionId;
-      run.resumed = true;
-      run.state = /^\s*\[INPUT\]/i.test(reply) ? "waiting" : "ready";
+      let stdout = "",
+        stderr = "",
+        partialLine = "";
+      const fail = (error: unknown) => {
+        child.kill();
+        reject(error);
+      };
+      const keep = (line: string) => {
+        try {
+          watch?.(line);
+        } catch (error) {
+          fail(error);
+        }
+        if (!line.startsWith('{"type":"stream_event"')) stdout += `${line}\n`;
+      };
+      child.once("error", reject);
+      child.stdin.on("error", () => {});
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+        const lines = (partialLine + chunk).split("\n");
+        partialLine = lines.pop() ?? "";
+        for (const line of lines) keep(line);
+        if (stdout.length + partialLine.length > 32_000_000)
+          fail(new Error("The orchestrator response was too large."));
+      });
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+        stderr = (stderr + chunk).slice(-4000);
+      });
+      child.once("close", (code) => {
+        if (partialLine) keep(partialLine);
+        if (code === 0) return accept(stdout);
+        reject(new Error(stderr || stdout.slice(-1500) || `${label} exited with code ${code}`));
+      });
+      child.stdin.end(plan.input);
+    });
+  }
+
+  async function localTurn(run: Run, message: string, model: string): Promise<string> {
+    const server = santaroServer();
+    if (!server) throw new Error("Santaro is not installed or has not registered yet.");
+    const prompt = join(tmpdir(), `baton-local-${randomUUID()}.txt`);
+    const history = store.records.get(run.id)?.events ?? [];
+    writeFileSync(prompt, conversationPrompt(run, message, history), { mode: 0o600, flag: "wx" });
+    try {
+      const result = await runSantaroWorker({
+        server,
+        args: [
+          "delegate",
+          "--dir",
+          run.cwd,
+          "--prompt-file",
+          prompt,
+          "--model",
+          "ollama",
+          "--model-name",
+          model.replace(/^ollama\//, ""),
+          "--standalone",
+          "--no-failover",
+        ],
+        cwd: run.cwd,
+        signal: controller.signal,
+      });
+      if (result.status !== "completed")
+        throw new Error(result.reason ?? result.latest?.answer ?? result.status);
+      return result.latest?.answer || "Completed";
+    } finally {
+      unlinkSync(prompt);
+    }
+  }
+
+  async function execute(run: Run, message: string, answering = false) {
+    const temporaryFiles: string[] = [];
+    let label = run.model;
+    try {
+      await ensureSantaroModels();
+      const available = availableAgentChoices();
+      const choice = conversationChoice(available, run);
+      if (!choice)
+        throw new Error(
+          santaroModels().error ??
+            `Santaro does not report ${run.agent} · ${run.model}, so this conversation cannot continue.`,
+        );
+      label = choice.label;
+      if (choice.backend === "ollama" && run.orchestratorOnly) {
+        const answer = await localTurn(run, message, run.model);
+        run.state = "ready";
+        record(run, "reply", answer);
+        return;
+      }
+      if (!choice.canOrchestrate)
+        throw new Error(
+          "A local model works alone: turn delegation off, or put a cloud model first in Settings → Delegation order.",
+        );
+      const reference = await vault.current();
+      const router = run.orchestratorOnly ? undefined : santaroServer();
+      if (!run.orchestratorOnly && !router)
+        throw new Error("Santaro is not installed or has not registered yet.");
+      const selectedIds = new Set(run.selectedAgents);
+      const current = new Set(catalog.agentPreferences.catalog(available).selected);
+      const flow = router
+        ? await flowFor(run, message, answering, {
+            server: router,
+            orchestrator: choice,
+            available,
+            selected: new Set([...selectedIds].filter((id) => current.has(id))),
+          })
+        : undefined;
+      const instructions = flow
+        ? orchestratorInstructions(run, reference, { orchestrator: choice, flow }) +
+          (run.project
+            ? `\nProject: ${run.project.directory}. ${run.project.files ? `Edit only: ${run.project.files}.` : ""} ${run.project.reads ? `Read-only paths: ${run.project.reads}.` : ""} ${run.project.test ? `Run python ${run.project.test} to verify.` : ""}`
+            : "")
+        : [DIRECT_INSTRUCTIONS, vaultInstructions(reference, false)].filter(Boolean).join("\n");
+      const receipt = flow
+        ? join(tmpdir(), `baton-${run.id}-${randomUUID()}.delegated`)
+        : undefined;
+      if (receipt) temporaryFiles.push(receipt);
+      const flowEnv =
+        flow && receipt
+          ? {
+              SANTARO_CHAIN: chainValue(flow),
+              SANTARO_RECEIPT: receipt,
+              SANTARO_ORCHESTRATOR_ID: run.id,
+            }
+          : {};
+
+      const ask = async (text: string) => {
+        const fileBase = join(tmpdir(), `baton-${run.id}-${randomUUID()}`);
+        const plan = buildLaunchPlan({
+          run,
+          choice,
+          router: router && { ...router, env: { ...router.env, ...flowEnv } },
+          instructions,
+          message: text,
+          command: agentCommand(run.agent),
+          files: {
+            result: `${fileBase}.txt`,
+            config: `${fileBase}.json`,
+            prompt: `${fileBase}.md`,
+          },
+          env: flowEnv,
+          ...extraServers(reference, receipt),
+          ...versionField(),
+        });
+        temporaryFiles.push(...plan.files.map((file) => file.path));
+        if (plan.resultFile) temporaryFiles.push(plan.resultFile);
+        for (const file of plan.files) writeFileSync(file.path, file.contents, { mode: 0o600 });
+        const output = await launch(plan, run.cwd, label, activity(run));
+        const outputFile =
+          plan.resultFile && existsSync(plan.resultFile)
+            ? readFileSync(plan.resultFile, "utf8")
+            : undefined;
+        const parsed = finalReply(run.agent, output, outputFile);
+        if (parsed.error) throw new Error(parsed.error);
+        const answer = parsed.reply.trim();
+        if (!answer) throw new Error("The orchestrator returned an empty response.");
+        run.externalSessionId = readExternalSessionId(run.agent, output) ?? run.externalSessionId;
+        run.resumed = true;
+        return answer;
+      };
+
+      const idle = (answer: string) =>
+        receipt !== undefined && !NEEDS_INPUT.test(answer) && !delegated(receipt);
+      let reply = await ask(
+        conversationPrompt(run, message, store.records.get(run.id)?.events ?? []),
+      );
+      if (receipt && !NEEDS_INPUT.test(reply) && !existsSync(receipt)) {
+        record(run, "reply", reply);
+        throw new Error(
+          "Santaro never opened the delegation record, so nothing can be confirmed as delegated. Rebuild and restart Santaro (this Baton needs a newer build), or check that the orchestrator CLI started Santaro's MCP server.",
+        );
+      }
+      if (idle(reply)) {
+        record(run, "system", `${label} delegated nothing; asking it to delegate.`);
+        const continues = run.agent === "claude-code" || run.externalSessionId !== undefined;
+        reply = await ask(
+          continues
+            ? DELEGATE_NOW
+            : `Original request:\n${message}\n\nYour previous answer:\n${reply.slice(-20_000)}\n\n${DELEGATE_NOW}`,
+        );
+        if (idle(reply)) {
+          record(run, "reply", reply);
+          throw new Error(
+            `${label} finished without delegating anything, although delegation is on. Turn delegation off to let it work alone.`,
+          );
+        }
+      }
+      run.state = NEEDS_INPUT.test(reply) ? "waiting" : "ready";
       record(run, "reply", reply.replace(/^\s*\[INPUT\]\s*/i, ""));
     } catch (error) {
       run.state = "failed";
-      record(
-        run,
-        "system",
-        error instanceof Error ? error.message : `Could not run ${choice.label}.`,
-      );
+      record(run, "system", error instanceof Error ? error.message : `Could not run ${label}.`);
     } finally {
+      live.delete(run.id);
       for (const file of temporaryFiles) {
         try {
           unlinkSync(file);
-        } catch {
-          // The agent may fail before creating its output file.
-        }
+        } catch {}
       }
     }
   }
@@ -455,16 +580,22 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
   });
   app.get("/local/delegation", async (req, reply) => {
     if (!isDirectLoopback(req)) return reply.code(404).send();
-    return reply.header("cache-control", "no-store").send({ version: 1, runs: store.list() });
+    const runs = store.list().map((run) => {
+      const current = live.get(run.id);
+      return current ? { ...run, activity: current } : run;
+    });
+    return reply.header("cache-control", "no-store").send({ version: 1, runs });
   });
   app.get("/local/agents", async (req, reply) => {
     if (!isDirectLoopback(req)) return reply.code(404).send();
+    await ensureSantaroModels();
     return reply.header("cache-control", "no-store").send(catalog.agentPreferences.catalog());
   });
   app.put("/local/agents", async (req, reply) => {
     if (!isDirectLoopback(req)) return reply.code(404).send();
     const input = AgentSelectionUpdate.safeParse(req.body);
     if (!input.success) return reply.code(400).send({ error: "Invalid agent selection." });
+    await ensureSantaroModels();
     try {
       return reply.send(catalog.agentPreferences.update(input.data));
     } catch (error) {
@@ -479,6 +610,7 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
     if (!body.success)
       return reply.code(400).send({ error: "Invalid delegation message or settings." });
     const { session, message, agent, model, effort, selectedAgents, project } = body.data;
+    await ensureSantaroModels();
     const available = availableAgentChoices();
     const configured = catalog.agentPreferences.catalog(available);
     const selected = selectedAgents ?? configured.selected;
@@ -486,16 +618,19 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
       return reply.code(400).send({ error: "Choose agents from the saved selection." });
     }
     let run: Run | undefined;
+    const cwd = body.data.directory ?? process.cwd();
     if (session) {
       run = store.records.get(session)?.run;
       if (!run) return reply.code(404).send({ error: "This conversation is no longer active." });
     } else if (project) {
       const first = delegationOrder()[0];
       const choice = available.find((candidate) => candidate.id === first && candidate.available);
-      if (!choice?.canOrchestrate || !selected.includes(choice.id))
-        return reply
-          .code(400)
-          .send({ error: "Choose an available first model in Settings → Delegation order." });
+      if (!choice || !runsAlone(choice) || !selected.includes(choice.id))
+        return reply.code(400).send({
+          error:
+            santaroModels().error ??
+            "Choose an available first model in Settings → Delegation order.",
+        });
       run = {
         id: randomUUID(),
         cwd: project.directory,
@@ -513,18 +648,17 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
       const choice = available.find(
         (candidate) => candidate.backend === agent && (candidate.model ?? "default") === model,
       );
-      if (
-        !choice?.canOrchestrate ||
-        !selected.includes(choice.id) ||
-        !choice.efforts.includes(effort)
-      ) {
-        return reply
-          .code(400)
-          .send({ error: "Choose an installed orchestrator and supported effort." });
+      const usable = body.data.orchestratorOnly
+        ? choice && runsAlone(choice)
+        : choice?.canOrchestrate;
+      if (!choice || !usable || !selected.includes(choice.id) || !choice.efforts.includes(effort)) {
+        return reply.code(400).send({
+          error: santaroModels().error ?? "Choose an installed orchestrator and supported effort.",
+        });
       }
       run = {
         id: randomUUID(),
-        cwd: process.cwd(),
+        cwd,
         orchestratorOnly: body.data.orchestratorOnly,
         title: message.slice(0, 80),
         agent,
@@ -545,16 +679,17 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
       return reply.code(400).send({ error: "Project directory is no longer available." });
     if (run.state === "running")
       return reply.code(409).send({ error: "The orchestrator is still working." });
+    const answering = run.state === "waiting";
     const next: Run = { ...run, state: "running" };
     record(next, "prompt", message);
     if (next.promptSession) {
       record(next, "system", `Running ${next.model}`);
-      record(next, "system", `Starting ${next.model} session`, true);
+      record(next, "system", `Starting ${next.model} session`, true, { activity: true });
     }
     const job = (
       next.project && next.model === "Santaro"
         ? projectTurn(next, message, Project.parse(next.project))
-        : execute(next, message)
+        : execute(next, message, answering)
     ).catch((error) => {
       app.log.error({ err: error }, "Could not save the orchestrator response");
     });
@@ -564,66 +699,56 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
   });
 }
 
-/** The orchestrator's standing orders: autonomous, cheap to run, and safe with parallel work. */
+function delegated(receipt: string): boolean {
+  return existsSync(receipt) && readFileSync(receipt, "utf8").trim() !== "";
+}
+
+function latestPicks(
+  plan: (DelegationFlow & { task: string }) | undefined,
+): DelegationPicks | undefined {
+  return (
+    plan && {
+      task: plan.task,
+      reason: plan.reason ?? "",
+      agents: plan.steps.map((step) => ({
+        id: step.id,
+        label: step.label,
+        local: step.backend === "ollama",
+      })),
+    }
+  );
+}
+
 export function orchestratorInstructions(
   run: Pick<Run, "id" | "cwd">,
   reference: Reference,
-  agents: {
-    orchestrator?: AgentChoiceData;
-    availableAgents?: AgentChoiceData[];
-    order?: DelegationOrder;
-    /** Whether the Baton network tools are attached (Network tab on). */
-    network?: boolean;
-  } = {},
+  context: { orchestrator?: AgentChoiceData; flow: DelegationFlow },
 ): string {
-  const available = agents.availableAgents ?? [];
-  const ordered = delegationWorkers(
-    agents.order ?? DEFAULT_DELEGATION_ORDER,
-    available,
-    agents.orchestrator?.id,
-  );
-  const agentRoster = ordered.slice(0, 1).map((choice) => {
-    const preferredModel = {
-      "claude-code": "claude",
-      codex: "codex",
-      cursor: "cursor",
-      amp: "amp",
-      opencode: "opencode",
-      antigravity: "agy",
-    }[choice.backend];
-    const native = choice.local && choice.model?.startsWith("ollama/");
-    const model = native ? choice.model?.slice(7) : choice.model;
-    return `- ${choice.label} (preferred_model="${native ? "ollama" : preferredModel}"${model ? `, model_name="${model}"` : ""}; effort: ${choice.efforts.join(", ")})${choice.local ? " [local]" : ""} [${agentTier(choice)}]`;
-  });
-  const roster = [
-    `Current orchestrator: ${agents.orchestrator?.label ?? "the host chat agent"}.`,
-    "Only the following agent is in your immediately following delegation layer:",
-    ...(agentRoster.length ? agentRoster : ["- No delegated coding agents are selected."]),
-    "Use the next-layer agent for suitable bounded tasks. Include its identity and the remaining layer order in each task prompt. Do not route to an agent outside the immediate next layer.",
-  ].join("\n");
-  const nextWorkerTarget = ordered[1];
-  const nestedRoute = nextWorkerTarget?.local
-    ? nextWorkerTarget.model?.startsWith("ollama/")
-      ? `--model ollama --model-name ${nextWorkerTarget.model.slice(7)}`
-      : `--model opencode --model-name ${nextWorkerTarget.model ?? ""}`
-    : undefined;
+  const { steps, reason } = context.flow;
+  const lead = context.orchestrator?.label ?? "Orchestrator";
+  const isLocal = (step: DelegationFlow["steps"][number]) =>
+    step.backend === "ollama" || step.backend === "opencode";
+  const reachable = steps.filter((step, index) => index === 0 || isLocal(step));
   return [
     "Act as the user's Santaro orchestrator and work autonomously until the request is done.",
-    roster,
+    "Delegation is on. Your job is to plan, delegate and review, so do as little of the work yourself as you can. Before your final reply you must have delegated at least one task with route_task, however small the request.",
+    `Current orchestrator: ${lead}. Delegation flow: ${[lead, ...steps.map((step) => step.label)].join(" -> ")}.`,
+    reason ? `Santaro's classifier chose this flow for the task: ${reason}.` : "",
+    "You can delegate to:",
+    ...reachable.map(
+      (step) =>
+        `- ${step.label}: preferred_model="${step.backend}"${step.model ? `, model_name="${step.model}"` : ""}${isLocal(step) ? " (local and small: give it one concrete piece of work and a clear done check, and list every file it edits in `files`, because it can write nothing else)" : ""}`,
+    ),
+    "Santaro enforces this flow and refuses other models. Every worker is told which agent sits below it and delegates further itself.",
     `Use ${run.cwd} as the default working_dir. Set baton.orchestrator_id to ${run.id} on every route_task and run_local, and give each a short baton.title.`,
     "Parallel work: start independent tasks with async_mode=true. In `files`, list the paths each task will edit, in `reads` the paths it relies on, and in `intents` paths it may touch later. Santaro leases these claims: disjoint tasks share the folder, and overlapping writers in a git repository run at the same time in isolated worktrees that merge back when they finish (outside git they run one after another). Check list_claims to split work so it rarely overlaps. Set read_only for research or review. Put an earlier task's ID in baton.depends_on when a task builds on it.",
     "Conflicts: a task whose isolated changes no longer apply ends with status `conflict` and keeps its patch. Settle it with integrate_task: retry once the other work is in, three_way to merge with conflict markers and then route a task to resolve them, or discard and re-route.",
-    `Delegation layers: ${[agents.orchestrator?.label ?? "Orchestrator", ...ordered.map((choice) => choice.label)].join(" -> ")}. Each session may delegate only to agents in the immediately following configured layer, never to itself or another layer. Pass this rule, the remaining layer order, and the selected roster into each routed task. A worker at the last layer works alone. If the next layer is unavailable, report that and continue the work yourself.`,
-    ...(nestedRoute
-      ? [
-          `When routing to ${ordered[0]?.label ?? "the next worker"}, include this exact instruction in its task prompt: Your only delegation target is ${nextWorkerTarget?.label}; use Santaro delegate with ${nestedRoute} for every child task. Do not use Santaro's default local model.`,
-        ]
-      : []),
-    `For a task with independent parts, such as several UI fixes, split it and delegate at least one bounded part to the next layer when available. A session can start as many next-layer tasks as useful, but run no more than ${MAX_LARGE_LOCAL} local-model tasks at once. Wait for delegated work and integrate the results before finishing.`,
+    `For a task with independent parts, split it and delegate the parts. A session can start as many tasks as useful, but run no more than ${MAX_LARGE_LOCAL} local-model tasks at once. Wait for delegated work and integrate the results before finishing.`,
     "Waiting: call wait_for_tasks with the IDs you started and call it again until every task has finished. Never stop to ask whether to keep waiting. Your Santaro server stops when your reply ends, killing unfinished tasks, so never end a reply while tasks you started are running unless you cancel them first.",
     "Monitoring: wait_for_tasks returns early on new errors or a stall, with a local model's progress note. Cancel a task with cancel_task when it is stuck or going the wrong way, then re-route the remaining work.",
-    "Quota: if the next-layer agent is unavailable or at quota, do that bounded task yourself. Ask the user only before force_override=true.",
-    "Verification: after code changes, run the project's checks with run_local (for this repo, `pnpm check`), passing the finished task IDs in baton.depends_on. If checks fail, route a fix and verify again.",
+    "If no agent in the flow can take the work (unavailable or at quota), do not do it yourself: begin your reply with [INPUT], say what is unavailable and ask how to proceed. Ask before force_override=true.",
+    "Verification: after code changes, run the project's checks with run_local (for example `pnpm check`), passing the finished task IDs in baton.depends_on. If checks fail, route a fix and verify again.",
+    "Review: read the workers' changes yourself before you report. Fix problems by routing another task.",
     "Reading results: digests carry each worker's trimmed final answer. Use get_task_status with verbose=true only when a digest is not enough.",
     vaultInstructions(reference),
     "Stop and begin your final reply with [INPUT] followed by one question only when you need a decision only the user can make. Otherwise finish the work and report what changed, what was verified, and anything left.",
@@ -632,28 +757,24 @@ export function orchestratorInstructions(
     .join("\n");
 }
 
-/** Santaro is always attached; Keegan when a graph exists; the network when the tab is on. */
-function extraServers(reference: Reference) {
+function extraServers(reference: Reference, receipt: string | undefined) {
   const servers: Record<string, AgentCommand> = {};
   const tools: string[] = [];
   if (reference.graph) {
     servers[KEEGAN_SERVER] = reference.graph;
     tools.push(...KEEGAN_TOOLS);
   }
-  const network = networkServer();
-  if (network) {
-    servers[NETWORK_SERVER] = network;
+  const network = receipt ? networkServer() : undefined;
+  if (network && receipt) {
+    servers[NETWORK_SERVER] = { ...network, env: { ...network.env, SANTARO_RECEIPT: receipt } };
     tools.push(...NETWORK_TOOLS);
   }
   return tools.length ? { extraServers: servers, extraAllowedTools: tools } : {};
 }
 
-/** How many tasks on the strong local model may run at once (Santaro caps OpenCode too). */
 export const MAX_LARGE_LOCAL = 2;
-/** Local models at least this many billion parameters count as strong. */
 const STRONG_LOCAL_BILLIONS = 14;
 
-/** Billions of parameters from a model name such as `qwen3.5:27b` or `gemma4-ats:12b`. */
 export function localModelBillions(name: string | undefined): number | undefined {
   const match = name
     ?.toLowerCase()
@@ -662,11 +783,6 @@ export function localModelBillions(name: string | undefined): number | undefined
   return match ? Number(match.slice(0, -1)) : undefined;
 }
 
-/**
- * Strong agents take reasoning-heavy work, weak ones take mechanical work.
- * Cloud CLIs are strong except Haiku; OpenCode's configured model is strong;
- * a local model is strong from 14B parameters up.
- */
 export function agentTier(choice: AgentChoiceData): "strong" | "weak" {
   if (choice.local) {
     const size = localModelBillions(choice.model ?? choice.label);
@@ -685,10 +801,6 @@ function localRoute(choice: AgentChoiceData): string {
     : "run_local (Santaro's configured local model)";
 }
 
-/**
- * Fan-out orders for big jobs: many small, well-defined tasks, sent to local
- * models first. Works with or without OpenCode installed.
- */
 export function localFanOut(available: AgentChoiceData[]): string[] {
   const locals = available.filter((choice) => choice.local);
   const opencode = available.find((choice) => choice.backend === "opencode" && !choice.local);
@@ -724,7 +836,6 @@ export function localFanOut(available: AgentChoiceData[]): string[] {
 function conversationPrompt(run: Run, message: string, events: BatonEvent[]): string {
   if (run.externalSessionId || (run.agent === "claude-code" && run.resumed) || events.length < 2)
     return message;
-  // The current prompt is recorded just before execute; omit it from the prior turns.
   const previous = events
     .slice(0, -1)
     .filter((event) => event.kind === "prompt" || event.kind === "reply")
@@ -736,7 +847,6 @@ function conversationPrompt(run: Run, message: string, events: BatonEvent[]): st
   return `Previous conversation:\n${transcript.slice(-40_000)}\n\nUser: ${message}`;
 }
 
-/** A stale-build warning for the orchestrator's instructions, when there is one. */
 function versionField(): { versionWarning?: string } {
   const warning = currentVersionWarning();
   return warning === undefined ? {} : { versionWarning: warning };

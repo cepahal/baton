@@ -39,7 +39,6 @@ async function serve(): Promise<TeamServer> {
   return server;
 }
 
-/** Opens `/ingest` with a hand-made query; collects messages and the close code. */
 function connect(server: TeamServer, query: Record<string, string>) {
   const url = new URL("/ingest", server.url.replace("http", "ws"));
   url.search = new URLSearchParams(query).toString();
@@ -129,7 +128,6 @@ describe("version handshake", () => {
     await expect.poll(() => refusals.length).toBe(1);
     expect(refusals[0]).toMatch(/already connected as "dup"/);
     expect(sink.refused).toBe(refusals[0]);
-    // No reconnects follow: still one refusal, and not connected, a while later.
     await new Promise((r) => setTimeout(r, 200));
     expect(refusals).toHaveLength(1);
     expect(sink.connected).toBe(false);

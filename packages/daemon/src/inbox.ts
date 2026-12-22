@@ -17,17 +17,10 @@ import type { Notifier } from "./notify.js";
 import { lookupRepo } from "./repo-info.js";
 import { repoRoot } from "./session-domains.js";
 
-/** Offers kept; beyond it the oldest go. */
 const MAX_ITEMS = 200;
 
-/** Where a folder sits in git: its checkout root and repoId, or null outside git. */
 export type FolderLookup = (dir: string) => Promise<{ root: string; repoId: string | null } | null>;
 
-/**
- * A folder as typed or pasted: surrounding quotes (Explorer's "Copy as path")
- * dropped, and doubled separators (`C:\Users`, copied from an escaped string)
- * collapsed, so git and the repo-relative path agree on it.
- */
 export function cleanFolder(folder: string, platform: NodeJS.Platform = process.platform): string {
   const dir = folder
     .trim()
@@ -44,34 +37,21 @@ export const lookupFolder: FolderLookup = async (dir) => {
 };
 
 export type InboxOptions = {
-  /** Where handoff pages live (the team server, or this daemon on `baton start`), for notification links. */
   origin: () => string;
   logger: Logger;
   notify?: Notifier | undefined;
   lookup?: FolderLookup;
   git?: GitExec;
   platform?: NodeJS.Platform;
-  /** The working directory of one of this machine's sessions, if it is known here. */
   sessionDir?: (sessionId: string) => string | undefined;
-  /** Reads a note file or patch from the hub. */
   fetchBlob?: (sha256: string) => Promise<Uint8Array | undefined>;
 };
 
-/**
- * A daemon's handoff inbox: the pending handoffs addressed to this machine's
- * sessions. It notifies the user about new ones, and on `write` (Accept in a
- * browser paired to this machine) writes one into a folder. That is all it
- * does: it never runs the receiver's agent, a terminal, or `git apply`.
- */
 export class Inbox {
   readonly #offers = new Map<string, Handoff>();
 
   constructor(readonly options: InboxOptions) {}
 
-  /**
-   * The hub's latest copy of a handoff. A new pending one is stored and
-   * announced; one that is no longer pending is forgotten.
-   */
   receive(message: HandoffOfferMessage): void {
     const handoff = message.handoff;
     if (handoff.status !== "pending") {
@@ -90,17 +70,10 @@ export class Inbox {
     );
   }
 
-  /** A pending handoff for this machine, by id. */
   offer(id: string): Handoff | undefined {
     return this.#offers.get(id);
   }
 
-  /**
-   * Writes a pending handoff into `folder`, or the receiving session's folder
-   * when none is given: the markdown, its note files, the sender's patch and a
-   * `handoff.json` for `baton handoff apply`/`start`. `.baton/` is kept out of
-   * `git status`. The folder only has to exist; any repo, or none, will do.
-   */
   async write(id: string, folder?: string): Promise<HandoffWriteResult> {
     const handoff = this.#offers.get(id);
     if (!handoff) {
@@ -171,10 +144,6 @@ export class Inbox {
     return path;
   }
 
-  /**
-   * Writes a note handoff's files into `.baton/handoffs/<id>/` and returns a
-   * markdown section listing where they went (empty without attachments).
-   */
   async #writeAttachments(handoff: Handoff, dir: string): Promise<string> {
     const files = handoff.attachments ?? [];
     if (files.length === 0) return "";
@@ -197,7 +166,6 @@ export class Inbox {
     return `${lines.join("\n")}\n`;
   }
 
-  /** Writes `changes.patch` and returns the markdown section about it (empty without one). */
   async #writePatch(handoff: Handoff, dir: string): Promise<string> {
     const code = handoff.code;
     if (code?.state !== "attached" || code.sha256 === undefined) return "";
@@ -231,10 +199,6 @@ export class Inbox {
     });
   }
 
-  /**
-   * Whether `baton handoff apply` can work here: only in a checkout of the
-   * sender's repo that has the patch's base commit. Otherwise, why not.
-   */
   async #applyCheck(handoff: Handoff, dir: string): Promise<HandoffApply> {
     const code = handoff.code;
     if (code?.state !== "attached") {
@@ -269,7 +233,6 @@ export class Inbox {
     return { available: true };
   }
 
-  /** Keeps `.baton/` out of `git status` without touching tracked files. */
   async #excludeFromGit(dir: string): Promise<void> {
     const repo = await (this.options.lookup ?? lookupFolder)(dir);
     if (repo === null) return;

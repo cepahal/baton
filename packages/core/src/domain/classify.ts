@@ -4,26 +4,16 @@ import { displayPath } from "../transcript/tool-format.js";
 import { DOMAIN_RULES, type DomainRule } from "./rules.js";
 import type { DomainClassification } from "./schema.js";
 
-/** How many of a session's latest events the classifier looks at. */
 export const DOMAIN_WINDOW = 50;
 
-/** Signal weights, in priority order: what a session edits beats where it runs beats what it says. */
 const WEIGHT = { file: 3, cwd: 2, keyword: 1 } as const;
-/** Evidence that counts as "plenty": two edited files' worth. Less scales confidence down. */
 const SUFFICIENT_EVIDENCE = 2 * WEIGHT.file;
-/** One prompt word can't outvote an edited file, however often it is repeated. */
 const MAX_KEYWORD_HITS_PER_PROMPT = 3;
 const MAX_REASONS = 6;
 
 export type ClassifyOptions = {
-  /**
-   * Session cwd relative to its repository root (`apps/web`), when the daemon
-   * knows it. `""` means the repo root, which carries no signal.
-   */
   repoRelativeCwd?: string | null;
-  /** Repository root; touched paths are made relative to it. Defaults to each event's `projectPath`. */
   repoRoot?: string | null;
-  /** Default `DOMAIN_WINDOW`. */
   window?: number;
 };
 
@@ -38,10 +28,6 @@ type Tally = Map<
   }
 >;
 
-/**
- * Guesses what a session works on from its latest events: files it edits,
- * where it runs, and words in its prompts. Pure; rules live in `DOMAIN_RULES`.
- */
 export function classifyDomain(
   events: readonly BatonEvent[],
   options: ClassifyOptions = {},
@@ -92,7 +78,6 @@ export function classifyDomain(
 }
 
 function decide(tally: Tally): DomainClassification {
-  // Equal scores are settled by signal priority: edited files, then cwd.
   const ranked = [...tally.entries()].sort(
     ([, a], [, b]) =>
       b.score - a.score || b.bySignal.file - a.bySignal.file || b.bySignal.cwd - a.bySignal.cwd,
@@ -129,19 +114,15 @@ function decide(tally: Tally): DomainClassification {
 
 const round = (n: number) => Math.round(n * 100) / 100;
 
-/** Files a tool call writes: Claude Edit/Write/MultiEdit/NotebookEdit, Codex patches. */
 export function touchedPaths(event: BatonEvent): string[] {
   return fileTouches(event).map((t) => t.path);
 }
 
-/** Labels a repo-relative path matches, with why. Each label counted once per file. */
 function matchPath(path: string): Map<Label, string> {
   const segments = path.split(/[\\/]/).filter((s) => s !== "" && s !== ".");
   const base = (segments.pop() ?? "").toLowerCase();
   const dot = base.lastIndexOf(".");
   const ext = dot > 0 ? base.slice(dot) : base;
-  // A known directory says more than an extension shared by several domains
-  // (`sql/eda.ipynb` is data work), so names only count when no directory does.
   const out = matchDirs(segments);
   if (out.size > 0) return out;
   for (const rule of DOMAIN_RULES) {
@@ -161,7 +142,6 @@ function matchDirs(segments: readonly string[]): Map<Label, string> {
   return out;
 }
 
-/** Keywords per label found in a prompt, each counted once. */
 function matchKeywords(text: string): Map<Label, string[]> {
   const words = ` ${text.toLowerCase().replace(/[^a-z0-9+#-]+/g, " ")} `;
   const out = new Map<Label, string[]>();

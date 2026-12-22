@@ -7,7 +7,6 @@ import {
   type VersionedSpec,
 } from "./versioned-file.js";
 
-/** Removed sessions remembered; past it the oldest are forgotten. */
 export const MAX_REMOVED = 10_000;
 
 export const REMOVED_FILE: VersionedSpec<string[]> = {
@@ -17,10 +16,6 @@ export const REMOVED_FILE: VersionedSpec<string[]> = {
   parse: parseRecords(z.string().min(1).max(512), MAX_REMOVED),
 };
 
-/**
- * Sessions someone removed from the hub. Their events are dropped on
- * arrival, so a daemon resending its backlog can't bring one back.
- */
 export class RemovedSessions {
   readonly #ids = new Set<string>();
   #saving: Promise<void> = Promise.resolve();

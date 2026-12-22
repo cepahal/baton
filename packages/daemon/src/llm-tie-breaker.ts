@@ -9,13 +9,11 @@ import {
 import type { Logger } from "pino";
 import type { DomainTieBreaker } from "./session-domains.js";
 
-/** Sends a prompt to a model, resolves its text reply. */
 export type AskModel = (prompt: string) => Promise<string>;
 
 export type LlmTieBreakerOptions = {
   ask: AskModel;
   logger: Logger;
-  /** A session is asked again at most this often. Default 5 minutes. */
   minIntervalMs?: number;
   now?: () => number;
 };
@@ -26,11 +24,6 @@ const MAX_PROMPTS = 5;
 const MAX_PROMPT_CHARS = 300;
 const MAX_PATHS = 20;
 
-/**
- * Asks a model for a session's domain when the rules are unsure. Answers
- * from cache; a session is re-asked at most every `minIntervalMs`, in the
- * background, so `/sessions` never waits on the network.
- */
 export class LlmTieBreaker implements DomainTieBreaker {
   readonly #cache = new Map<string, Cached>();
   readonly #ask: AskModel;
@@ -45,7 +38,6 @@ export class LlmTieBreaker implements DomainTieBreaker {
     this.#now = options.now ?? Date.now;
   }
 
-  /** Drops a session's cached answer. */
   forget(sessionId: string): void {
     this.#cache.delete(sessionId);
   }
@@ -83,7 +75,6 @@ export class LlmTieBreaker implements DomainTieBreaker {
   }
 }
 
-/** The first domain label in a reply, if any. */
 export function parseLabel(reply: string): DomainLabel | undefined {
   for (const word of reply.toLowerCase().match(/[a-z]+/g) ?? []) {
     const parsed = DomainLabel.safeParse(word);
@@ -92,7 +83,6 @@ export function parseLabel(reply: string): DomainLabel | undefined {
   return undefined;
 }
 
-/** A short digest of the session: files it edited and its latest prompts (truncated). */
 export function tieBreakPrompt(rules: DomainClassification, events: readonly BatonEvent[]): string {
   const paths = [...new Set(events.flatMap(touchedPaths))].slice(-MAX_PATHS);
   const prompts = events
@@ -112,9 +102,7 @@ export function tieBreakPrompt(rules: DomainClassification, events: readonly Bat
   ].join("\n");
 }
 
-/** `AskModel` over the Claude API. Credentials come from the environment (`ANTHROPIC_API_KEY`). */
 export function anthropicAsk(model: string, maxTokens = 1024): AskModel {
-  // One retry and a bounded wait: a draft waits on this, so fail to the heuristic fast.
   const client = new Anthropic({ timeout: 90_000, maxRetries: 1 });
   return async (prompt) => {
     const response = await client.beta.messages.create({

@@ -6,7 +6,6 @@ import { Markdown } from "../events/Markdown.js";
 
 export type NoteNodeData = {
   note: Note;
-  /** The note is over a session card mid-drag: letting go hands it off. */
   armed: boolean;
   onText(id: string, text: string): void;
   onFiles(id: string, files: File[]): void;
@@ -14,14 +13,8 @@ export type NoteNodeData = {
 };
 export type NoteNodeType = Node<NoteNodeData, "note">;
 
-/** How long a click waits to see if it's the first half of a double-click. */
 const CLICK_DELAY_MS = 220;
 
-/**
- * A sticky note on the canvas. Click to open it; double-click to write on it;
- * drop files on it (or use the clip) to pin them; drag it onto a session card
- * to send that session a copy. The note itself stays put.
- */
 export function NoteNode({ data }: NodeProps<NoteNodeType>) {
   const { note, armed } = data;
   const [editing, setEditing] = useState(false);

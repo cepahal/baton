@@ -18,10 +18,6 @@ const Reply = z.object({ settings: Settings, forced: z.boolean(), running: z.boo
 type Peer = { machineId: string; name: string };
 type Model = { id: string; label: string; backend: string };
 
-/**
- * Turns shared compute on and sets up the workspace, all from the app:
- * one machine is the admin and holds the files; the others pull from it.
- */
 export function SharedComputeSettings({ peers, models }: { peers: Peer[]; models: Model[] }) {
   const raw = useLocalPoll<unknown>("/local/remote/settings", 4000);
   const loaded = Reply.safeParse(raw);
@@ -167,8 +163,6 @@ export function SharedComputeSettings({ peers, models }: { peers: Peer[]; models
               <summary>Model openness</summary>
               <p className="remote-muted">Busy machines ask before running non-open models.</p>
               {models.map((model) => {
-                // Each model is its own row: `remote:<backend>:<model>` ids are classified one by
-                // one, falling back to the backend-wide `remote:<backend>` setting.
                 const key = model.id;
                 return (
                   <label key={model.id}>

@@ -12,7 +12,6 @@ export type ResourceSnapshot = { sampledAt: number; metrics: ResourceMetric[] };
 export const RESOURCE_APPROVAL_THRESHOLD = 75;
 export const RESOURCE_CHANGE_REAPPROVAL_DELTA = 5;
 
-/** Unknown licenses remain gated; provider names do not determine model openness. */
 export function needsResourceApproval(classification: ModelClassification): boolean {
   return classification !== "open";
 }
@@ -40,7 +39,6 @@ export function materiallyChangedResources(
 export type ResourceApprovalDecision = "yes" | "no";
 export type ResourceApprovalOutcome = "start" | "denied" | "expired" | "reapprove";
 
-/** Deterministic target-side decision used immediately before launching a gated model. */
 export function evaluateResourceApproval(input: {
   decision: ResourceApprovalDecision;
   expiresAt: number;
@@ -105,11 +103,6 @@ async function gpuMetrics(env: NodeJS.ProcessEnv, exec: ExecText): Promise<Resou
   ];
 }
 
-/**
- * Bytes a new workload could use. On macOS `os.freemem()` leaves out inactive,
- * speculative and purgeable pages, so an idle Mac reads ~95% used; count them
- * as available, from `vm_stat`.
- */
 export async function availableMemoryBytes(
   deps: {
     platform?: NodeJS.Platform;
@@ -140,7 +133,6 @@ export async function availableMemoryBytes(
   }
 }
 
-/** Samples CPU over a short interval and reports actual RAM/GPU metrics when available. */
 export async function sampleLocalResources(
   env: NodeJS.ProcessEnv = process.env,
   wait: (milliseconds: number) => Promise<void> = (milliseconds) =>
@@ -172,7 +164,6 @@ export async function sampleLocalResources(
   };
 }
 
-/** Maximum utilization over a short rolling window; the caller controls time in tests. */
 export async function sampleRollingResources(
   sample: () => Promise<ResourceSnapshot>,
   count = 3,

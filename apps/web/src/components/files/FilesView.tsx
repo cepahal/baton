@@ -12,10 +12,6 @@ import { FileGraph } from "./FileGraph.js";
 
 const PICK_KEY = "baton.files-project";
 
-/**
- * The Files tab: a map of one project (folders, files, Keegan's symbols, code links and notes)
- * with the agents working in it crawling across it, above Santaro's file claims.
- */
 export function FilesView({
   claims,
   sessions,
@@ -25,12 +21,10 @@ export function FilesView({
 }) {
   const projects = useLocalPoll<GraphProjects>("/local/graph/projects", 15000)?.projects;
   const [chosen, setChosen] = useState(() => browserStorage()?.getItem(PICK_KEY) ?? "");
-  // Default: the project an agent holds claims in, else the most recently active one.
   const root = useMemo(() => {
     if (!projects?.length) return undefined;
     if (projects.some((p) => p.root === chosen)) return chosen;
     const claimed = claims?.claims[0]?.path.toLowerCase();
-    // The deepest project folder holding the claim (a home folder contains every project).
     const hit = claimed
       ? projects
           .filter((p) => `${claimed}/`.startsWith(`${p.root.replaceAll("\\", "/").toLowerCase()}/`))

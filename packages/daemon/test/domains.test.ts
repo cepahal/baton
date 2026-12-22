@@ -62,9 +62,8 @@ describe("Hub domains", () => {
     const [a, b] = [SESSION_A, SESSION_B].map((id) => h.sessions().find((s) => s.sessionId === id));
     expect(a?.repo).toEqual(REPO);
     expect(a?.domain).toMatchObject({ label: "frontend", source: "rules" });
-    // Edited paths are shown relative to the repo root, not the session cwd.
     expect(a?.domain?.reasons).toContain("edited apps/web/src/App.tsx (web/)");
-    expect(b?.repo).toEqual(REPO); // same directory, same repo
+    expect(b?.repo).toEqual(REPO);
     expect(b?.domain).toMatchObject({ label: "infra" });
   });
 
@@ -95,7 +94,7 @@ describe("Hub domains", () => {
         },
       },
     });
-    h.publish([prompt(SESSION_A, "fix the css")]); // thin evidence
+    h.publish([prompt(SESSION_A, "fix the css")]);
     expect(h.sessions()[0]?.domain).toMatchObject({
       label: "data",
       confidence: 0.5,
@@ -129,7 +128,7 @@ describe("LlmTieBreaker", () => {
       now: () => now,
     });
     const events = [prompt(SESSION_A, "hmm")];
-    expect(tb.advise(SESSION_A, rules, events)).toBeUndefined(); // first ask is in flight
+    expect(tb.advise(SESSION_A, rules, events)).toBeUndefined();
     expect(tb.advise(SESSION_A, rules, events)).toBeUndefined();
     await flush();
     expect(calls).toBe(1);
@@ -137,7 +136,7 @@ describe("LlmTieBreaker", () => {
     expect(tb.advise(SESSION_A, rules, events)).toBe("backend");
     expect(calls).toBe(1);
     now += 60_000;
-    expect(tb.advise(SESSION_A, rules, events)).toBe("backend"); // stale answer while refreshing
+    expect(tb.advise(SESSION_A, rules, events)).toBe("backend");
     await flush();
     expect(calls).toBe(2);
     expect(tb.advise(SESSION_A, rules, events)).toBe("infra");
@@ -292,12 +291,10 @@ describe("lookupRepo", () => {
         new RepoResolver(),
       );
       const event = { ...prompt(SESSION_A, "x"), projectPath: root };
-      // The first publish doesn't wait for git; the answer follows on its own.
       await sink.publish([event]);
       expect(seen[0]?.repos).toBeUndefined();
       await sink.settled();
       expect(seen[1]?.repos?.[root]).toMatchObject({ branch: "trunk", relativeCwd: "" });
-      // Later publishes carry it straight away.
       await sink.publish([event]);
       expect(seen[2]?.repos?.[root]).toMatchObject({ branch: "trunk" });
     });

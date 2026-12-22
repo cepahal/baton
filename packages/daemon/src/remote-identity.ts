@@ -34,7 +34,6 @@ export type PublicMachineIdentity = z.infer<typeof PublicIdentity>;
 export type MachineIdentity = PublicMachineIdentity & { privateKey: string };
 export type SignedEnvelope = z.infer<typeof Envelope>;
 export const SIGNED_MESSAGE_MAX_AGE_MS = 120_000;
-/** How far a sender's clock may run ahead of ours (the past side is `maxAgeMs`). */
 export const SIGNED_MESSAGE_FUTURE_SKEW_MS = 120_000;
 
 function keyFingerprint(publicKey: string): string {
@@ -48,13 +47,11 @@ function publicIdentity(identity: MachineIdentity): PublicMachineIdentity {
   return publicPart;
 }
 
-/** Recursively orders object keys by code unit so every machine signs the same bytes. */
 export function stable(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stable);
   if (typeof value !== "object" || value === null) return value;
   return Object.fromEntries(
     Object.entries(value)
-      // Plain UTF-16 code-unit order: locale collation would make signatures differ per machine.
       .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
       .map(([key, nested]) => [key, stable(nested)]),
   );
@@ -78,7 +75,6 @@ function generatedIdentity(name: string, os: string, architecture: string): Mach
   };
 }
 
-/** Creates a persistent Ed25519 identity. An unreadable existing key fails closed. */
 export function loadMachineIdentity(
   file: string,
   machine: { name?: string; os?: string; arch?: string } = {},

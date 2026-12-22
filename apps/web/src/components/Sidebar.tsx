@@ -13,13 +13,11 @@ type Props = {
   sessions: SessionInfo[];
   error: string | undefined;
   loaded: boolean;
-  /** Sessions already on the canvas. */
   onCanvas: readonly string[];
   now: number;
   connection: ConnectionState;
   onRetry(): void;
   teamError?: string | undefined;
-  /** Whether the viewer can reach this machine's daemon (vault status). */
   local?: boolean;
 };
 
@@ -66,7 +64,6 @@ export function Sidebar(props: Props) {
                 const placed = onCanvas.includes(s.sessionId);
                 const last = Date.parse(s.lastActivity);
                 return (
-                  // Drag-only: dropping on the canvas places it; clicking does nothing.
                   <li
                     key={s.sessionId}
                     className={`session${placed ? " is-selected" : ""}`}
@@ -111,11 +108,6 @@ export function Sidebar(props: Props) {
   );
 }
 
-/**
- * The "Report issue" page is served by this machine's own daemon, never the
- * team server, so logs stay local. Viewing a local daemon it's on this page's
- * origin; viewing a team server it's the local daemon's default port.
- */
 export function reportUrl(location: Pick<Location, "hostname" | "origin"> | undefined): string {
   const host = location?.hostname ?? "";
   const local = host === "127.0.0.1" || host === "localhost" || host === "[::1]";

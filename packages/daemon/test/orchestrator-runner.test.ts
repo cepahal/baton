@@ -1,15 +1,18 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildAgentChoices } from "../src/agent-catalog.js";
 import { buildLaunchPlan, finalReply } from "../src/orchestrator-runner.js";
+import { listed } from "./santaro-listing.js";
 
 const router = { command: "santaro", args: ["mcp"], env: { ROUTER_TOKEN: "test" } };
 
 describe("orchestrator launch plans", () => {
   it("allows Windows Codex project builds to spawn Vite and Vitest", () => {
-    const choice = buildAgentChoices(["codex"]).find((item) => item.backend === "codex");
+    const choice = buildAgentChoices(listed({ codex: ["gpt-6.1-sol"] })).find(
+      (item) => item.backend === "codex",
+    );
     if (!choice) throw new Error("Codex should appear in this deterministic catalog.");
     const plan = buildLaunchPlan({
       run: {
@@ -35,9 +38,45 @@ describe("orchestrator launch plans", () => {
       plan.args.slice(plan.args.indexOf("--sandbox"), plan.args.indexOf("--sandbox") + 2),
     ).toEqual(["--sandbox", "danger-full-access"]);
     expect(plan.args.join(" ")).toContain("mcp_servers.santaro.enabled=true");
+    expect(plan.args).toContain('mcp_servers.santaro.default_tools_approval_mode="approve"');
+    expect(plan.args).toContain("features.multi_agent=false");
+  });
+  it("turns Santaro off for a direct Codex run without half-defining the server", () => {
+    const choice = buildAgentChoices(listed({ codex: ["gpt-6.1-sol"] })).find(
+      (item) => item.backend === "codex",
+    );
+    if (!choice) throw new Error("Codex should appear in this deterministic catalog.");
+    vi.stubEnv("SANTARO_CHAIN", "[]");
+    const plan = buildLaunchPlan({
+      run: {
+        id: "00000000-0000-4000-8000-000000000004",
+        title: "Fix UI",
+        cwd: "C:/repo",
+        agent: "codex",
+        model: choice.model ?? "default",
+        effort: "default",
+        selectedAgents: [choice.id],
+        state: "ready",
+        resumed: false,
+        orchestratorOnly: true,
+      },
+      choice,
+      router: undefined,
+      instructions: "Work directly.",
+      message: "Fix UI",
+      command: "codex.exe",
+      files: { result: "r.txt", config: "c.json", prompt: "p.md" },
+    });
+    vi.unstubAllEnvs();
+    expect(plan.args).toContain('mcp_servers.santaro={command="santaro-disabled",enabled=false}');
+    expect(plan.args).not.toContain("mcp_servers.santaro.enabled=false");
+    expect(plan.args).toContain("features.multi_agent=false");
+    expect(plan.env.SANTARO_CHAIN).toBeUndefined();
   });
   it("runs the orchestrator without a router when delegation is off", () => {
-    const choice = buildAgentChoices(["claude"]).find((item) => item.model === "haiku");
+    const choice = buildAgentChoices(listed({ claude: true })).find(
+      (item) => item.model === "haiku",
+    );
     if (!choice) throw new Error("Haiku should appear in this deterministic catalog.");
     const plan = buildLaunchPlan({
       run: {
@@ -69,7 +108,9 @@ describe("orchestrator launch plans", () => {
   });
 
   it("launches Claude Haiku as a selectable orchestrator with its requested effort", () => {
-    const choice = buildAgentChoices(["claude"]).find((item) => item.model === "haiku");
+    const choice = buildAgentChoices(listed({ claude: true })).find(
+      (item) => item.model === "haiku",
+    );
     if (!choice) throw new Error("Haiku should appear in this deterministic catalog.");
     const plan = buildLaunchPlan({
       run: {
@@ -113,7 +154,7 @@ describe("orchestrator launch plans", () => {
   });
 
   it("launches Antigravity with configured model effort and conversation", () => {
-    const choice = buildAgentChoices(["agy"])[0];
+    const choice = buildAgentChoices(listed({ agy: true }))[0];
     if (!choice) throw new Error("Antigravity should appear in this deterministic catalog.");
     const plan = buildLaunchPlan({
       run: {

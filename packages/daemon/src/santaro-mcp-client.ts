@@ -3,7 +3,6 @@ import type { AgentCommand } from "./agentlink.js";
 
 type PendingRequest = { resolve(value: Record<string, unknown>): void; reject(error: Error): void };
 
-/** Small stdio MCP client for the existing Santaro router; no shell command is passed remotely. */
 export class SantaroMcpClient {
   readonly #child;
   readonly #pending = new Map<number, PendingRequest>();

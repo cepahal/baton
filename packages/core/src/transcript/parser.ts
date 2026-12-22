@@ -20,9 +20,7 @@ export type ParseWarning = { line: number; reason: string };
 export type ParseResult = { events: BatonEvent[]; warnings: ParseWarning[] };
 
 export type ParserOptions = {
-  /** Lines that look broken: invalid JSON, or a handled record that fails its schema. */
   onWarning?: (warning: ParseWarning) => void;
-  /** Debug mode: called with a message for every record of an unknown type. */
   debug?: (message: string) => void;
 };
 
@@ -42,11 +40,6 @@ const isHandled = (t: string): t is (typeof HANDLED_RECORD_TYPES)[number] =>
   (HANDLED_RECORD_TYPES as readonly string[]).includes(t);
 const isIgnored = (t: string): boolean => (IGNORED_RECORD_TYPES as readonly string[]).includes(t);
 
-/**
- * Incremental transcript parser: feed it lines in file order, get events back.
- * Holds per-session state (seq counters, tool calls) but does no I/O.
- * Never throws on bad input: a line it can't use yields no events.
- */
 export function createTranscriptParser(options: ParserOptions = {}) {
   const sessions = new Map<string, SessionState>();
   const toolCalls = new Map<string, ToolCallInfo>();
@@ -95,7 +88,6 @@ export function createTranscriptParser(options: ParserOptions = {}) {
           }),
         });
       }
-      // Images and other non-text blocks are dropped.
     }
     return drafts;
   }
@@ -112,7 +104,6 @@ export function createTranscriptParser(options: ParserOptions = {}) {
       }
       const thinking = ThinkingBlock.safeParse(block);
       if (thinking.success) {
-        // Empty thinking (signature only) is normal, especially on smaller models.
         const t = thinking.data.thinking ?? "";
         if (t.trim()) drafts.push({ kind: "thinking", text: t, meta: meta({ model }) });
         continue;
@@ -127,7 +118,6 @@ export function createTranscriptParser(options: ParserOptions = {}) {
           meta: { toolName: name, toolUseId: id, input },
         });
       }
-      // redacted_thinking and unknown blocks are dropped.
     }
     return drafts;
   }
@@ -158,7 +148,6 @@ export function createTranscriptParser(options: ParserOptions = {}) {
     }
     if (r.cwd) session.projectPath = r.cwd;
 
-    // Subagent work: viewers fold it under the Agent/Task call that started it.
     const sidechain = r.isSidechain ? meta({ sidechain: true, agentId: r.agentId }) : {};
     events.push(
       ...eventsFromDrafts(
@@ -174,7 +163,6 @@ export function createTranscriptParser(options: ParserOptions = {}) {
     return events;
   }
 
-  /** One JSONL line in, zero or more events out. */
   function parseLine(line: string): BatonEvent[] {
     lineNo++;
     if (line.trim() === "") return [];
@@ -224,7 +212,6 @@ export function createTranscriptParser(options: ParserOptions = {}) {
   return { parseLine };
 }
 
-/** Parses a whole transcript file's contents, collecting warnings. */
 export function parseTranscript(
   text: string,
   options: Pick<ParserOptions, "debug"> = {},

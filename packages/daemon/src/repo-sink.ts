@@ -2,15 +2,6 @@ import type { BatonEvent, RepoInfo } from "@baton/core";
 import type { RepoResolver } from "./repo-info.js";
 import type { EventSink, PublishOptions } from "./sink.js";
 
-/**
- * Wraps a sink so publishes carry the git identity of their events' project
- * directories (`options.repos`). The watcher stays unaware of git.
- *
- * Events are never held back for git: a directory not looked up yet is
- * published without repo info, and its info follows in an event-less publish
- * once git answers (the hub applies it to every session in that directory; a
- * `RemoteSink` sends it with the next batch).
- */
 export class RepoTaggingSink implements EventSink {
   readonly #pending = new Set<string>();
 
@@ -34,7 +25,6 @@ export class RepoTaggingSink implements EventSink {
     );
   }
 
-  /** Resolves when every lookup started so far has been passed on. For tests. */
   async settled(): Promise<void> {
     while (this.#pending.size > 0) await new Promise((r) => setTimeout(r, 5));
   }

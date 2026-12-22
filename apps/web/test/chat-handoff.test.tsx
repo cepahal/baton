@@ -26,7 +26,6 @@ describe("whole-chat handoff", () => {
     expect(t.data.get("text/plain")).toBe("Baton chat");
     expect(t.types).toContain(HANDOFF_DRAG_TYPE);
     expect(readHandoffDrag(t)).toEqual({ kind: "chat", sessionId: "s1" });
-    // A chat drag needs its session.
     t.setData(HANDOFF_DRAG_TYPE, JSON.stringify({ kind: "chat", sessionId: "" }));
     expect(readHandoffDrag(t)).toBeUndefined();
   });

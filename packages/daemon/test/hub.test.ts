@@ -153,7 +153,6 @@ describe("Hub", () => {
     h.publish([
       ev(SESSION_B, "b", "2026-11-01T11:00:00.000Z"),
       ev("00000000-0000-4000-8000-00000000000c", "c", "2026-11-01T12:00:00.000Z"),
-      // An older-timestamped event doesn't move lastActivity backwards.
       ev(SESSION_B, "b-late", "2026-11-01T09:00:00.000Z"),
     ]);
     expect(h.sessions()).toEqual([
@@ -190,7 +189,6 @@ describe("Hub", () => {
 });
 
 describe("Hub replay of a long history", () => {
-  /** A socket whose unsent data grows with each send until `drain()` is called. */
   class SlowSocket extends FakeSocket {
     override send(data: string) {
       super.send(data);
@@ -214,7 +212,6 @@ describe("Hub replay of a long history", () => {
     const sentBeforeDrain = s.texts.length;
     expect(sentBeforeDrain).toBeLessThan(100);
 
-    // Live events published mid-replay must queue behind the history.
     h.publish([ev(SESSION_A, "live1")]);
     expect(s.texts).not.toContain("live1");
 

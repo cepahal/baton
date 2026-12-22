@@ -7,17 +7,14 @@ export type ExecFile = (
   callback: (error: Error | null) => void,
 ) => unknown;
 
-/** Escapes cmd.exe's metacharacters, for `start`'s argument. */
 const cmdEscape = (value: string): string => value.replace(/[\^&|<>()%!"]/g, "^$&");
 
-/** The command that opens `url` in the default browser on `platform`. */
 export function openCommand(
   url: string,
   platform: NodeJS.Platform,
 ): { file: string; args: string[]; verbatim?: boolean } {
   if (platform === "darwin") return { file: "open", args: [url] };
   if (platform === "win32") {
-    // `start` is a cmd.exe builtin; the empty title keeps it from taking the URL as one.
     return {
       file: "cmd.exe",
       args: ["/d", "/s", "/c", `start "" ${cmdEscape(url)}`],
@@ -27,7 +24,6 @@ export function openCommand(
   return { file: "xdg-open", args: [url] };
 }
 
-/** Opens an http(s) URL in the default browser. Never throws: failure just means no browser. */
 export function openUrl(
   url: string,
   options: { platform?: NodeJS.Platform; execFile?: ExecFile } = {},

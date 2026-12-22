@@ -80,7 +80,6 @@ function ProviderLogo({ id }: { id: ProviderId }) {
   );
 }
 
-/** A "+" button in the canvas corner that opens the agent picker. */
 export function AgentSelectionButton(props: {
   catalog: AgentCatalogData | undefined;
   error?: string;

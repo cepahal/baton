@@ -8,17 +8,8 @@ export type ApplyResult =
   | { ok: true; branch: string; conflicts: string[] }
   | { ok: false; reason: string };
 
-/** The branch a handoff's code goes on. */
 export const handoffBranch = (id: string) => `baton/handoff-${id}`;
 
-/**
- * Puts a handoff's patch on a new branch `baton/handoff-<id>` made from the
- * checkout's current HEAD (the base commit must exist locally, for the 3-way merge), with `git apply --3way`. Refuses, changing nothing,
- * when the working tree is dirty, the branch exists, the base commit is
- * missing, or the patch reaches outside the repo or into `.git`. On conflicts
- * the branch stays checked out with conflict markers; the tree was clean
- * before, so `git switch -` gets the user back.
- */
 export async function applyHandoffCode(
   input: { checkout: string; id: string; base: string; patch: string },
   git: GitExec = gitExec,
@@ -61,7 +52,6 @@ export async function applyHandoffCode(
     const unmerged = await git(root, ["diff", "--name-only", "--diff-filter=U"]);
     const conflicts = unmerged.stdout.split(/\r?\n/).filter((l) => l !== "");
     if (conflicts.length > 0) return { ok: true, branch, conflicts };
-    // Nothing applied: undo the branch. The tree was clean, so this loses nothing.
     await git(root, ["reset", "-q", "--hard", "HEAD"]);
     await git(root, ["switch", "-q", "-"]);
     await git(root, ["branch", "-q", "-D", branch]);

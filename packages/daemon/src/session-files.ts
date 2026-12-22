@@ -7,12 +7,9 @@ import {
   type TouchedFile,
 } from "@baton/core";
 
-/** Per session, files kept beyond this are dropped oldest first. */
 export const MAX_FILES_PER_SESSION = 500;
-/** Per file, ranges beyond this collapse into one span. */
 const MAX_RANGES_PER_FILE = 64;
 
-/** Files each session wrote, by absolute path, with the lines when known. */
 export class SessionFiles {
   readonly #bySession = new Map<string, Map<string, LineRange[]>>();
 
@@ -27,7 +24,7 @@ export class SessionFiles {
     for (const t of touches) {
       const key = absolutePath(t.path, event.projectPath);
       const prev = files.get(key) ?? [];
-      files.delete(key); // re-insert: most recently touched last
+      files.delete(key);
       let ranges = mergeRanges([...prev, ...t.ranges]);
       if (ranges.length > MAX_RANGES_PER_FILE) {
         const first = ranges[0];
@@ -43,12 +40,10 @@ export class SessionFiles {
     }
   }
 
-  /** Forgets a session (it left the hub's memory). */
   forget(sessionId: string): void {
     this.#bySession.delete(sessionId);
   }
 
-  /** The session's files, relative to `root` when they sit under it. */
   files(sessionId: string, root: string | null): TouchedFile[] {
     const files = this.#bySession.get(sessionId);
     if (!files) return [];
@@ -59,14 +54,12 @@ export class SessionFiles {
   }
 }
 
-/** `path` made absolute against `cwd` (POSIX, Windows or UNC), with `/` separators. */
 export function absolutePath(path: string, cwd: string): string {
   const isAbs = /^([a-z]:[\\/]|[\\/])/i.test(path);
   const joined = (isAbs || cwd === "" ? path : `${cwd.replace(/[\\/]+$/, "")}/${path}`).replace(
     /\\/g,
     "/",
   );
-  // UNC (`//server/share/...`) keeps its leading double slash.
   const unc = /^\/\/[^/]/.test(joined);
   const parts: string[] = [];
   for (const seg of (unc ? joined.slice(2) : joined).split("/")) {

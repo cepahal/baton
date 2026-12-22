@@ -4,50 +4,28 @@ import { BatonEvent } from "@baton/core";
 import type { Logger } from "pino";
 import { z } from "zod";
 
-/** One event waiting to reach the team server. */
 export type QueuedEvent = { backlog: boolean; event: BatonEvent };
 
-/** A line of `queue.jsonl`. Read back from disk, so validated like any other input. */
 const QueueLine = z.object({ b: z.literal(true).optional(), e: BatonEvent });
-/** `queue.ack`: how many leading bytes of `queue.jsonl` the server has acknowledged. */
 const AckFile = z.object({ ackedBytes: z.number().int().nonnegative() });
 
 type Entry = QueuedEvent & { bytes: number };
 
 export type DiskQueueOptions = {
-  /** Directory for `queue.jsonl` and `queue.ack`; created if missing. */
   dir: string;
-  /** `push` waits while the unacknowledged events take more than this. */
   maxBytes: number;
   logger: Logger;
 };
 
-/** Rewrite the file once this much of it is acknowledged and it is mostly dead. */
 const COMPACT_BYTES = 4 * 1024 * 1024;
 
-/**
- * Events on their way to a team server, kept on disk so neither a lost
- * connection nor a daemon crash loses them.
- *
- * Events are appended to `queue.jsonl` before `push` resolves (the watcher only
- * advances its saved offsets after that), and `queue.ack` records how much of
- * the file the server has acknowledged. After a restart everything past the
- * ack offset is sent again; the server skips ids it already holds.
- *
- * The queue is bounded: `push` waits for acks while it is over `maxBytes`, so
- * a long outage stalls the watcher instead of growing without limit. Nothing
- * is lost by waiting, because the transcripts themselves are the source.
- */
 export class DiskQueue {
   readonly #file: string;
   readonly #ackFile: string;
   readonly #entries: Entry[] = [];
-  /** Index of the first unacknowledged entry in `#entries`. */
   #head = 0;
   #bytes = 0;
-  /** Bytes of `queue.jsonl` before the first unacknowledged line. */
   #ackedBytes = 0;
-  /** Serializes file writes. */
   #io: Promise<void> = Promise.resolve();
   #waiters: (() => void)[] = [];
   #closed = false;
@@ -57,7 +35,6 @@ export class DiskQueue {
     this.#ackFile = join(options.dir, "queue.ack");
   }
 
-  /** Opens the queue in `dir`, loading whatever an earlier run left unsent. */
   static async open(options: DiskQueueOptions): Promise<DiskQueue> {
     if (!(options.maxBytes > 0)) throw new RangeError("maxBytes must be positive");
     const queue = new DiskQueue(options);
@@ -66,21 +43,14 @@ export class DiskQueue {
     return queue;
   }
 
-  /** Unacknowledged events. */
   get size(): number {
     return this.#entries.length - this.#head;
   }
 
-  /** Approximate bytes of unacknowledged events, including ones still being written. */
   get bytes(): number {
     return this.#bytes;
   }
 
-  /**
-   * Appends events and resolves once they are written. Waits first while the
-   * queue is full, unless it is empty (one oversized batch must still fit) or
-   * closing (shutdown must not hang, and dropping the events would lose them).
-   */
   async push(items: readonly QueuedEvent[]): Promise<void> {
     if (items.length === 0) return;
     const lines = items.map((item) => `${JSON.stringify(toLine(item))}\n`);
@@ -92,8 +62,6 @@ export class DiskQueue {
     while (!this.#closed && this.#bytes > 0 && this.#bytes + added > this.options.maxBytes) {
       await new Promise<void>((resolve) => this.#waiters.push(resolve));
     }
-    // Counted now so a concurrent push sees the space as taken, but only
-    // visible to `peek` (and compaction) once the lines are on disk.
     this.#bytes += added;
     try {
       await this.#write(async () => {
@@ -106,11 +74,6 @@ export class DiskQueue {
     }
   }
 
-  /**
-   * The oldest unacknowledged events, without removing them: up to
-   * `maxEvents`, about `maxBytes`, all with the same `backlog` flag. At least
-   * one event if the queue isn't empty.
-   */
   peek(maxEvents: number, maxBytes: number): QueuedEvent[] {
     const out: QueuedEvent[] = [];
     let bytes = 0;
@@ -126,7 +89,6 @@ export class DiskQueue {
     return out;
   }
 
-  /** Forgets the oldest `count` events: the server holds them. */
   async ack(count: number): Promise<void> {
     const n = Math.min(count, this.size);
     if (n <= 0) return;
@@ -145,7 +107,6 @@ export class DiskQueue {
     await this.#write(() => this.#persistAck());
   }
 
-  /** Stops waiting for space; later pushes write straight through. */
   async close(): Promise<void> {
     this.#closed = true;
     const waiters = this.#waiters;
@@ -156,14 +117,12 @@ export class DiskQueue {
 
   #write(op: () => Promise<void>): Promise<void> {
     const next = this.#io.then(op);
-    // Keep the chain alive after a failure; the caller still sees the error.
     this.#io = next.catch((err: unknown) => {
       this.options.logger.error({ err }, "could not write the send queue");
     });
     return next;
   }
 
-  /** Records the ack offset, or empties the file once everything is acknowledged. */
   async #persistAck(): Promise<void> {
     if (this.size === 0) {
       await truncate(this.#file, 0);
@@ -186,13 +145,9 @@ export class DiskQueue {
     );
     const data = await readFile(this.#file).catch(() => Buffer.alloc(0));
     let start = ack?.success ? Math.min(ack.data.ackedBytes, data.length) : 0;
-    // An ack offset that isn't at a line start means the files disagree; resend it all.
     if (start > 0 && data[start - 1] !== 0x0a) start = 0;
     this.#ackedBytes = start;
 
-    // A crash mid-append can leave a partial last line. Cut it off so the next
-    // append doesn't glue onto it; the watcher re-reads those events anyway,
-    // since it only saves offsets after a push resolves.
     const end = data.lastIndexOf(0x0a) + 1;
     if (end < data.length) await truncate(this.#file, end);
 

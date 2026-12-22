@@ -12,19 +12,11 @@ import {
 } from "@baton/core";
 import { absolutePath } from "./session-files.js";
 
-/** Per session, files kept beyond this are dropped oldest first. */
 export const MAX_CONTRACT_FILES = 300;
-/** Per file, entries kept beyond this are dropped oldest first. */
 const MAX_PER_FILE = 100;
 
 type Entry = { sessionId: string; domain: DomainLabel | undefined; root: string | null };
 
-/**
- * What each session's writes say about the code's I/O (routes it serves,
- * endpoints it calls, data shapes it declares), and the possible mismatches
- * between sessions of the same repo. Issues are cached until a write changes
- * some session's contracts.
- */
 export class SessionContracts {
   readonly #bySession = new Map<string, Map<string, FileContracts>>();
   #version = 0;
@@ -39,7 +31,6 @@ export class SessionContracts {
       const key = absolutePath(t.path, event.projectPath);
       const prev = files?.get(key);
       const empty = found.routes.length + found.calls.length + found.shapes.length === 0;
-      // A whole-file write replaces what the file said; a fragment adds to it.
       if (empty && (!t.whole || !prev)) continue;
       files ??= this.#bySession.get(event.sessionId) ?? new Map();
       this.#bySession.set(event.sessionId, files);
@@ -55,15 +46,10 @@ export class SessionContracts {
     }
   }
 
-  /** Forgets a session (it left the hub's memory). */
   forget(sessionId: string): void {
     if (this.#bySession.delete(sessionId)) this.#version++;
   }
 
-  /**
-   * Issues for each of `sessions`, comparing only sessions in the same group
-   * (repo). `root` makes file paths comparable across machines.
-   */
   issues(sessions: ReadonlyMap<string, Entry & { group: string }>): Map<string, ContractIssue[]> {
     const key = `${this.#version}|${[...sessions]
       .map(([id, e]) => `${id}:${e.group}:${e.domain ?? ""}:${e.root ?? ""}`)
@@ -107,7 +93,6 @@ function merge(a: FileContracts, b: FileContracts): FileContracts {
   };
 }
 
-/** One session's contracts, with file paths relative to `root` when under it. */
 function flatten(files: ReadonlyMap<string, FileContracts>, root: string | null): FileContracts {
   const rel = (abs: string) => (root === null ? null : repoRelativePath(root, abs)) || abs;
   const out: FileContracts = { routes: [], calls: [], shapes: [] };

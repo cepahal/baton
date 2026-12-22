@@ -28,16 +28,11 @@ import { TranscriptWatcher } from "./watcher.js";
 export type TeamServer = {
   hub: Hub;
   server: Awaited<ReturnType<typeof createServer>>;
-  /** `http://<host>:<port>` as bound. */
   url: string;
   port: number;
   close(): Promise<void>;
 };
 
-/**
- * The team hub receives remote daemons over `/ingest`. On the host, a separate
- * catalog follows local sessions until a loopback viewer publishes one.
- */
 export async function startTeamServer(
   config: ServeConfig,
   logger: Logger,
@@ -45,13 +40,10 @@ export async function startTeamServer(
     canvasFile?: string;
     localSessionsFile?: string;
     handoffsFile?: string;
-    /** Which browsers are paired with which machines. */
     pairingsFile?: string;
     notesFile?: string;
     blobsDir?: string;
-    /** Sessions removed from the canvas, so their daemons' resends are dropped. */
     removedFile?: string;
-    /** Where nightly snapshots go. Without it, no backups. */
     backupDir?: string;
   } = {},
 ): Promise<TeamServer> {
@@ -154,7 +146,6 @@ export async function startTeamServer(
   await server.listen({ host: config.host, port: config.port });
   const address = server.server.address();
   port = typeof address === "object" && address ? address.port : config.port;
-  // A tailnet-only bind still needs a loopback entry point for the host viewer.
   const loopback =
     catalog && ![HOST, "localhost", "0.0.0.0", "::"].includes(config.host)
       ? createTcpServer((socket) => server.server.emit("connection", socket))
@@ -170,7 +161,6 @@ export async function startTeamServer(
   }
   let watcher: TranscriptWatcher | undefined;
   if (catalog) {
-    // Start with empty offsets to rebuild the in-memory catalog on every restart.
     const state = StateStore.memory(hubLogger);
     watcher = new TranscriptWatcher({
       watchMissingRoots: true,

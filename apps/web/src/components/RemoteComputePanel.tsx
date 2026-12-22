@@ -64,7 +64,6 @@ const PendingPairing = z.object({
   acceptedHere: z.boolean(),
   acceptedThere: z.boolean(),
   status: z.string(),
-  /** The six digits both screens must show, e.g. "482 913". */
   code: z.string().nullable().optional(),
   peerFingerprint: z.string().nullable().optional(),
   repair: z.boolean().optional(),
@@ -125,7 +124,6 @@ function splitPaths(value: string) {
     .filter(Boolean);
 }
 
-/** Desktop local-only machine pairing, worker selection, dispatch, and approval UI. */
 export function RemoteComputePanel() {
   const raw = useLocalPoll<unknown>("/local/remote", 2000);
   const status = (() => {
@@ -149,7 +147,6 @@ export function RemoteComputePanel() {
       .filter((item) => item.direction === "outgoing")
       .map((item) => item.target.address),
   );
-  // Machines running Baton first; a machine already asked is not offered again.
   const availableForPairing = (status?.tailnet.peers ?? [])
     .filter(
       (peer) =>
@@ -195,7 +192,6 @@ export function RemoteComputePanel() {
     return () => controller.abort();
   }, [peerId]);
 
-  /** Runs a request; resolves true only when it succeeded. */
   async function action(run: () => Promise<unknown>): Promise<boolean> {
     setBusy(true);
     setError(undefined);

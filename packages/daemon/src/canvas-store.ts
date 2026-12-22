@@ -2,7 +2,6 @@ import { CanvasKey, CanvasPoint, type CanvasPositions } from "@baton/core";
 import type { Logger } from "pino";
 import { loadVersioned, saveVersioned, type VersionedSpec } from "./versioned-file.js";
 
-/** The canvas file. Version 0 was a bare `{ key: { x, y } }` object. */
 export const CANVAS_FILE: VersionedSpec<CanvasPositions> = {
   what: "canvas",
   version: 1,
@@ -21,13 +20,8 @@ export const CANVAS_FILE: VersionedSpec<CanvasPositions> = {
   },
 };
 
-/** Most node positions kept; beyond it the least recently moved go. */
 export const MAX_CANVAS_NODES = 5000;
 
-/**
- * Where viewers put each canvas node, shared by everyone on the hub. Kept in
- * memory and, given a file, saved there (debounced) so it survives restarts.
- */
 export class CanvasStore {
   readonly #positions = new Map<string, { x: number; y: number }>();
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -35,7 +29,6 @@ export class CanvasStore {
 
   constructor(readonly options: { file?: string; logger?: Logger; saveDelayMs?: number } = {}) {}
 
-  /** Reads the saved file, if any, upgrading older versions (see `loadVersioned`). */
   async load(): Promise<void> {
     const file = this.options.file;
     if (file === undefined) return;
@@ -55,7 +48,6 @@ export class CanvasStore {
     return this.#positions.size;
   }
 
-  /** Stores moved nodes; returns the ones that actually changed. */
   set(moved: CanvasPositions): CanvasPositions {
     const changed: CanvasPositions = {};
     for (const [key, p] of Object.entries(moved)) {
@@ -74,14 +66,12 @@ export class CanvasStore {
     return changed;
   }
 
-  /** Forgets nodes; returns the keys that were there. */
   remove(keys: readonly string[]): string[] {
     const removed = keys.filter((k) => this.#positions.delete(k));
     if (removed.length > 0) this.#scheduleSave();
     return removed;
   }
 
-  /** Writes any pending change now. */
   async flush(): Promise<void> {
     if (this.#timer !== undefined) {
       clearTimeout(this.#timer);

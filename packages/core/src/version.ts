@@ -1,18 +1,7 @@
-/**
- * This build of Baton. Shown by `baton --version`, sent to the team server, and bundled in issue
- * reports. Keep it equal to `docs/version.md` (a test checks); a running daemon compares the two
- * and warns the model it launches when they differ.
- */
 export const BATON_VERSION = "1.0.1";
 
-/**
- * Version of the daemon ↔ team server protocol (`/ingest`). Bump it whenever a
- * change means an older daemon or server can't talk to a newer one; both sides
- * refuse a mismatch with a "please update" error instead of failing quietly.
- */
 export const INGEST_PROTOCOL_VERSION = 3;
 
-/** The first `x.y.z` line of a `docs/version.md`, or undefined. */
 export function parseVersionFile(text: string): string | undefined {
   return text
     .split(/\r?\n/)
@@ -20,10 +9,6 @@ export function parseVersionFile(text: string): string | undefined {
     .find((line) => /^\d+\.\d+\.\d+$/.test(line));
 }
 
-/**
- * What to tell the model when the running build and the checkout disagree. `source` is the
- * file's contents, or an Error when it could not be read.
- */
 export function versionWarning(
   running: string,
   file: string,

@@ -35,11 +35,6 @@ const CATEGORY_LABELS: Record<string, string> = {
 
 export type SessionNodeType = Node<SessionNodeData, "session">;
 
-/**
- * A session card on the canvas. Click to open its feed; drag to move; drag
- * its grip onto another card to hand the session off; drop a feed event on it
- * to send a snippet.
- */
 export function SessionNode({ data }: NodeProps<SessionNodeType>) {
   const { card, now, open } = data;
   const s = card.session;
@@ -153,6 +148,7 @@ export function SessionNode({ data }: NodeProps<SessionNodeType>) {
       {run && <div className="scard-work">{run.title}</div>}
       <ContractCaution issues={s.contractIssues} />
       <footer className="scard-foot">
+        {run?.state === "running" && <span className="work-pulse">Thinking… </span>}
         {run?.state === "waiting" ? "↳ Awaiting your reply · " : live ? "active " : "last active "}
         {formatAgo(Date.parse(s.lastActivity), now)}
         {s.files && s.files.length > 0

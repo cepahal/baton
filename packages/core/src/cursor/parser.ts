@@ -19,21 +19,12 @@ const CursorRecord = z.looseObject({
 const FALLBACK_TIMESTAMP = "1970-01-01T00:00:00.000Z";
 
 export type CursorParserOptions = ParserOptions & {
-  /** Conversation id from the transcript file's path. */
   sessionId?: string;
-  /** Working directory encoded by Cursor's project folder. */
   projectPath?: string;
-  /** Parent conversation id for a transcript under `subagents/`. */
   parentSessionId?: string;
-  /** Daemon-side timestamp used only when a record has no embedded timestamp. */
   fallbackTimestamp?: string;
 };
 
-/**
- * Cursor's local transcript JSONL currently contains `{ role, message }`
- * records. It carries timestamps in user-message text, and tool calls but not
- * tool results. All state is local to one transcript parser.
- */
 export function createCursorParser(options: CursorParserOptions = {}) {
   const sessionId = options.sessionId ?? "cursor-session";
   const session: SessionState = { seq: 0, projectPath: options.projectPath ?? "" };
@@ -144,7 +135,6 @@ export function createCursorParser(options: CursorParserOptions = {}) {
   return { parseLine, warnings };
 }
 
-/** Parses Cursor's timestamp prefix, e.g. `Thursday, Jul 23, 2026, 11:20 PM (UTC+2)`. */
 export function cursorTimestamp(text: string): string | undefined {
   const match = /<timestamp>\s*([\s\S]*?)\s*<\/timestamp>/i.exec(text);
   if (!match?.[1]) return undefined;

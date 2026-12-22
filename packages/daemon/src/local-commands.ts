@@ -9,7 +9,6 @@ import { lookupRepo } from "./repo-info.js";
 import { buildReport, ISSUES_URL } from "./report.js";
 import { EMPTY_SHARING, isInside, readSharing, type Sharing, writeSharing } from "./sharing.js";
 
-/** Commands that act on this machine's settings and exit; no daemon needed. */
 export type LocalAction =
   | { kind: "share" | "unshare"; dir: string; sharingFile: string }
   | { kind: "sharing" | "pause" | "resume"; sharingFile: string }
@@ -21,7 +20,6 @@ export type LocalAction =
 
 type Out = { write(text: string): void };
 
-/** Runs a local command; resolves its exit code. */
 export async function runLocal(
   action: LocalAction,
   out: Out = process.stdout,
@@ -40,7 +38,6 @@ export async function runLocal(
 `);
         return 1;
       }
-      // The link is a one-time secret: shown to this user only, never logged.
       out.write(
         `Open this link in a browser signed in to the team server to pair it with ${action.name}
 (single use, expires ${result.link.expiresAt}):

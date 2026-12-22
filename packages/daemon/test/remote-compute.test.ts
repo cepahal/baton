@@ -14,7 +14,6 @@ import { parseTailscaleStatus } from "../src/tailscale.js";
 const logger = pino({ level: "silent" });
 const sessions = { observe() {} } as unknown as LocalSessions;
 
-/** The shape `tailscale status --json` really prints: StableNodeID in `ID`, public key as the map key. */
 const realStatus = {
   BackendState: "Running",
   Self: {

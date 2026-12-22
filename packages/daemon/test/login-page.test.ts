@@ -1,14 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { LOGIN_PAGE } from "../src/login-page.js";
 
-/** The page's inline script, as the browser receives it. */
 function script(): string {
   const match = /<script>([\s\S]*?)<\/script>/.exec(LOGIN_PAGE);
   if (!match?.[1]) throw new Error("the login page has no inline script");
   return match[1];
 }
 
-/** Runs the script against a fake page at `href`; returns where a successful login goes. */
 async function signIn(href: string): Promise<string> {
   let submit: ((e: { preventDefault(): void }) => Promise<void>) | undefined;
   const elements: Record<

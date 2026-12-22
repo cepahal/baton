@@ -147,7 +147,7 @@ describe("huge tool outputs", () => {
 });
 
 describe("unicode", () => {
-  const emoji = "👩‍💻"; // 3 code points, 5 UTF-16 units, 11 UTF-8 bytes
+  const emoji = "👩‍💻";
 
   it("keeps non-ASCII text intact through parsing", () => {
     const text = "修复构建 ✅ — émoji 🎉, RTL שלום, combining é";
@@ -181,7 +181,7 @@ describe("unicode", () => {
   });
 
   it("cuts by bytes on code point boundaries", () => {
-    const s = "🎉".repeat(2000); // 8000 bytes
+    const s = "🎉".repeat(2000);
     const out = truncateBytes(s, 4097);
     expect(out.startsWith("🎉".repeat(1024))).toBe(true);
     expect(out).toBe(`${"🎉".repeat(1024)}… [truncated, 8000 bytes total]`);

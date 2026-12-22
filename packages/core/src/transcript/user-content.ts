@@ -1,19 +1,11 @@
-/**
- * Splits the text of a `user` transcript record into what the user actually
- * typed (or pasted) and what Claude Code injected around it.
- */
-
-/** How a piece of user-side content is labelled. See docs/spec.md. */
 export type UserContentLabel = "prompt" | "tool_result" | "system";
 
 export type UserTextSegment = {
   label: "prompt" | "system";
-  /** prompt: typed | pasted | slash_command | bash. system: the injecting tag, or interrupt. */
   source: string;
   text: string;
 };
 
-/** Tags Claude Code wraps around content the user did not type. */
 const INJECTED_TAGS = [
   "system-reminder",
   "ide_opened_file",
@@ -28,7 +20,6 @@ const INJECTED_TAGS = [
   "user-prompt-submit-hook",
 ] as const;
 
-/** Tags around content the user did produce. */
 const TYPED_TAGS = [
   "pasted_content",
   "bash-input",
@@ -45,7 +36,6 @@ const TAG_RE = new RegExp(
 const PASTE_OPEN_RE = /<pasted_content\b[^>]*>/g;
 const PASTE_CLOSE_RE = /<\/pasted_content\b/;
 
-/** Finds a trailing `<pasted_content>` opener that is never closed (e.g. a truncated record). */
 function findUnclosedPaste(text: string): { start: number; inner: string } | undefined {
   const opener = [...text.matchAll(PASTE_OPEN_RE)].at(-1);
   if (!opener) return undefined;
@@ -53,18 +43,10 @@ function findUnclosedPaste(text: string): { start: number; inner: string } | und
   return PASTE_CLOSE_RE.test(inner) ? undefined : { start: opener.index, inner };
 }
 
-/** Text that opens with an injected tag that never closes (a record cut short). */
 const UNCLOSED_INJECTED_RE = new RegExp(`^\\s*<(${INJECTED_TAGS.join("|")})\\b[^>]*>([\\s\\S]*)$`);
 
 const INTERRUPT_RE = /^\[Request interrupted by user[^\]]*\]$/;
 
-/**
- * Splits user text into labelled segments, in order. Text inside
- * `<pasted_content>` is kept verbatim, even if it contains injected-looking tags.
- * An unclosed `<pasted_content>` runs to the end of the text, and so does an
- * injected tag left open where typed text would start (a truncated record).
- * Adjacent prompt segments are not merged here; see {@link mergePromptSegments}.
- */
 export function segmentUserText(text: string): UserTextSegment[] {
   const out: UserTextSegment[] = [];
   let slash: { segment: UserTextSegment; name: string; args: string } | undefined;
@@ -122,11 +104,6 @@ export function segmentUserText(text: string): UserTextSegment[] {
   return out.filter((s) => s.label === "prompt" || s.text !== "");
 }
 
-/**
- * Merges every prompt segment of one record into a single prompt, keeping
- * system segments separate. The prompt takes the position of its first
- * segment. Returns no prompt if the typed text is empty.
- */
 export function mergePromptSegments(
   segments: UserTextSegment[],
 ): (

@@ -14,7 +14,6 @@ import {
   wsUrl,
 } from "./helpers.js";
 
-/** Long enough for the watcher to have seen a write if it was going to act on it. */
 const SETTLE_MS = 400;
 
 let dirs: Awaited<ReturnType<typeof tempProjects>>;
@@ -69,8 +68,6 @@ describe("baton daemon", () => {
   });
 
   it("delivers the end of a burst of quick writes", async () => {
-    // Regression: chokidar drops change events within 50 ms of each other, so
-    // the last lines of a burst used to wait for the next write.
     daemon = await start(dirs);
     const client = await connect();
     const file = dirs.transcript(SESSION_A);
@@ -91,7 +88,7 @@ describe("baton daemon", () => {
     await client.untilEvents(2);
 
     const bytes = Buffer.from(`${record(SESSION_A, "assistant", "split ✓ across writes")}\n`);
-    const cut = bytes.indexOf(Buffer.from("✓")) + 1; // inside the 3-byte UTF-8 sequence
+    const cut = bytes.indexOf(Buffer.from("✓")) + 1;
     await writeFile(file, bytes.subarray(0, cut), { flag: "a" });
     await sleep(SETTLE_MS);
     expect(client.events).toHaveLength(2);
@@ -125,7 +122,6 @@ describe("baton daemon", () => {
     expect(second.texts).toEqual(["two", "three"]);
     expect(second.events[0]?.seq).toBe(lastSeq + 1);
 
-    // Live events keep flowing after the replay.
     await dirs.append(file, `${record(SESSION_A, "assistant", "four")}\n`);
     await second.untilEvents(3);
     expect(second.texts).toEqual(["two", "three", "four"]);
@@ -167,7 +163,6 @@ describe("baton daemon", () => {
     expect(onlyB.events.every((m) => m.event.sessionId === SESSION_B)).toBe(true);
     expect(onlyB.texts).toEqual(["/home/dev/proj", "from B"]);
 
-    // Switching subscription over the socket replays the buffer for the new one.
     onlyB.send({ type: "subscribe", session: SESSION_A });
     await onlyB.until(() => onlyB.texts.includes("from A"), "session A replay");
   });
@@ -178,7 +173,6 @@ describe("baton daemon", () => {
     await dirs.append(dirs.transcript(SESSION_A), `${record(SESSION_A, "user", "hi")}\n`);
     await client.untilEvents(2);
 
-    // Git identity is looked up in the background; wait for it to land.
     const list = async () =>
       SessionsResponse.parse(await (await fetch(`${daemon?.url}/sessions`)).json()).sessions;
     let sessions = await list();
@@ -194,7 +188,6 @@ describe("baton daemon", () => {
         projectName: "proj",
         lastActivity: client.events.at(-1)?.event.ts,
         events: 2,
-        // /home/dev/proj does not exist here, so git has nothing to say.
         repo: { repoId: null, branch: null, relativeCwd: null },
         domain: {
           label: "unknown",
@@ -202,7 +195,6 @@ describe("baton daemon", () => {
           reasons: ["no domain signals"],
           source: "rules",
         },
-        // The OS user running the daemon.
         user: expect.any(String),
       },
     ]);
@@ -223,7 +215,6 @@ describe("baton daemon", () => {
     await client.close();
     await daemon.close();
 
-    // Written while the daemon was down: seen as new, not as backlog.
     await dirs.append(file, `${record(SESSION_A, "user", "p5")}\n`);
     daemon = await start(dirs, { backlog: 2 });
     client = await connect();
@@ -233,7 +224,6 @@ describe("baton daemon", () => {
       ["p4", true],
       ["p5", false],
     ]);
-    // seq inside the session continues from the history (session_start + 5 prompts).
     expect(client.events.at(-1)?.event.seq).toBe(5);
   });
 

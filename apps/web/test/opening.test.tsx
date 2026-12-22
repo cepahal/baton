@@ -20,7 +20,6 @@ describe("opening", () => {
   });
 
   it("holds the logo until the parent says loading is done", () => {
-    // The tree only reports complete after `baton:loaded`, and keeps animating until then.
     expect(tree).toContain('e.data === "baton:loaded"');
     expect(tree).toMatch(/!announced && wall >= LOAD\.doneAt \+ SETTLE/);
     expect(tree).not.toContain("LOGO_HOLD");

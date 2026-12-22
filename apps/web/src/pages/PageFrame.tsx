@@ -1,6 +1,5 @@
 import { type ReactNode, useState } from "react";
 
-/** The plain layout of Baton's standalone pages (handoff, pairing). */
 export function PageFrame({
   title,
   children,
@@ -49,7 +48,6 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
-/** What an unpaired browser sees where it would answer a handoff. */
 export function PairPrompt() {
   return (
     <div className="page-pair">

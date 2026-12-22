@@ -1,12 +1,10 @@
 import { maskSecrets } from "../redact/secrets.js";
 
-/** What replaces a private key's lines in a patch. */
 export const REDACTED_LINE = "[redacted private key]";
 
 const KEY_BEGIN = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 const KEY_END = /-----END [A-Z ]*PRIVATE KEY-----/;
 
-/** Files whose names alone mark them as secrets; they never go into a patch. */
 const SECRET_FILE_PATTERNS: RegExp[] = [
   /(^|\/)\.env(\..*)?$/i,
   /\.(pem|key|p12|pfx)$/i,
@@ -16,18 +14,11 @@ const SECRET_FILE_PATTERNS: RegExp[] = [
   /(^|\/)credentials[^/]*$/i,
 ];
 
-/** True for a repo-relative path that must never be shared. */
 export function isSecretPath(path: string): boolean {
   const p = path.replace(/\\/g, "/");
   return SECRET_FILE_PATTERNS.some((r) => r.test(p));
 }
 
-/**
- * Masks credentials on the added (`+`) lines of a git patch, with the same
- * rules as the live feed. Only line contents change, never the number of
- * lines, so hunk headers stay right and the patch still applies. Binary hunks
- * are left alone. Returns the files that changed.
- */
 export function redactPatch(patch: string): { patch: string; redacted: string[] } {
   const redacted = new Set<string>();
   let file = "";
@@ -58,10 +49,6 @@ export function redactPatch(patch: string): { patch: string; redacted: string[] 
   return { patch: lines.join("\n"), redacted: [...redacted] };
 }
 
-/**
- * Paths a patch would write, or an error if any is unsafe: absolute, with a
- * `..` segment, or inside `.git`.
- */
 export function patchPaths(patch: string): { paths: string[] } | { error: string } {
   const paths = new Set<string>();
   for (const line of patch.split("\n")) {

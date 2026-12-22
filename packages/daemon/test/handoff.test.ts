@@ -56,7 +56,6 @@ async function tempDir(prefix: string): Promise<string> {
   return dir;
 }
 
-/** Runs git, failing the test on a non-zero exit. */
 async function git(cwd: string, ...args: string[]): Promise<string> {
   const r = await gitExec(cwd, [
     "-c",
@@ -69,7 +68,6 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
   return r.stdout.trim();
 }
 
-/** A checkout with one commit and the given remote. */
 async function repo(prefix: string, remote: string, files: Record<string, string>) {
   const dir = await tempDir(prefix);
   await git(dir, "init", "-q", "-b", "main");
@@ -86,7 +84,6 @@ const patchFile = (folder: string, id: string) =>
 
 describe("handoffs on a local daemon", () => {
   let daemon: Daemon;
-  /** Where the receiving session (B) works. */
   let receiverDir: string;
 
   async function startWith(senderCwd: string, receiverCwd: string) {
@@ -168,7 +165,6 @@ describe("handoffs on a local daemon", () => {
           await fetch(`${daemon.url}/handoffs/${h.id}`, { headers: { accept: "application/json" } })
         ).json(),
       );
-      // The local viewer can only be opened on this machine: it answers for it.
       expect(view.canAnswer).toBe(true);
 
       const res = await accept(h.id);
@@ -183,7 +179,6 @@ describe("handoffs on a local daemon", () => {
       const written = await readFile(handoffFile(receiverDir, h.id), "utf8");
       expect(written).toContain("Build the cart page");
       expect((await listed(h.id))?.status).toBe("accepted");
-      // Answered once.
       expect((await accept(h.id)).status).toBe(409);
     });
 
@@ -237,7 +232,6 @@ describe("handoffs on a local daemon", () => {
       });
       daemon = await startDaemon(config, silent, { notify: undefined });
       cleanups.push(() => daemon.close());
-      // The inbox is in memory; the store isn't.
       expect(daemon.handoffs.inbox.offer(h.id)?.status).toBe("pending");
     });
 
@@ -264,7 +258,6 @@ describe("handoffs on a local daemon", () => {
 
     beforeEach(async () => {
       sender = await repo("baton-sender-", REMOTE, { "cart.ts": "export const cart = [];\n" });
-      // The uncommitted work that travels as changes.patch.
       await writeFile(
         join(sender, "cart.ts"),
         "export const cart = [];\nexport const total = 0;\n",
@@ -300,7 +293,6 @@ describe("handoffs on a local daemon", () => {
       expect(patch).toContain("+export const total = 0;");
       const md = await readFile(handoffFile(other, h.id), "utf8");
       expect(md).toContain(`.baton/handoffs/${h.id}/changes.patch`);
-      // The handoff files stay out of git status.
       expect(await git(other, "status", "--porcelain")).toBe("");
     });
 
@@ -311,7 +303,6 @@ describe("handoffs on a local daemon", () => {
       expect(done.delivery?.apply).toMatchObject({ available: false });
       expect(done.delivery?.apply.reason).toContain("isn't a git checkout");
       expect(await readFile(patchFile(plain, h.id), "utf8")).toContain("notes.md");
-      // `baton handoff apply` refuses too.
       const err = { write: vi.fn() };
       expect(await runHandoffApply({ dir: plain, id: h.id }, { write: vi.fn() }, err)).toBe(1);
     });
@@ -326,7 +317,6 @@ describe("handoffs on a local daemon", () => {
       const done = HandoffResponse.parse(await (await accept(h.id, clone)).json()).handoff;
       expect(done.delivery?.apply).toEqual({ available: true });
 
-      // A dirty tree is refused.
       await writeFile(join(clone, "cart.ts"), "local edit\n");
       const err = { write: vi.fn() };
       expect(await runHandoffApply({ dir: clone, id: h.id }, { write: vi.fn() }, err)).toBe(1);
@@ -342,7 +332,6 @@ describe("handoffs on a local daemon", () => {
     });
 
     it("says why apply isn't offered when the base commit is missing", async () => {
-      // Same repo, but the receiver's clone never fetched the sender's commit.
       const h = await sendWithCode();
       const clone = await repo("baton-stale-", REMOTE, { "cart.ts": "other history\n" });
       const done = HandoffResponse.parse(await (await accept(h.id, clone)).json()).handoff;
@@ -377,13 +366,11 @@ describe("Inbox", () => {
     const inbox = new Inbox({ origin: () => "https://baton.example.test", logger: silent, notify });
     const h = handoff("hnotifyabcd");
     inbox.receive({ type: "handoff_offer", handoff: h });
-    // Re-offers don't notify again.
     inbox.receive({ type: "handoff_offer", handoff: h });
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith(
       expect.objectContaining({ url: "https://baton.example.test/handoffs/hnotifyabcd" }),
     );
-    // Answered elsewhere: forgotten.
     inbox.receive({ type: "handoff_offer", handoff: { ...h, status: "declined" } });
     expect(inbox.offer(h.id)).toBeUndefined();
   });
@@ -441,10 +428,6 @@ describe("handoffs on a team server", () => {
 
   type FakeDaemon = Awaited<ReturnType<typeof fakeDaemon>>;
 
-  /**
-   * A raw `/ingest` connection posing as a daemon. It answers `handoff_write`
-   * like a real one would (or with `writeResult`), and records everything.
-   */
   async function fakeDaemon(name: string, sessionId?: string, machine = newMachineId()) {
     const messages: IngestServerMessage[] = [];
     const ws = new WebSocket(ingestUrl(server.url, name, machine), {
@@ -504,13 +487,11 @@ describe("handoffs on a team server", () => {
 
   const bearer = { authorization: `Bearer ${TOKEN}` };
 
-  /** A browser: logged in with the team token, and paired if it has a cookie. */
   const browser = (cookie?: string) => ({
     ...bearer,
     ...(cookie ? { cookie } : {}),
   });
 
-  /** Pairs a new browser with `d`, the way `baton start --server` and the /pair page do. */
   async function pair(d: FakeDaemon): Promise<string> {
     const res = await fetch(
       `${server.url}/pair`,
@@ -567,7 +548,6 @@ describe("handoffs on a team server", () => {
       const first = await fetch(`${server.url}/pair/claim`, json({ code }, browser()));
       expect(first.status).toBe(200);
       const cookie = (first.headers.get("set-cookie") ?? "").split(";")[0];
-      // Single use.
       const again = await fetch(`${server.url}/pair/claim`, json({ code }, browser()));
       expect(again.status).toBe(410);
       expect(again.headers.get("set-cookie")).toBeNull();
@@ -581,7 +561,6 @@ describe("handoffs on a team server", () => {
 
     it("only gives codes to a daemon, for a machine that is connected", async () => {
       const bob = await fakeDaemon("bob", SESSION_B);
-      // Not with a logged-in browser's cookie: only the bearer token a daemon holds.
       const asBrowser = await fetch(
         `${server.url}/pair`,
         json(
@@ -651,7 +630,6 @@ describe("handoffs on a team server", () => {
       expect(alice.of("handoff_offer")).toHaveLength(0);
       expect(mallory.of("handoff_offer")).toHaveLength(0);
 
-      // Unpaired: 403, and the page says how to pair.
       expect((await accept(h.id)).status).toBe(403);
       expect((await decline(h.id)).status).toBe(403);
       const view = HandoffView.parse(
@@ -660,7 +638,6 @@ describe("handoffs on a team server", () => {
       expect(view.canAnswer).toBe(false);
       expect(view.why).toMatch(/Pair this browser/);
 
-      // Paired with another machine: 403.
       const malloryBrowser = await pair(mallory);
       const aliceBrowser = await pair(alice);
       for (const cookie of [malloryBrowser, aliceBrowser]) {
@@ -669,7 +646,6 @@ describe("handoffs on a team server", () => {
       }
       expect(await status(h.id)).toBe("pending");
 
-      // Paired with bob's machine: accepted, by bob's daemon writing the file.
       const bobBrowser = await pair(bob);
       const mine = HandoffView.parse(
         await (
@@ -685,7 +661,6 @@ describe("handoffs on a team server", () => {
       expect(bob.of("handoff_write")).toEqual([
         expect.objectContaining({ id: h.id, folder: "/home/bob/elsewhere" }),
       ]);
-      // Write instructions go only to the receiving daemon.
       expect(alice.of("handoff_write")).toHaveLength(0);
       expect(mallory.of("handoff_write")).toHaveLength(0);
       expect((await accept(h.id, bobBrowser)).status).toBe(409);
@@ -693,7 +668,6 @@ describe("handoffs on a team server", () => {
 
     it("refuses a browser paired with a different machine using the receiver's name", async () => {
       await fakeDaemon("alice", SESSION_A);
-      // An impostor named "bob" pairs a browser, then the real bob connects.
       const impostor = await fakeDaemon("bob");
       const stolen = await pair(impostor);
       await impostor.close();
@@ -747,7 +721,6 @@ describe("handoffs on a team server", () => {
             },
           }),
         );
-        // The retired status message is refused outright.
         d.ws.send(JSON.stringify({ type: "handoff_status", id: h.id, status: "accepted" }));
       }
       await new Promise((r) => setTimeout(r, 200));
@@ -769,7 +742,6 @@ describe("handoffs on a team server", () => {
       for (const t of types) {
         expect(["ingest_hello", "ack", "handoff_offer", "handoff_write"]).toContain(t);
       }
-      // And the protocol has no message that runs anything on a daemon.
       const kinds = IngestServerMessage.options.map((o) => o.shape.type.value);
       expect(kinds.sort()).toEqual(
         [

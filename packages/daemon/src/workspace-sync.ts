@@ -3,15 +3,6 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { type GitExec, gitExec } from "./git-exec.js";
 
-/**
- * Admin-hosted shared workspace, git style (docs/shared-compute-mvp.md):
- * one machine is the admin and owns the real files. Followers pull a git
- * bundle of a repo into a local mirror, run each task in its own worktree at
- * the pulled commit, and push the result back as a patch. The admin applies
- * it on a `baton/remote-<task>` branch; nobody edits the admin's tree directly.
- */
-
-/** Bundles above this are refused rather than shipped over the tailnet. */
 export const MAX_BUNDLE_BYTES = 150 * 1024 * 1024;
 export const MAX_PATCH_BYTES = 32 * 1024 * 1024;
 const PULL_REF = "refs/baton/pull";
@@ -32,7 +23,6 @@ function inside(root: string, path: string) {
   return rel === "" || (!rel.startsWith("..") && !rel.startsWith(sep) && !/^[a-zA-Z]:/.test(rel));
 }
 
-/** Validates a workspace-relative path without touching the disk. */
 export function relativeWorkspacePath(path: string): string {
   const clean = path.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
   if (!clean || clean.split("/").some((part) => part === ".." || part === "" || part === "."))
@@ -43,11 +33,6 @@ export function relativeWorkspacePath(path: string): string {
 
 export type Pulled = { repo: string; commit: string; bundle: string };
 
-/**
- * Admin side: the commit a follower should work from, as a base64 git bundle.
- * Includes uncommitted changes to tracked files (`git stash create`), so a
- * follower sees what the admin sees, without touching the admin's tree.
- */
 export async function bundleForPull(
   root: string,
   path: string,
@@ -83,7 +68,6 @@ export async function bundleForPull(
   }
 }
 
-/** Follower side: the mirror's last pulled commit, offered to the admin as `have`. */
 export async function mirrorHead(
   mirrorRoot: string,
   repo: string,
@@ -93,7 +77,6 @@ export async function mirrorHead(
   return result.code === 0 ? result.stdout.trim() : undefined;
 }
 
-/** Follower side: fetches a pulled bundle into the mirror and checks out a task worktree. */
 export async function checkoutPulled(
   mirrorRoot: string,
   pulled: Pulled,
@@ -132,7 +115,6 @@ async function isRepoRoot(dir: string, git: GitExec) {
   return top.code === 0 && resolve(top.stdout.trim()) === resolve(dir);
 }
 
-/** Follower side: everything the task changed since `base`, as a binary-safe patch. */
 export async function taskPatch(tree: string, base: string, git: GitExec = gitExec) {
   await must(git, tree, ["add", "-A"], "Could not stage the task's changes");
   const patch = (
@@ -154,10 +136,6 @@ export async function removeTaskTree(
   await rm(tree, { recursive: true, force: true });
 }
 
-/**
- * Admin side: applies a follower's patch onto a new branch from `base`, in a
- * temporary worktree. The admin's own checkout is never modified.
- */
 export async function applyPushed(
   root: string,
   repo: string,

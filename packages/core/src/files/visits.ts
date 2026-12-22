@@ -1,18 +1,12 @@
 import type { BatonEvent, JsonValue } from "../event.js";
 import { fileTouches } from "./touches.js";
 
-/** A file a tool call looked at (`read`) or is changing (`change`). */
 export type FileVisit = { path: string; kind: "read" | "change" };
 
 const READS = new Set(["Read", "read", "view", "NotebookRead", "ReadFile", "read_file"]);
 const SEARCHES = new Set(["Grep", "grep", "Glob", "glob", "LS", "list", "ls"]);
 const CHANGES = new Set(["edit", "write", "patch", "multiedit", "apply_patch"]);
 
-/**
- * Files a tool call visits, for the Files map's crawling agents: reads, the folder a search
- * ran in, and everything `fileTouches` sees as a write. Covers Claude Code, Cursor and
- * Codex tool names plus opencode's lowercase ones (`filePath`).
- */
 export function fileVisits(event: BatonEvent): FileVisit[] {
   const changes = fileTouches(event).map((t): FileVisit => ({ path: t.path, kind: "change" }));
   if (changes.length > 0 || event.kind !== "tool_call") return changes;

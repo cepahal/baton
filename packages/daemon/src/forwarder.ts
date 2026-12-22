@@ -32,33 +32,18 @@ import { TranscriptWatcher } from "./watcher.js";
 export type Forwarder = {
   sink: RemoteSink;
   inbox: Inbox;
-  /** `http://127.0.0.1:<port>` of the local server (the report page). */
   localUrl: string;
   watcher: TranscriptWatcher;
   sharing: SharingPolicy;
-  /** Stops watching, saves offsets, and disconnects. Unsent events stay queued on disk. */
   close(): Promise<void>;
 };
 
-/**
- * `baton start --server …`: the same watcher as the local daemon, delivering to
- * a team server through a RemoteSink instead of a local hub. Its local server,
- * on 127.0.0.1, also provides private browsing and explicit session publication.
- *
- * Handoffs: the inbox notifies about offers for this machine's sessions; when a
- * paired browser accepts one, the server asks this daemon to write it, and the
- * daemon writes files into a folder and nothing else.
- */
 export async function startForwarder(
   config: DaemonConfig,
   remote: RemoteConfig,
   logger: Logger,
   deps: HandoffDeps & {
     onRefused?: (message: string) => void;
-    /**
-     * Shows the first pairing link. Default: printed on an interactive
-     * terminal (and opened in the browser), never logged.
-     */
     onPairLink?: (link: PairLink) => void;
   } = {},
 ): Promise<Forwarder> {
@@ -70,10 +55,6 @@ export async function startForwarder(
     maxBytes: remote.queueMb * 1024 * 1024,
     logger: logger.child({ component: "queue" }),
   });
-  // Marks a queue whose events all went through SharingSink. Without it, the
-  // queue is from a Baton before sharing controls, when everything was sent:
-  // none of it was chosen, so none of it goes. (Keyed on the queue itself, not
-  // sharing.json, which `baton share` can create before the daemon restarts.)
   const filteredMarker = join(remote.queueDir, "sharing-filtered");
   const filtered = await access(filteredMarker).then(
     () => true,
@@ -108,7 +89,6 @@ export async function startForwarder(
     origin: () => hubOrigin,
   });
   const bundle = deps.code ?? ((dir: string | undefined) => codeReply(dir));
-  /** A shared session's changes; never a session outside `baton share`d repos. */
   const sharedCode = async (sessionId: string) => {
     const dir = dirs?.get(sessionId);
     if (
@@ -129,7 +109,6 @@ export async function startForwarder(
   const showPairLink =
     deps.onPairLink ??
     ((link: PairLink) => {
-      // A code is a credential: only an interactive terminal sees it, and never the log.
       if (!process.stdout.isTTY) {
         logger.info("to answer handoffs from a browser, run `baton pair` and open its link");
         return;
@@ -268,7 +247,6 @@ Pair your browser with this machine to accept handoffs (link works once, for 10 
   let closing: Promise<void> | undefined;
   const close = () => {
     closing ??= (async () => {
-      // The queue stops waiting for space first, so a full queue can't hang shutdown.
       await queue.close();
       await watcher.close();
       await catalog.close();
@@ -281,6 +259,5 @@ Pair your browser with this machine to accept handoffs (link works once, for 10 
   return { sink, inbox, localUrl: `http://${HOST}:${localPort}`, watcher, sharing, close };
 }
 
-/** The sharing file sits next to the state file. */
 export const sharingFilePath = (stateFile: string): string =>
   join(dirname(stateFile), "sharing.json");

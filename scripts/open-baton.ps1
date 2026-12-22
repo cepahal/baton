@@ -9,7 +9,6 @@ function Test-Baton([int]$port) {
     } catch { return $false }
 }
 if (!(Test-Baton $port)) {
-    # An existing team or legacy viewer can keep its port.
     if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) { $port = 7787 }
     if (!(Test-Baton $port)) {
         $node = (Get-Command node.exe).Source

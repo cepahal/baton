@@ -19,7 +19,6 @@ describe("submenu pointer grace area", () => {
           x: (1 - t) * exit.x + t * corner.x,
           y: (1 - t) * exit.y + t * corner.y,
         };
-        // Each segment between polygon vertices is inside this convex safe region.
         expect(insideSubmenuSafePolygon(point, exit, panel)).toBe(true);
       }
     }

@@ -1,5 +1,3 @@
-# Build from the repository root with Node, pnpm and Windows .NET Framework 4.8.
-# Optional portable distribution with a separately built, reviewed Santaro release.
 param([string]$SantaroRelease)
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path

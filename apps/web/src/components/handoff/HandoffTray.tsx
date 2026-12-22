@@ -12,14 +12,8 @@ type Props = {
   onReview?(id: string): void;
 };
 
-/** Most handoffs listed. */
 const SHOWN = 8;
 
-/**
- * Handoff status, live. "For you" lists the pending handoffs this browser can
- * answer (it is paired with the receiving machine, or it is the local viewer),
- * each linking to its page with Accept / Decline.
- */
 export function HandoffTray({ handoffs, me, now, daemonName, onReview }: Props) {
   const [open, setOpen] = useState(!onReview);
   const waiting = handoffs.filter(

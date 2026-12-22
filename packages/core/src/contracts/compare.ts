@@ -1,23 +1,15 @@
 import type { DomainLabel } from "../domain/schema.js";
 import type { ContractIssue, Endpoint, FileContracts, Shape, ShapeField } from "./schema.js";
 
-/** One session's contracts, file paths relative to the shared repo root. */
 export type SessionContractsInput = {
   sessionId: string;
   domain?: DomainLabel | undefined;
   contracts: FileContracts;
 };
 
-/** At most this many issues are reported per session. */
 export const MAX_ISSUES_PER_SESSION = 5;
 const EXAMPLES = 3;
 
-/**
- * Possible I/O mismatches between sessions in the same repo: calls to
- * endpoints the serving session doesn't define (or not for that method), and
- * same-named data shapes whose fields disagree. Heuristic by design: each
- * issue is a hint worth a look, not a proof. Pure and deterministic.
- */
 export function contractIssues(
   sessions: readonly SessionContractsInput[],
 ): Map<string, ContractIssue[]> {
@@ -36,8 +28,6 @@ export function contractIssues(
 }
 
 type Add = (sessionId: string, issue: ContractIssue) => void;
-
-// ---------------------------------------------------------------- endpoints
 
 function routeIssues(sessions: readonly SessionContractsInput[], add: Add) {
   const allRoutes = sessions.flatMap((s) => s.contracts.routes);
@@ -101,7 +91,6 @@ function uniqueEndpoints(list: readonly Endpoint[]): Endpoint[] {
 
 const segments = (p: string) => p.split("/").filter((s) => s !== "");
 
-/** Same length, and each segment equal or a `:param` on either side. */
 export function pathsMatch(a: string, b: string): boolean {
   const x = segments(a);
   const y = segments(b);
@@ -110,11 +99,6 @@ export function pathsMatch(a: string, b: string): boolean {
   );
 }
 
-/**
- * Stricter than pathsMatch, for saying "that path exists with another method":
- * a route's `:param` stands in for a called param, not a literal word like
- * `checkout`, which is more likely a different route.
- */
 function sameRoutePath(route: string, call: string): boolean {
   const x = segments(route);
   const y = segments(call);
@@ -123,7 +107,6 @@ function sameRoutePath(route: string, call: string): boolean {
 
 const methodsMatch = (a: string, b: string) => a === b || a === "ANY" || b === "ANY";
 
-/** First two segments (`/api/cart`), or the whole path when shorter. */
 function namespace(p: string): string {
   return `/${segments(p).slice(0, 2).join("/")}`;
 }
@@ -139,11 +122,7 @@ function who(domain: DomainLabel | undefined): string {
   return domain && domain !== "unknown" ? domain : "other";
 }
 
-// ------------------------------------------------------------------- shapes
-
-/** Name endings that mark the same entity's wire form. */
 const SUFFIX = /(?:response|request|dto|schema|model|payload|out|read|data|type|record|entity)$/;
-/** UI-only or framework shapes: never compared. */
 const SKIP = /(?:props|state|context|config|options|settings|error|event|params|env|theme|style)$/i;
 
 const exactKey = (name: string) => name.toLowerCase();
@@ -182,7 +161,6 @@ function shapeIssues(sessions: readonly SessionContractsInput[], add: Add) {
   }
 }
 
-/** The last definition of each name per file (later writes replace earlier ones). */
 function latestShapes(shapes: readonly Shape[]): Shape[] {
   const byKey = new Map<string, Shape>();
   for (const s of shapes) {
@@ -194,7 +172,6 @@ function latestShapes(shapes: readonly Shape[]): Shape[] {
   return [...byKey.values()];
 }
 
-/** Shapes to compare: same name, else same base name when no exact match exists. */
 function pairs(as: readonly Shape[], bs: readonly Shape[]): [Shape, Shape][] {
   const out: [Shape, Shape][] = [];
   for (const x of as) {
@@ -203,7 +180,6 @@ function pairs(as: readonly Shape[], bs: readonly Shape[]): [Shape, Shape][] {
     const matches =
       exact.length > 0 ? exact : others.filter((y) => baseKey(y.name) === baseKey(x.name));
     for (const y of matches) {
-      // Prefer an exact match on the other side too.
       const hasExactX = as.some(
         (z) => z !== x && z.file !== y.file && exactKey(z.name) === exactKey(y.name),
       );
@@ -216,7 +192,6 @@ function pairs(as: readonly Shape[], bs: readonly Shape[]): [Shape, Shape][] {
 
 const fieldKey = (name: string) => name.toLowerCase().replace(/_/g, "");
 
-/** Both sides' one-line descriptions of how two shapes differ, or undefined if they agree. */
 export function describeDiff(x: Shape, y: Shape): { here: string; there: string } | undefined {
   const ys = new Map(y.fields.map((f) => [fieldKey(f.name), f]));
   const xs = new Map(x.fields.map((f) => [fieldKey(f.name), f]));
@@ -226,7 +201,6 @@ export function describeDiff(x: Shape, y: Shape): { here: string; there: string 
     const g = ys.get(fieldKey(f.name));
     return g ? [[f, g] as [ShapeField, ShapeField]] : [];
   });
-  // Barely related shapes that happen to share a name: not worth a warning.
   if (both.length < Math.max(1, Math.floor(Math.min(x.fields.length, y.fields.length) / 3))) {
     return undefined;
   }

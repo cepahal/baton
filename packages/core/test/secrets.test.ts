@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type BatonEvent, maskEventSecrets, maskSecrets, SECRET_MASK } from "../src/index.js";
 
-// Built from pieces so no real-looking key sits in the repo for scanners to flag.
 const fake = (prefix: string, n: number, c = "a") => prefix + c.repeat(n);
 
 describe("maskSecrets", () => {

@@ -7,16 +7,10 @@ type Props = {
   connection: ConnectionState;
   now: number;
   onRetry(): void;
-  /** Team hub failure reported by the daemon, if any. */
   teamError?: string | undefined;
-  /** Whether this viewer can reach the local daemon's /local routes. */
   local: boolean;
 };
 
-/**
- * The one connection indicator, next to the Baton logo. Green when every
- * connection is healthy, red otherwise; hovering lists what is disconnected.
- */
 export function StatusDot({ connection, now, onRetry, teamError, local }: Props) {
   const vault = useVaultStatus(local);
   const problems: string[] = [];
@@ -55,9 +49,7 @@ function useVaultStatus(enabled: boolean): LocalVaultStatus | undefined {
         if (!response.ok) return;
         const parsed = LocalVaultStatus.safeParse(await response.json());
         if (parsed.success) setStatus(parsed.data);
-      } catch {
-        /* The daemon may still be starting. */
-      }
+      } catch {}
     };
     void load();
     const timer = setInterval(() => void load(), 15_000);

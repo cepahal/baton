@@ -188,7 +188,6 @@ function Stop-ProcessesAndWait {
     }
 }
 
-# Acquire exclusive lock so two runs cannot overlap.
 $lockStream = $null
 try {
     try {
@@ -220,7 +219,6 @@ try {
     $santaroInfo = if ($targets -contains 'santaro') { Resolve-SantaroTarget } else { $null }
     $keeganInfo = if ($targets -contains 'keegan') { Resolve-KeeganTarget } else { $null }
 
-    # 1. Build everything first, before closing any running processes.
     $batonZip = Join-Path $batonRepo 'dist\Baton-windows-x64.zip'
     if ($doBaton) {
         Write-Log 'Building Baton desktop package...'
@@ -231,7 +229,6 @@ try {
         Write-Log "Built $batonZip"
     }
 
-    # Santaro runs installed binaries directly. Close hosts before replacing locked binaries.
     $santaroBuiltExe = $null
     if ($santaroInfo) {
         $santaroBuiltExe = Join-Path $santaroInfo.Repo 'target\release\santaro-router.exe'
@@ -240,8 +237,6 @@ try {
         Push-Location $santaroInfo.Repo
         try {
             Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
-            # cargo reports progress on stderr. Windows PowerShell 5.1 turns each stderr line
-            # into an error record, which 'Stop' makes fatal, so only the exit code decides here.
             $prevPreference = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
             try {
@@ -270,7 +265,6 @@ try {
         Write-Log "Keegan ($($keeganInfo.Repo)) uses an editable install; no build needed."
     }
 
-    # 2. Stop running processes.
     if ($doBaton) {
         $batonPids = @()
         $batonProcs = @(Get-CimInstance Win32_Process -Filter "Name = 'Baton.exe'" -ErrorAction SilentlyContinue)
@@ -303,7 +297,6 @@ try {
         Stop-ProcessesAndWait -ProcessIds $keeganPids -Label 'Keegan'
     }
 
-    # 3. Install.
     $updated = @()
 
     if ($doBaton) {
@@ -337,7 +330,6 @@ try {
     }
 
     if ($santaroInfo) {
-        # The host may run the router itself or the santaro launcher beside it, which loads it.
         $builtFull = [IO.Path]::GetFullPath($santaroBuiltExe)
         $launcherFull = Join-Path (Split-Path $builtFull) 'santaro.exe'
         $mcpFull = [IO.Path]::GetFullPath($santaroInfo.McpExe)

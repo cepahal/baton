@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
 
-/** Runs a program and resolves with its stdout; rejects on failure or timeout. Never blocks the event loop. */
 export type ExecText = (
   file: string,
   args: readonly string[],

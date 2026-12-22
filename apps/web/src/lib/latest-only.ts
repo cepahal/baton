@@ -1,8 +1,3 @@
-/**
- * Wraps an async call that may overlap with itself (e.g. polling) so a
- * response that settles after a newer call's response is dropped instead of
- * overwriting it.
- */
 export function latestOnly<T>(
   fn: () => Promise<T>,
   onValue: (value: T) => void,

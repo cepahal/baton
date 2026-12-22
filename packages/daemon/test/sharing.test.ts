@@ -118,7 +118,6 @@ describe("SharingSink", () => {
   });
 
   it("shares the rest of a session once it's seen in a shared repo, until settings change", async () => {
-    // A real Windows transcript spells one folder three ways; only one resolves in git.
     const file = join(dir, "sharing.json");
     await writeSharing(file, { paused: false, repos: ["github.com/acme/app"], folders: [] });
     const inner = new Collect();
@@ -135,11 +134,9 @@ describe("SharingSink", () => {
       "C:\\Users\\dev\\app",
       "/work/app/sub",
     ]);
-    // Another session in an unshared folder still isn't sent.
     await sink.publish([event("/private")]);
     expect(inner.events).toHaveLength(3);
 
-    // Unsharing forgets it at once.
     await writeSharing(file, { paused: false, repos: [], folders: [] });
     await utimes(file, new Date(), new Date(Date.now() + 5000));
     await sink.publish([session("C:\\Users\\dev\\app")]);
@@ -157,7 +154,6 @@ describe("SharingSink", () => {
     );
     await sink.publish([event("/work/a")]);
     await writeSharing(file, { paused: true, repos: [], folders: ["/work"] });
-    // Some filesystems keep mtimes to the second; make the change visible.
     await utimes(file, new Date(), new Date(Date.now() + 5000));
     await sink.publish([event("/work/b")]);
     expect(inner.events.map((e) => e.projectPath)).toEqual(["/work/a"]);
@@ -172,7 +168,6 @@ describe("forwarder upgrade", () => {
       const old = await DiskQueue.open({ dir: queueDir, maxBytes: 1 << 20, logger: silent });
       await old.push([{ backlog: false, event: event("/home/dev/private", "queued long ago") }]);
       await old.close();
-      // `baton share` ran after the upgrade but before the daemon restarted.
       await writeSharing(join(dirs.root, "sharing.json"), {
         paused: false,
         repos: [],
@@ -197,7 +192,6 @@ describe("forwarder upgrade", () => {
           ollamaUrl: "http://127.0.0.1:11434",
           webDir: dirs.root,
         },
-        // Nothing listens here, so anything shared would sit in the queue.
         { server: "ws://127.0.0.1:9", token: "t", name: "x", queueDir, queueMb: 1 },
         silent,
       );

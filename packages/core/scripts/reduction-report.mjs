@@ -1,9 +1,4 @@
 #!/usr/bin/env node
-// Size-reduction report: raw transcript bytes vs. parser output bytes.
-// Usage: node scripts/reduction-report.mjs [session-log.jsonl ...]
-// With no arguments it measures every fixture in test/fixtures (Claude Code)
-// and test/fixtures/codex (Codex rollouts). The agent is picked from the file name.
-// Reads the built package (dist), so run `pnpm build` first; `pnpm report` does both.
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { detectAgent, measureReduction } from "../dist/index.js";
@@ -21,8 +16,6 @@ if (files.length === 0) {
   }
 }
 
-/** Codex fixtures are named `<name>.rollout.jsonl`, not `rollout-….jsonl`. */
-/** Pre-redaction sizes of the Codex fixtures, which the reduction is measured against. */
 const codexRawBytes = JSON.parse(readFileSync(join(fixtureDir, "codex", "raw-bytes.json"), "utf8"));
 const originalBytes = (file) => codexRawBytes[basename(file, ".rollout.jsonl")];
 

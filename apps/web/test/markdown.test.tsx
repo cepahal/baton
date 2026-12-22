@@ -7,11 +7,6 @@ import { Markdown, safeUrl } from "../src/components/events/Markdown.js";
 
 const render = (text: string) => renderToStaticMarkup(createElement(Markdown, { text }));
 
-/**
- * What a teammate (or a prompt-injected agent) could put in a sticky note or
- * a reply. Each must render as inert text: no element that runs script, and
- * no attribute that does.
- */
 const PAYLOADS = [
   "<script>alert(1)</script>",
   "<img src=x onerror=alert(1)>",
@@ -45,14 +40,10 @@ const PAYLOADS = [
 describe("Markdown sanitizing", () => {
   it.each(PAYLOADS)("renders %j inertly", (payload) => {
     const html = render(payload);
-    // No element that can run script or load a page.
     expect(html).not.toMatch(/<(script|iframe|svg|math|style|object|embed|body|details)\b/i);
-    // No event-handler attribute on any real element.
     expect(html).not.toMatch(/<[a-z][^>]*\son[a-z]+\s*=/i);
-    // No dangerous URL in any attribute.
     expect(html).not.toMatch(/(href|src)="\s*(javascript|vbscript|data):/i);
     expect(html).not.toMatch(/(href|src)="[^"]*(%6Aavascript|&#106;avascript)/i);
-    // No image from anywhere but this hub's note files.
     for (const m of html.matchAll(/<img[^>]*src="([^"]*)"/g)) {
       expect(m[1]).toMatch(/^\/blobs\/[0-9a-f]{64}/);
     }
@@ -120,7 +111,6 @@ describe("sticky notes render markdown safely", () => {
   });
 
   it.each(PAYLOADS)("keeps %j inert in a note", (payload) => {
-    // The card's own paperclip icon is an <svg>; check only what the note's text became.
     const html = renderNote(payload).replace(/<button[^>]*note-clip[\s\S]*?<\/button>/, "");
     expect(html).toContain('class="note-text"');
     expect(html).not.toMatch(/<(script|iframe|svg|math|style|object|embed|body|details)\b/i);

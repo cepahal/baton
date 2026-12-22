@@ -71,10 +71,8 @@ describe("SessionContracts", () => {
     c.record(write("fe", `${ROOT}/web/api.ts`, 'fetch("/api/cart/checkout", { method: "POST" });'));
     c.record(write("be", `${ROOT}/api/server.ts`, 'app.get("/api/cart", list);'));
     expect(c.issues(entries("fe", "be")).get("fe")?.[0]?.kind).toBe("route");
-    // The backend adds the route in an edit: issue gone.
     c.record(editOf("be", `${ROOT}/api/server.ts`, 'app.post("/api/cart/checkout", co);'));
     expect(c.issues(entries("fe", "be")).size).toBe(0);
-    // The frontend rewrites its file without the call: still nothing.
     c.record(write("fe", `${ROOT}/web/api.ts`, "export {};"));
     expect(c.issues(entries("fe", "be")).size).toBe(0);
   });

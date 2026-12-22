@@ -39,7 +39,6 @@ describe("a daemon's answers to the team server", () => {
         throw new Error("x".repeat(2000));
       },
     );
-    // Long errors are cut to fit the protocol, so the server accepts the reply.
     expect(HandoffCodeMessage.parse(reply)).toEqual(reply);
     expect(reply.code.state).toBe("unavailable");
     expect(reply.code.reason).toMatch(/^Couldn't collect the changes: x+$/);

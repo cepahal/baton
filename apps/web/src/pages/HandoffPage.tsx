@@ -7,7 +7,7 @@ import {
   type MeResponse,
   shellFolder,
 } from "@baton/core";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { agentLabel } from "../components/AgentIcon.js";
 import { HANDOFF_KIND_NAMES } from "../lib/drag.js";
 import { acceptHandoff, declineHandoff, fetchHandoffView } from "../lib/handoff-api.js";
@@ -15,12 +15,6 @@ import { CopyButton, PageFrame, PairPrompt } from "./PageFrame.js";
 
 type Props = { id: string; me: MeResponse | undefined; onClose?: () => void };
 
-/**
- * `/handoffs/:id`: a handoff's preview and, for a browser paired with the
- * receiving machine, Accept / Decline. Accepting asks that machine to write
- * the handoff's files into a folder; it starts nothing there. The page then
- * shows the prompt and the commands to run yourself.
- */
 export function HandoffPage({ id, me, onClose }: Props) {
   const [view, setView] = useState<HandoffView | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -41,7 +35,6 @@ export function HandoffPage({ id, me, onClose }: Props) {
   useEffect(() => {
     const abort = new AbortController();
     void load(abort.signal);
-    // Someone may answer it elsewhere (another tab, the CLI): re-read on focus.
     const onFocus = () => void load();
     window.addEventListener("focus", onFocus);
     return () => {
@@ -147,6 +140,10 @@ function Preview({ handoff }: { handoff: Handoff }) {
 function Answer({ handoff, onDone }: { handoff: Handoff; onDone(view: HandoffView): void }) {
   const [folder, setFolder] = useState("");
   const [needFolder, setNeedFolder] = useState(false);
+  const folderInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (needFolder) folderInput.current?.focus();
+  }, [needFolder]);
   const [note, setNote] = useState("");
   const [declining, setDeclining] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -197,8 +194,7 @@ function Answer({ handoff, onDone }: { handoff: Handoff; onDone(view: HandoffVie
           }
           aria-label="Destination folder"
           spellCheck={false}
-          // biome-ignore lint/a11y/noAutofocus: the one thing left to do on the page
-          autoFocus={needFolder}
+          ref={folderInput}
         />
       </label>
       {declining && (

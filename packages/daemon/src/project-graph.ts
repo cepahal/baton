@@ -5,7 +5,6 @@ import type { GraphProjects, ProjectGraph, SessionInfo } from "@baton/core";
 import { z } from "zod";
 import { agentlinkHome, readService } from "./agentlink.js";
 
-/** Folders the map never walks: dependencies, build output, caches, VCS. */
 const SKIP = new Set([
   ".git",
   "node_modules",
@@ -65,7 +64,6 @@ function keegan(home: string): Keegan {
   };
 }
 
-/** Where Keegan caches code graphs: `KEEGAN_CACHE`, else its per-platform default. */
 export function keeganCache(env = process.env): string {
   if (env.KEEGAN_CACHE) return env.KEEGAN_CACHE;
   if (process.platform === "win32")
@@ -84,7 +82,6 @@ export const key = (path: string, platform: NodeJS.Platform = process.platform) 
   return isCaseInsensitive(platform) ? p.toLowerCase() : p;
 };
 
-/** Keegan's indexed projects, then folders local sessions worked in. */
 export function graphProjects(
   sessions: readonly SessionInfo[],
   home = agentlinkHome(),
@@ -115,7 +112,6 @@ function existsDir(path: string): boolean {
   }
 }
 
-/** Whether `root` is one of the projects the map offers: the route draws nothing else. */
 export function isGraphProject(
   root: string,
   projects: GraphProjects,
@@ -124,7 +120,6 @@ export function isGraphProject(
   return projects.projects.some((p) => key(p.root, platform) === key(root, platform));
 }
 
-/** The project's folders and files, plus Keegan's symbols, code links and folder notes. */
 export function buildProjectGraph(
   root: string,
   name: string,
@@ -133,7 +128,7 @@ export function buildProjectGraph(
 ): ProjectGraph {
   const nodes: ProjectGraph["nodes"] = [];
   const links: ProjectGraph["links"] = [];
-  const files = new Map<string, string>(); // relative path (lowercase on Windows/macOS) → node id
+  const files = new Map<string, string>();
   let truncated = false;
   const folderId = (rel: string) => `d:${rel}`;
   nodes.push({ id: folderId(""), kind: "folder", label: name, path: "" });
@@ -172,7 +167,6 @@ export function buildProjectGraph(
     }
   };
   walk(root, "", 0);
-  // Drop folders that ended up empty (everything inside skipped).
   const used = new Set(nodes.filter((n) => n.parent).map((n) => n.parent));
   for (let changed = true; changed; ) {
     changed = false;
@@ -224,7 +218,6 @@ function addCodeGraph(
   } catch {
     return false;
   }
-  // Each Keegan node belongs to a file; a node whose id names the file itself is that file.
   const owner = new Map<string, string>();
   let symbols = 0;
   for (const n of parsed.nodes) {
@@ -248,7 +241,6 @@ function addCodeGraph(
     owner.set(n.id, fileId);
     symbols++;
   }
-  // Fold symbol-level edges into weighted file-to-file links.
   const weights = new Map<string, number>();
   for (const l of parsed.links) {
     const kind =
@@ -280,7 +272,6 @@ function addCodeGraph(
   return true;
 }
 
-/** One note node per Keegan folder note (`Parts/<folder>/Component.md`), hung on its folder. */
 function addNotes(parts: string, nodes: ProjectGraph["nodes"]): boolean {
   if (!existsDir(parts)) return false;
   const folders = new Set(nodes.filter((n) => n.kind === "folder").map((n) => n.id));

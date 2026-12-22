@@ -13,21 +13,14 @@ export type ConnectionStatus = "connecting" | "open" | "reconnecting" | "stopped
 
 export type ConnectionState = {
   status: ConnectionStatus;
-  /** Failed attempts since the last connection that stayed up for `stableMs`. */
   attempt: number;
-  /** When the next reconnect fires (`now()` clock). Unset while a socket is opening. */
   retryAt?: number;
-  /** Hub epoch from the last `hello`. */
   epoch?: string;
-  /** Last hub seq received; sent as `lastSeq` on reconnect. */
   lastSeq?: number;
-  /** `gap` messages received: events the hub no longer had for us. */
   gaps: number;
-  /** Last `error` message from the hub. */
   error?: string;
 };
 
-/** What the manager needs from a socket. `createBrowserSocket` adapts a real WebSocket. */
 export type SocketHandlers = {
   onOpen(): void;
   onMessage(data: unknown): void;
@@ -37,25 +30,15 @@ export type SocketHandle = { close(): void };
 export type SocketFactory = (url: string, handlers: SocketHandlers) => SocketHandle;
 
 export type ConnectionOptions = {
-  /** Base WebSocket URL, e.g. `ws://127.0.0.1:7777/ws`. */
   url: string;
   onEvent(message: EventMessage): void;
   onGap?(message: GapMessage): void;
-  /** Shared canvas positions: the full set after connecting, then each change. */
   onCanvas?(message: CanvasMessage): void;
-  /** A handoff was sent or answered. */
   onHandoff?(message: HandoffMessage): void;
-  /** Sticky notes: every note after connecting, then each change. */
   onNotes?(message: NotesMessage): void;
-  /** Someone removed a session from the hub. */
   onSessionRemoved?(message: SessionRemovedMessage): void;
   createSocket?: SocketFactory;
   backoff?: BackoffOptions;
-  /**
-   * How long a socket must stay open before backoff resets and the last hub
-   * error clears. A hub that accepts and then closes (bad query, stalled
-   * replay, slow client) keeps backing off and its error stays visible.
-   */
   stableMs?: number;
   random?: () => number;
   now?: () => number;
@@ -67,7 +50,6 @@ export const createBrowserSocket: SocketFactory = (url, handlers) => {
   const ws = new WebSocket(url);
   ws.onopen = () => handlers.onOpen();
   ws.onmessage = (ev) => handlers.onMessage(ev.data);
-  // `error` is always followed by `close`, so reconnecting from `close` covers both.
   ws.onclose = () => handlers.onClose();
   return { close: () => ws.close() };
 };
@@ -76,11 +58,6 @@ export const DEFAULT_STABLE_MS = 5000;
 
 type StatePatch = { [K in keyof ConnectionState]?: ConnectionState[K] | undefined };
 
-/**
- * One WebSocket to the hub, subscribed to every session. Reconnects with
- * backoff and resumes with `lastSeq` + `epoch`, so the hub replays only what
- * was missed. Every server message is validated before use.
- */
 export class ConnectionManager {
   #state: ConnectionState = { status: "stopped", attempt: 0, gaps: 0 };
   readonly #listeners = new Set<() => void>();
@@ -88,7 +65,6 @@ export class ConnectionManager {
   #socket: SocketHandle | undefined;
   #timer: unknown;
   #stableTimer: unknown;
-  /** Bumped on every connect/stop so callbacks from an old socket are ignored. */
   #generation = 0;
 
   constructor(options: ConnectionOptions) {
@@ -118,14 +94,12 @@ export class ConnectionManager {
     this.#update({ status: "stopped", retryAt: undefined });
   }
 
-  /** Skips the remaining backoff and reconnects now. */
   retryNow(): void {
     if (this.#state.status !== "reconnecting" || this.#socket) return;
     this.#clearTimer();
     this.#connect("reconnecting");
   }
 
-  /** The socket URL, with `lastSeq` and `epoch` once we have them. */
   url(): string {
     const { lastSeq, epoch } = this.#state;
     const params = new URLSearchParams({ session: "all" });
@@ -208,8 +182,6 @@ export class ConnectionManager {
     const message = parsed.data;
     switch (message.type) {
       case "hello":
-        // Seqs from another epoch mean nothing here. The hub sends its whole
-        // buffer again, and the store drops what it already has by event id.
         if (message.epoch !== this.#state.epoch) {
           this.#update({ epoch: message.epoch, lastSeq: undefined });
         }
@@ -240,7 +212,6 @@ export class ConnectionManager {
     }
   }
 
-  /** Applies a patch (`undefined` removes a key). `notify: false` for seq bookkeeping. */
   #update(patch: StatePatch, notify = true): void {
     const next: StatePatch = { ...this.#state };
     for (const key of Object.keys(patch) as (keyof ConnectionState)[]) {

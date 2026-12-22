@@ -105,7 +105,6 @@ describe("Hub canvas", () => {
     const h = hub();
     const quiet = new FakeSocket();
     h.connect(quiet, { session: "all" });
-    // Always a snapshot, even empty, so a reconnecting viewer drops removed nodes.
     expect(quiet.sent.find((m) => m.type === "canvas")).toEqual({
       type: "canvas",
       positions: {},
@@ -121,7 +120,6 @@ describe("Hub canvas", () => {
     expect(late.sent.map((m) => m.type).slice(0, 3)).toEqual(["hello", "canvas", "notes"]);
     expect(late.canvas()).toEqual([{ "session:x": { x: 10, y: 20 } }]);
 
-    // A move that changes nothing isn't broadcast.
     h.moveCanvasNodes({ "session:x": { x: 10, y: 20 } });
     h.moveCanvasNodes({}, ["session:never"]);
     expect(quiet.canvas()).toHaveLength(2);

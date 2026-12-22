@@ -5,15 +5,8 @@ import { renderChildrenWithPaths } from "./PathText.js";
 
 const plugins = [remarkGfm];
 
-/** Images may only come from this hub's own note files: no tracking pixels, no `data:`. */
 const SAME_ORIGIN_BLOB = /^\/blobs\/[0-9a-f]{64}(?:\?[^#]*)?$/;
 
-/**
- * Every URL in rendered markdown passes through here. Links keep
- * react-markdown's safe protocols (http, https, mailto and relative; never
- * `javascript:`, `vbscript:` or `data:`). Images are dropped unless they are
- * one of this hub's note files.
- */
 export function safeUrl(url: string, key: string): string | null {
   const safe = defaultUrlTransform(url);
   if (key === "src") return SAME_ORIGIN_BLOB.test(safe) ? safe : null;
@@ -27,7 +20,6 @@ const components: Components = {
         href={href}
         target="_blank"
         rel="noopener noreferrer nofollow"
-        // Inside a sticky note or card, following a link mustn't also open the note.
         onClick={(e) => e.stopPropagation()}
       >
         {children}
@@ -53,13 +45,6 @@ const components: Components = {
   ),
 };
 
-/**
- * Markdown from agents' replies and teammates' sticky notes. Raw HTML in the
- * text is shown as text, never rendered: react-markdown escapes it without
- * rehype-raw (never add rehype-raw here). Don't add `skipHtml`, which deletes
- * it instead (`Promise<void>` would show as `Promise`). See markdown.test.tsx
- * for the payloads this must survive.
- */
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="md">

@@ -221,7 +221,6 @@ export const createMcpSocket: SocketFactory = (url, handlers) => {
       send(entry);
       after = entry.seq;
     }
-    // The log can contain holes after a session is removed.
     if (!next.events.length) after = next.lastSeq;
     const ids = new Set(next.sessions.map((session) => session.sessionId));
     for (const session of previous?.sessions ?? []) {
@@ -283,7 +282,6 @@ function response(status: number, body?: unknown) {
   });
 }
 
-/** Keep each existing browser call as-is and translate only the iframe's known operations. */
 export async function batonFetch(path: string, init?: RequestInit): Promise<Response> {
   if (!embedded) return fetch(path, init);
   const method = init?.method ?? "GET";

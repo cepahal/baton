@@ -18,53 +18,30 @@ import { newMachineId } from "./machine-id.js";
 import type { EventSink, PublishOptions } from "./sink.js";
 
 export type RemoteSinkOptions = {
-  /** Team server base URL, `ws://host:port` or `wss://…` (`http(s)://` also works). */
   server: string;
-  /** Team token, sent as a bearer token. */
   token: string;
-  /** Display name teammates see for this daemon's sessions. */
   name: string;
   queue: DiskQueue;
   logger: Logger;
-  /** Most events per batch. Default 500. */
   batchEvents?: number;
-  /** Rough byte budget per batch. Default 1 MB. */
   batchBytes?: number;
-  /** Reconnect backoff bounds. Defaults 250 ms and 10 s. */
   minRetryMs?: number;
   maxRetryMs?: number;
-  /** Ping interval; a connection silent for two of these is dropped. Default 10 s. */
   pingMs?: number;
-  /** A batch not acked within this is assumed lost and the connection is dropped. Default 30 s. */
   ackTimeoutMs?: number;
-  /** Handoff messages from the server, for this machine's inbox. */
   onHandoff?: (
     message: HandoffOfferMessage | HandoffWriteMessage | HandoffCodeRequestMessage,
   ) => void;
-  /** The server accepted the connection (hello with a matching protocol). */
   onConnected?: () => void;
-  /** This machine's id (see `loadMachineId`). Default: a new one per sink. */
   machine?: string;
-  /**
-   * How long the server may keep answering `name_taken` before the sink gives
-   * up. The holder is often this machine's own dead connection, which the
-   * server drops within two of its pings. Default 60 s.
-   */
   nameTakenGraceMs?: number;
-  /**
-   * The server refused this daemon for good (wrong version, or the name stayed
-   * taken past `nameTakenGraceMs`).
-   * The sink has stopped reconnecting; the message says what to do.
-   */
   onRefused?: (message: string) => void;
 };
 
-/** Answers to the server's handoff requests, sent up the same connection. */
 export type HandoffControl = HandoffWrittenMessage | HandoffCodeMessage;
 
 type InFlight = { batch: number; count: number; timer: NodeJS.Timeout };
 
-/** The `/ingest` WebSocket URL for a server base URL, daemon name and machine id. */
 export function ingestUrl(server: string, name: string, machine: string = newMachineId()): string {
   const url = new URL(server);
   if (url.protocol === "http:") url.protocol = "ws:";
@@ -79,15 +56,6 @@ export function ingestUrl(server: string, name: string, machine: string = newMac
   return url.toString();
 }
 
-/**
- * Sends events to a team server instead of a local hub.
- *
- * `publish` resolves once events are in the on-disk queue; a background loop
- * keeps one batch in flight, removing it from the queue when the server acks
- * it. A dropped connection is retried with backoff and the unacked batch is
- * sent again, so delivery is at-least-once in publish order; the server makes
- * it exactly-once by skipping event ids it already holds.
- */
 export class RemoteSink implements EventSink {
   readonly #url: string;
   readonly #log: Logger;
@@ -95,7 +63,6 @@ export class RemoteSink implements EventSink {
   #open = false;
   #inFlight: InFlight | undefined;
   #nextBatch = 0;
-  /** Latest git identity per project directory, sent with batches that mention it. */
   readonly #repos = new Map<string, RepoInfo>();
   #retryMs: number;
   #retryTimer: NodeJS.Timeout | undefined;
@@ -103,15 +70,11 @@ export class RemoteSink implements EventSink {
   #alive = false;
   #closed = false;
   #connectedOnce = false;
-  /** The server's `ingest_hello` on this connection, if it sent one. */
   #server: { app: string; protocol: number } | undefined;
   #warnedNoHello = false;
-  /** Refused for good: stop reconnecting. */
   #refused: string | undefined;
-  /** When the server first said `name_taken` since the last good connection. */
   #nameTakenSince: number | undefined;
   #drainWaiters: (() => void)[] = [];
-  /** Handoff answers waiting for a connection; the server resends offers on connect anyway. */
   #control: HandoffControl[] = [];
 
   constructor(readonly options: RemoteSinkOptions) {
@@ -124,22 +87,18 @@ export class RemoteSink implements EventSink {
     return this.options.minRetryMs ?? 250;
   }
 
-  /** What the server said it runs, once connected. */
   get serverVersion(): { app: string; protocol: number } | undefined {
     return this.#server;
   }
 
-  /** Why the server refused this daemon for good, if it did. */
   get refused(): string | undefined {
     return this.#refused;
   }
 
-  /** Whether the connection to the server is currently open. */
   get connected(): boolean {
     return this.#open;
   }
 
-  /** Events not yet acknowledged by the server. */
   get pending(): number {
     return this.options.queue.size;
   }
@@ -151,7 +110,6 @@ export class RemoteSink implements EventSink {
     this.#pump();
   }
 
-  /** Sends a handoff answer now, or once connected. */
   sendControl(message: HandoffControl): void {
     this.#control.push(message);
     this.#flushControl();
@@ -163,18 +121,15 @@ export class RemoteSink implements EventSink {
     for (const message of this.#control.splice(0)) socket.send(JSON.stringify(message));
   }
 
-  /** Starts connecting; returns immediately (events queue until the server is reachable). */
   start(): void {
     this.#connect();
   }
 
-  /** Resolves once every queued event has been acknowledged. */
   drained(): Promise<void> {
     if (this.options.queue.size === 0) return Promise.resolve();
     return new Promise((resolve) => this.#drainWaiters.push(resolve));
   }
 
-  /** Disconnects. Unsent events stay in the queue for the next run. */
   async close(): Promise<void> {
     this.#closed = true;
     clearTimeout(this.#retryTimer);
@@ -306,7 +261,7 @@ export class RemoteSink implements EventSink {
       return;
     }
     const inFlight = this.#inFlight;
-    if (!inFlight || msg.data.batch !== inFlight.batch) return; // stale ack from a resend
+    if (!inFlight || msg.data.batch !== inFlight.batch) return;
     clearTimeout(inFlight.timer);
     this.#retryMs = this.#minRetry;
     this.options.queue.ack(inFlight.count).then(
@@ -323,7 +278,6 @@ export class RemoteSink implements EventSink {
     );
   }
 
-  /** Sends the next batch if connected and nothing is in flight. */
   #pump(): void {
     const socket = this.#socket;
     if (!this.#open || !socket || this.#inFlight || this.#closed) return;
@@ -355,11 +309,6 @@ export class RemoteSink implements EventSink {
     socket.send(JSON.stringify(msg));
   }
 
-  /**
-   * The name is held by another connection. Keep retrying (the server closes
-   * this socket, so the usual backoff applies) until the grace runs out, since
-   * the holder may be our own connection that died without closing.
-   */
   #nameTaken(message: string): void {
     const now = Date.now();
     this.#nameTakenSince ??= now;
@@ -370,7 +319,6 @@ export class RemoteSink implements EventSink {
     this.#log.warn({ message }, "team server says this name is in use; retrying");
   }
 
-  /** Stops for good: logs why, tells the owner, and closes the socket without retrying. */
   #refuse(message: string): void {
     if (this.#refused !== undefined) return;
     this.#refused = message;

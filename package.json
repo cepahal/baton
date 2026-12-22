@@ -10,7 +10,7 @@
     "build": "pnpm -r build && pnpm build:mcp-app",
     "build:mcp-app": "pnpm --filter @baton/web build:mcp-app",
     "test": "vitest run",
-    "lint": "biome check .",
+    "lint": "biome check . && node scripts/comments.mjs",
     "format": "biome check --write .",
     "typecheck": "pnpm -r typecheck",
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",

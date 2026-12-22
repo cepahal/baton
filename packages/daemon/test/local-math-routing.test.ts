@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-/** Exact coefficient map for a sum of exponentials c·e^(λx). */
 type ExponentialPolynomial = Map<number, bigint>;
 
 function add(left: ExponentialPolynomial, right: ExponentialPolynomial): ExponentialPolynomial {
@@ -30,11 +29,9 @@ describe("deterministic local-model math probes", () => {
     const leftHandSide = add(differentiate(proposed), scale(proposed, 2n));
     const rightHandSide: ExponentialPolynomial = new Map([[-1, 1n]]);
 
-    // Comparing exact exponential coefficients proves the identity for all x.
     expect([...leftHandSide].sort(([a], [b]) => a - b)).toEqual(
       [...rightHandSide].sort(([a], [b]) => a - b),
     );
-    // The initial condition is also exact: y(0)=1-1=0.
     expect([...proposed.values()].reduce((sum, coefficient) => sum + coefficient, 0n)).toBe(0n);
   });
 

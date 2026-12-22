@@ -3,11 +3,6 @@ import { httpBase } from "./remote-blobs.js";
 
 export type PairLink = { url: string; expiresAt: string };
 
-/**
- * Asks the team server for a one-time pairing link for this daemon's machine.
- * The code rides in the URL's fragment, which browsers never send to a server,
- * so it stays out of access logs. Never log the returned URL.
- */
 export async function requestPairLink(
   options: { server: string; token: string; name: string; machine: string },
   fetchImpl: typeof fetch = fetch,

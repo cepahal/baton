@@ -5,16 +5,12 @@ import { setHandoffDrag } from "../../lib/drag.js";
 import { buildFeedRows, type FeedRow } from "../../lib/feed-rows.js";
 import { EventCard } from "../events/EventCard.js";
 import { SidechainGroup } from "../events/SidechainGroup.js";
+import { WorkGroup } from "./WorkGroup.js";
 
-/** How close to the bottom (px) still counts as "following" the feed. */
 const FOLLOW_THRESHOLD = 48;
 
 type Props = { events: readonly BatonEvent[] };
 
-/**
- * A virtualized, scrolling list of events. Follows new events while the user
- * is at the bottom; scrolling up pauses that and offers "jump to latest".
- */
 export function Feed({ events }: Props) {
   const rows = useMemo(() => buildFeedRows(events), [events]);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -44,7 +40,6 @@ export function Feed({ events }: Props) {
     if (el) el.scrollTop = el.scrollHeight;
   }, []);
 
-  // New rows: stick to the bottom while following, otherwise count them.
   useLayoutEffect(() => {
     const added = rows.length - lastCount.current;
     lastCount.current = rows.length;
@@ -55,7 +50,6 @@ export function Feed({ events }: Props) {
     }
   }, [rows.length, virtualizer]);
 
-  // Rows measured taller than estimated push the end down; keep up with it.
   const totalSize = virtualizer.getTotalSize();
   useEffect(() => {
     if (followingRef.current && totalSize > 0) scrollToEnd();
@@ -106,8 +100,8 @@ export function Feed({ events }: Props) {
 }
 
 function Row({ row }: { row: FeedRow }) {
+  if (row.type === "work") return <WorkGroup events={row.events} endedAt={row.endedAt} />;
   return row.type === "event" ? (
-    // The text stays selectable; only the grip drags the event onto a session card.
     <div className="feed-drag">
       <EventCard event={row.event} />
       <span
@@ -134,7 +128,7 @@ function Row({ row }: { row: FeedRow }) {
 }
 
 function estimate(row: FeedRow | undefined): number {
-  if (!row || row.type === "sidechain") return 44;
+  if (!row || row.type !== "event") return 44;
   switch (row.event.kind) {
     case "tool_call":
     case "tool_result":

@@ -7,7 +7,6 @@ import type {
 import type { Logger } from "pino";
 import { buildReport, ISSUES_URL } from "./report.js";
 
-/** The report page is static HTML with inline script and style, and nothing else. */
 export const PAGE_CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -52,10 +51,6 @@ document.getElementById("copy").addEventListener("click", async (e) => {
 </main></body></html>`;
 }
 
-/**
- * `GET /report` on a daemon's own localhost server: the "Report issue" page.
- * Never on a team server; the logs stay on the machine that wrote them.
- */
 export function registerReportRoute(
   app: BatonApp,
   input: { logFile: string; secrets: readonly string[]; facts?: Record<string, string> },

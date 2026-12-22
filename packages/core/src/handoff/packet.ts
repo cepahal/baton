@@ -10,9 +10,7 @@ import type { HandoffKind, HandoffParty, HandoffSummary } from "./schema.js";
 
 export const HANDOFF_GOAL_MAX = 600;
 export const HANDOFF_STATE_MAX = 1000;
-/** A snippet keeps at most this many bytes of its event. */
 export const HANDOFF_SNIPPET_MAX_BYTES = 16 * 1024;
-/** The summarizer sees at most this many bytes of compacted events. */
 export const SUMMARIZER_INPUT_MAX_BYTES = 150 * 1024;
 const LIST_MAX = 5;
 
@@ -24,7 +22,6 @@ const AGENT_NAMES = {
   local: "Local model",
 } as const;
 
-/** What the summarizer must answer: the template minus `filesTouched`. */
 export const SummarizerReply = z.object({
   goal: z.string(),
   currentState: z.string(),
@@ -35,7 +32,6 @@ export const SummarizerReply = z.object({
 });
 export type SummarizerReply = z.infer<typeof SummarizerReply>;
 
-/** Fills the template from the session itself, for when no summarizer runs. */
 export function heuristicSummary(
   events: readonly BatonEvent[],
   filesTouched: TouchedFile[],
@@ -62,10 +58,6 @@ export function heuristicSummary(
   };
 }
 
-/**
- * The summarizer's input: the compact view as JSONL, oldest first, keeping the
- * newest events that fit in `SUMMARIZER_INPUT_MAX_BYTES`.
- */
 export function summarizerInput(events: readonly BatonEvent[]): string {
   const lines = compactForLLM(events).map((e) =>
     JSON.stringify({ ts: e.ts, kind: e.kind, text: e.text }),
@@ -82,7 +74,6 @@ export function summarizerInput(events: readonly BatonEvent[]): string {
   return kept.reverse().join("\n");
 }
 
-/** The model's answer with the computed file list put back. */
 export function withFiles(reply: SummarizerReply, filesTouched: TouchedFile[]): HandoffSummary {
   return { ...reply, filesTouched };
 }
@@ -91,11 +82,9 @@ export type HandoffHeader = {
   sender: string;
   from: HandoffParty;
   to: HandoffParty;
-  /** ISO time the draft was made. */
   at: string;
 };
 
-/** Renders a full handoff's markdown. Pure; the sender edits the result. */
 export function renderHandoff(header: HandoffHeader, summary: HandoffSummary): string {
   const out = [...headerLines("Handoff", header)];
   section(out, "Goal", summary.goal);
@@ -112,7 +101,6 @@ export function renderHandoff(header: HandoffHeader, summary: HandoffSummary): s
   return `${out.join("\n").trimEnd()}\n`;
 }
 
-/** Renders a snippet: one event's full text under a header saying where it came from. */
 export function renderSnippet(header: HandoffHeader, event: BatonEvent): string {
   const full = typeof event.meta?.full === "string" ? event.meta.full : event.text;
   const out = [...headerLines("Snippet", header)];
@@ -126,11 +114,6 @@ export type DraftResult =
   | { ok: true; kind: HandoffKind; markdown: string; summary?: HandoffSummary }
   | { ok: false; error: string };
 
-/**
- * The heuristic draft of a handoff: a filled template for `full`, the named
- * event for `snippet`, the whole conversation for `chat`. The daemon swaps in
- * the summarizer's answer for `full` when it has one.
- */
 export function buildHandoffDraft(
   events: readonly BatonEvent[],
   header: HandoffHeader,
@@ -192,40 +175,22 @@ function rangesText(ranges: readonly (readonly [number, number])[]): string {
 
 const short = (id: string) => id.slice(0, 8);
 
-/** Where an accepted handoff is written, relative to the checkout. */
 export function handoffFilePath(id: string): string {
   return `.baton/handoffs/${id}.md`;
 }
 
-/** Where the sender's patch is written, next to the markdown. */
 export function handoffPatchPath(id: string): string {
   return `.baton/handoffs/${id}/changes.patch`;
 }
 
-/**
- * The prompt the receiver starts their agent with. Only fixed text and paths,
- * so it is safe to paste into a shell command.
- */
 export function handoffPrompt(id: string, withPatch = false): string {
   const read = `Read ${handoffFilePath(id)} and continue the work it describes.`;
   if (!withPatch) return read;
   return `${read} The sender's changes are in ${handoffPatchPath(id)}; adapt them to this codebase.`;
 }
 
-/** `C:\…`, `C:/…` or `\\server\share\…`: a folder on a Windows machine. */
 const isWindowsPath = (folder: string): boolean => /^(?:[A-Za-z]:[\\/]|\\\\)/.test(folder);
 
-/**
- * A folder for a shell command line: quoted when it holds anything but plain
- * characters, for the shell the receiving machine uses.
- *
- * - POSIX folders are double-quoted with `\`, `"`, `$` and `` ` `` escaped, so
- *   `sh` reads back exactly the folder.
- * - Windows folders go to cmd or PowerShell, where `\` is a path separator, not
- *   an escape, so nothing is escaped (`"` can't occur in a Windows name). A
- *   trailing `\` is dropped: `cd` doesn't need it, and before the closing
- *   quote it would read as an escaped quote in a POSIX-style shell.
- */
 export function shellFolder(folder: string): string {
   if (/^[\w@%+=:,./\\-]+$/.test(folder)) return folder;
   if (isWindowsPath(folder)) {
@@ -234,7 +199,6 @@ export function shellFolder(folder: string): string {
   return `"${folder.replace(/(["$`\\])/g, "\\$1")}"`;
 }
 
-/** `cd <folder> && claude "<prompt>"`: what the receiver runs to pick the work up. */
 export function handoffCommand(agent: string, folder: string, prompt: string): string {
   const command = agent === "codex" ? "codex" : agent === "cursor" ? "agent" : "claude";
   return `cd ${shellFolder(folder)} && ${command} "${prompt}"`;

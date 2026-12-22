@@ -21,11 +21,6 @@ import type { Hub } from "./hub.js";
 import type { NoteStore } from "./note-store.js";
 import type { Summarizer } from "./summarizer.js";
 
-/**
- * Who is asking, for the routes that act on a machine. `local`: `baton start`,
- * whose only browser is this machine's. Otherwise the browser's pairing (see
- * docs/handoff.md), or null when it isn't paired.
- */
 export type Asker =
   | { local: true }
   | { local: false; pairing: Pairing | null; hostLocal?: boolean };
@@ -36,11 +31,8 @@ export type HandoffServiceOptions = {
   route: HandoffRoute;
   logger: Logger;
   summarize?: Summarizer | undefined;
-  /** The canvas's sticky notes, for `note` handoffs. Default: the hub's. */
   notes?: NoteStore;
-  /** Where attached patches are kept. Without it, code can't be attached. */
   blobs?: BlobStore;
-  /** Default SUMMARIZE_TIMEOUT_MS. */
   summarizeTimeoutMs?: number;
   now?: () => Date;
   newId?: () => string;
@@ -50,7 +42,6 @@ export type ServiceResult<T> =
   | { ok: true; value: T }
   | { ok: false; status: number; error: string; needFolder?: boolean };
 
-/** Ids: "h" + 10 base-36 characters. */
 export function newHandoffId(): string {
   const alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
   let id = "h";
@@ -58,10 +49,8 @@ export function newHandoffId(): string {
   return id;
 }
 
-/** How long a draft waits on the summarizer before using the heuristic draft. */
 export const SUMMARIZE_TIMEOUT_MS = 45_000;
 
-/** `promise`, or undefined once `ms` pass. */
 function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>((resolve) => {
@@ -70,17 +59,9 @@ function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T | undefined
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
-/**
- * Drafts, stores and routes handoffs where the hub runs (local daemon or team
- * server). It never acts on a checkout itself. The only things it asks of a
- * daemon are writing an accepted handoff's files (asked from a browser paired
- * to the receiving machine) and bundling a shared session's changes (asked
- * from a browser paired to the sending machine).
- */
 export class HandoffService {
   readonly #now: () => Date;
   readonly #newId: () => string;
-  /** Handoffs whose accept is waiting on the receiving daemon. */
   readonly #accepting = new Set<string>();
 
   constructor(readonly options: HandoffServiceOptions) {
@@ -96,7 +77,6 @@ export class HandoffService {
     return this.options.store.get(id)?.handoff;
   }
 
-  /** The editable preview for a drag. */
   async draft(
     req: HandoffDraftRequest,
     asker: Asker = { local: true },
@@ -146,8 +126,6 @@ export class HandoffService {
         },
       };
     }
-    // Any failure or slowness (no Ollama, model error, bad reply) falls back to
-    // the heuristic draft: the handoff never waits on the model for long.
     const reply = await withDeadline(
       summarize(summarizerInput(events)),
       this.options.summarizeTimeoutMs ?? SUMMARIZE_TIMEOUT_MS,
@@ -177,7 +155,6 @@ export class HandoffService {
     };
   }
 
-  /** Stores a handoff and sends it on its way. */
   async create(
     body: HandoffCreate,
     asker: Asker = { local: true },
@@ -230,7 +207,6 @@ export class HandoffService {
     return { ok: true, value: handoff };
   }
 
-  /** Asks the sending daemon for the session's changes and keeps the patch as a blob. */
   async #bundle(daemon: string | undefined, sessionId: string): Promise<HandoffCode> {
     const reply = await this.options.route.code(daemon, sessionId);
     if (!reply) {
@@ -246,7 +222,6 @@ export class HandoffService {
     return { ...reply.code, state: "attached", sha256, bytes: reply.patch.length };
   }
 
-  /** A handoff for its page, and whether this browser may answer it. */
   view(id: string, asker: Asker): HandoffView | undefined {
     const record = this.options.store.get(id);
     if (!record) return undefined;
@@ -258,11 +233,6 @@ export class HandoffService {
     };
   }
 
-  /**
-   * Accept, from a browser paired to the receiving machine: its daemon writes
-   * the handoff into `folder` (or the receiving session's folder) and says
-   * where. Nothing else happens on that machine.
-   */
   async accept(
     id: string,
     folder: string | undefined,
@@ -322,7 +292,6 @@ export class HandoffService {
     }
   }
 
-  /** Decline, from a browser paired to the receiving machine, with an optional note for the sender. */
   decline(id: string, note: string | undefined, asker: Asker): ServiceResult<Handoff> {
     const record = this.options.store.get(id);
     if (!record) return { ok: false, status: 404, error: "unknown handoff" };
@@ -348,7 +317,6 @@ export class HandoffService {
     return { ok: true, value: record.handoff };
   }
 
-  /** A daemon (re)connected: resend what it hasn't answered yet. */
   daemonConnected(daemon: string | undefined): void {
     for (const record of this.options.store.list().reverse()) {
       if (record.handoff.status !== "pending") continue;
@@ -356,18 +324,12 @@ export class HandoffService {
     }
   }
 
-  /** Saves an answered handoff, tells viewers, and lets the receiving daemon forget it. */
   #settle(record: HandoffRecord): void {
     this.options.store.put(record);
     this.#announce(record.handoff);
     this.#offer(record);
   }
 
-  /**
-   * Whether this browser answers for the receiving machine: on `baton start`
-   * always; on a team server only when paired to the receiving daemon's name
-   * and machine.
-   */
   #mayAnswer(record: HandoffRecord, asker: Asker): { ok: true } | { ok: false; why: string } {
     if (asker.local) return { ok: true };
     const to = record.toDaemon;
@@ -378,7 +340,6 @@ export class HandoffService {
     return this.#pairedWith(asker.pairing, to, record.toMachine, "receiving");
   }
 
-  /** Whether this browser speaks for the machine running `sessionId`. */
   #canAttach(sessionId: string, asker: Asker): boolean {
     if (!this.options.blobs) return false;
     if (asker.local) return true;
@@ -427,7 +388,6 @@ export class HandoffService {
     this.options.hub.broadcast({ type: "handoff", handoff });
   }
 
-  /** Files handoffs still need: pending handoffs' note files, and every patch (kept for its page). */
   attachmentsInUse(): Set<string> {
     const out = new Set<string>();
     for (const { handoff } of this.options.store.list()) {
@@ -438,7 +398,6 @@ export class HandoffService {
     return out;
   }
 
-  /** A `note` handoff's note (undefined for other kinds). */
   #note(req: { kind: HandoffDraftRequest["kind"]; noteId?: string | undefined }) {
     if (req.kind !== "note") return undefined;
     const note = req.noteId === undefined ? undefined : this.#notes().get(req.noteId);
@@ -450,7 +409,6 @@ export class HandoffService {
     return this.options.notes ?? this.options.hub.notes;
   }
 
-  /** A note comes from the canvas, not a session: its "from" is the receiver. */
   #parties(
     fromId: string,
     toId: string,

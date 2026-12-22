@@ -47,7 +47,6 @@ export type McpTeam = {
 function hubState(hub: Hub, options: ServerOptions, cursor: z.infer<typeof Cursor>) {
   const after = cursor.epoch === hub.epoch && cursor.after <= hub.seq ? cursor.after : 0;
   const page = hub.entries(after, 128);
-  // A few individual events can be large. Always advance by at least one event.
   let bytes = 0;
   const events = page.events.filter((entry, index) => {
     bytes += Buffer.byteLength(JSON.stringify(entry));
@@ -75,7 +74,6 @@ function hubState(hub: Hub, options: ServerOptions, cursor: z.infer<typeof Curso
   };
 }
 
-/** Local routes the embedded panel may reach: Files map, shared compute, vault, claims. */
 const LOCAL_ROUTE = /^\/local\/(?:graph|remote|vault|santaro\/claims)(?:[/?]|$)/;
 const LocalRequest = z.object({
   method: z.enum(["GET", "POST", "PUT", "DELETE"]).default("GET"),
@@ -299,8 +297,6 @@ export function localHistory(catalog: LocalSessions, id: string) {
   if (!id.startsWith("santaro:") && !id.startsWith("santaro-orchestrator:")) {
     return { history: [], output: events.slice(-400) };
   }
-  // Status rows for the header; every event (prompt, replies, tools, status) for the feed,
-  // the same shape Team Sessions renders.
   const history = events.filter(
     (event) => event.meta?.santaroKind === "task" || event.meta?.santaroKind === "attempt",
   );

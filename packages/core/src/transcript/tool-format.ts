@@ -2,15 +2,12 @@ import type { JsonValue } from "../event.js";
 import type { ToolResultContent } from "./records.js";
 import { cutChars } from "./truncate.js";
 
-/** Max length of a one-line `text` for tool_call / tool_result events. */
 export const ONE_LINE_MAX = 120;
 
-/** Collapses whitespace and cuts to `max` characters, ending in `…` if cut. */
 export function oneLine(s: string, max = ONE_LINE_MAX): string {
   return cutChars(s.replace(/\s+/g, " ").trim(), max);
 }
 
-/** The tool call a result answers, as the parser remembers it. */
 export type ToolCallInfo = { name: string; input: Record<string, JsonValue> };
 
 const str = (v: JsonValue | undefined): string | undefined =>
@@ -21,13 +18,11 @@ const plural = (n: number, unit: string): string => `${n} ${unit}${n === 1 ? "" 
 const nonEmptyLines = (text: string): string[] =>
   text.split(/\r?\n/).filter((l) => l.trim() !== "");
 
-/** `path` relative to `cwd` (with `/` separators) when it is inside it, else as is. */
 export function displayPath(path: string, cwd?: string): string {
   if (!cwd) return path;
   const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
   const p = norm(path);
   const c = norm(cwd);
-  // Drive-letter paths are case-insensitive on Windows.
   const fold = /^[a-z]:\//i.test(c) ? (s: string) => s.toLowerCase() : (s: string) => s;
   return fold(p).startsWith(`${fold(c)}/`) ? p.slice(c.length + 1) : path;
 }
@@ -68,7 +63,6 @@ function shortArgs(name: string, input: Record<string, JsonValue>, cwd?: string)
   }
 }
 
-/** `<tool name> <short args>` on one line. */
 export function summarizeToolCall(
   name: string,
   input: Record<string, JsonValue>,
@@ -77,16 +71,11 @@ export function summarizeToolCall(
   return oneLine(`${name} ${shortArgs(name, input, cwd)}`);
 }
 
-/** True if the text already fits on one line of at most {@link ONE_LINE_MAX} characters. */
 export function isOneLiner(text: string): boolean {
   const t = text.trim();
   return !t.includes("\n") && [...t].length <= ONE_LINE_MAX;
 }
 
-/**
- * One-line recap of multi-line text: the first non-empty line, plus
- * ` (+N lines)` if more non-empty lines follow. Empty string if there is no text.
- */
 export function summarizeText(text: string): string {
   const lines = nonEmptyLines(text);
   const [first] = lines;
@@ -96,30 +85,22 @@ export function summarizeText(text: string): string {
 }
 
 export type ToolResultSummary = {
-  /** One line; see `tool_result` in docs/spec.md for the format per tool. */
   summary: string;
-  /** Every text part of the result, joined with newlines. */
   full: string;
   lines: number;
-  /** Non-text blocks (images, documents) in the result. */
   nonText: number;
 };
 
 export type ToolResultContext = {
-  /** The call this result answers, if the parser saw it. */
   call?: ToolCallInfo | undefined;
   isError?: boolean | undefined;
-  /** Session cwd, used to shorten paths. */
   cwd?: string | undefined;
 };
 
-/** First line of a failed shell result. Newer Claude Code versions prefix `Error: `. */
 const EXIT_CODE_RE = /^(?:Error: )?Exit code (-?\d+)\s*$/;
 const TOOL_ERROR_TAG_RE = /<\/?tool_use_error>/g;
-/** Read output lines look like `  42\tcode`. */
 const NUMBERED_LINE_RE = /^\s*\d+\t/;
 
-/** `Bash → exit 0, 42 lines`. Lines are non-empty output lines. */
 function shellOutcome(name: string, text: string, isError: boolean): string {
   const lines = nonEmptyLines(text);
   const code = EXIT_CODE_RE.exec(lines[0] ?? "")?.[1];
@@ -170,7 +151,6 @@ function resultLine(text: string, nonText: number, ctx: ToolResultContext): stri
   }
 }
 
-/** One-line summary plus the full text of a tool result. */
 export function summarizeToolResult(
   content: ToolResultContent | undefined,
   ctx: ToolResultContext = {},

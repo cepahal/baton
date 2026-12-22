@@ -3,18 +3,13 @@ import { useCallback, useEffect, useState } from "react";
 import { fetchCanvas, saveCanvas } from "../lib/canvas-api.js";
 
 export type CanvasPositionsState = {
-  /** Every card on the canvas, by `session:<id>`, at its canvas position. */
   positions: CanvasPositions;
-  /** Apply a `canvas` socket message (another viewer, or our own echo). */
   onMessage(message: CanvasMessage): void;
-  /** Store nodes this viewer moved or placed: shown at once, then saved for the team. */
   move(moved: CanvasPositions): void;
-  /** Take nodes off the canvas for everyone. */
   remove(keys: readonly string[]): void;
   error: string | undefined;
 };
 
-/** The team's shared canvas: loaded once, kept live by the socket. */
 export function useCanvasPositions(): CanvasPositionsState {
   const [positions, setPositions] = useState<CanvasPositions>({});
   const [error, setError] = useState<string | undefined>(undefined);
@@ -22,7 +17,6 @@ export function useCanvasPositions(): CanvasPositionsState {
   useEffect(() => {
     const controller = new AbortController();
     fetchCanvas(controller.signal).then(
-      // Socket updates may already have landed; they're newer than this snapshot.
       (loaded) => setPositions((p) => ({ ...loaded, ...p })),
       (err: unknown) => {
         if (!controller.signal.aborted) setError(err instanceof Error ? err.message : String(err));
@@ -63,7 +57,6 @@ export function useCanvasPositions(): CanvasPositionsState {
   return { positions, onMessage, move, remove, error };
 }
 
-/** `positions` after a `canvas` message: moved nodes updated, removed ones gone. */
 export function applyCanvasMessage(
   positions: CanvasPositions,
   message: CanvasMessage,

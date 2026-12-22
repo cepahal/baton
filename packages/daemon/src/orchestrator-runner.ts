@@ -30,7 +30,18 @@ const SANTARO_TOOLS = [
   "integrate_task",
 ];
 
-/** A Windows `.cmd`/`.bat` shim: its arguments pass through cmd.exe, which cannot carry arbitrary text. */
+const READ_ONLY_TOOLS = ["Read", "Glob", "Grep"];
+
+const INHERITED_DELEGATION_STATE = [
+  "SANTARO_CHAIN",
+  "SANTARO_RECEIPT",
+  "SANTARO_DEPTH",
+  "SANTARO_WORKER_TASK",
+  "SANTARO_PARENT_BACKEND",
+  "SANTARO_RELAY_CHILD",
+  "SANTARO_ORCHESTRATOR_ID",
+];
+
 export function isCmdShim(command: string, platform: NodeJS.Platform = process.platform): boolean {
   return platform === "win32" && [".cmd", ".bat"].includes(extname(command).toLowerCase());
 }
@@ -47,20 +58,16 @@ export function buildLaunchPlan(options: {
   extraAllowedTools?: string[];
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
-  /** Put first in the instructions, so the model sees a stale build before anything else. */
   versionWarning?: string;
 }): LaunchPlan {
   const { run, choice, router, message, command, files } = options;
   const instructions = options.versionWarning
     ? `${options.versionWarning}\n\n${options.instructions}`
     : options.instructions;
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    ...options.env,
-    MCP_TOOL_TIMEOUT: "660000",
-  };
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of INHERITED_DELEGATION_STATE) delete env[key];
+  Object.assign(env, options.env, { MCP_TOOL_TIMEOUT: "660000" });
   const prompt = `${instructions}\n\nUser request:\n${message}`;
-  // Prompts are arbitrary multi-line text; a cmd.exe shim can't take them as arguments.
   const shim = isCmdShim(command, options.platform);
   const direct = run.orchestratorOnly;
   if (!direct && !router) throw new Error("Santaro is required for delegation.");
@@ -78,7 +85,11 @@ export function buildLaunchPlan(options: {
     const args = [
       "-p",
       "--output-format",
-      "json",
+      "stream-json",
+      "--verbose",
+      "--include-partial-messages",
+      "--settings",
+      JSON.stringify({ showThinkingSummaries: true }),
       "--model",
       choice.model ?? "sonnet",
       "--effort",
@@ -88,15 +99,18 @@ export function buildLaunchPlan(options: {
       "--strict-mcp-config",
       "--mcp-config",
       JSON.stringify(mcp),
-      "--tools",
-      "",
-      "--allowedTools",
-      [
-        ...(direct ? [] : SANTARO_TOOLS).map((name) => `mcp__santaro__${name}`),
-        ...extraAllowedTools,
-      ].join(","),
-      ...(shim ? [] : ["--append-system-prompt", instructions]),
+      ...(direct
+        ? ["--permission-mode", "acceptEdits", "--disallowedTools", "Agent,Task"]
+        : ["--tools", READ_ONLY_TOOLS.join(",")]),
     ];
+    const allowed = [
+      ...(direct
+        ? []
+        : [...SANTARO_TOOLS.map((name) => `mcp__santaro__${name}`), ...READ_ONLY_TOOLS]),
+      ...extraAllowedTools,
+    ];
+    if (allowed.length) args.push("--allowedTools", allowed.join(","));
+    if (!shim) args.push("--append-system-prompt", instructions);
     return { command, args, env, input: shim ? prompt : message, files: [] };
   }
 
@@ -114,14 +128,16 @@ export function buildLaunchPlan(options: {
       "exec",
       "--json",
       "--sandbox",
-      // The Windows Codex sandbox blocks child processes started by pnpm/Vite/Vitest.
-      // The desktop project runner needs those processes for build verification.
       (options.platform ?? process.platform) === "win32" ? "danger-full-access" : "workspace-write",
       "--config",
       'approval_policy="never"',
       "--skip-git-repo-check",
       "--config",
+      'model_reasoning_summary="detailed"',
+      "--config",
       "features.unified_exec=false",
+      "--config",
+      "features.multi_agent=false",
       "--cd",
       run.cwd,
       "--output-last-message",
@@ -132,7 +148,9 @@ export function buildLaunchPlan(options: {
       args.push("--config", `model_reasoning_effort=${tomlString(run.effort)}`);
     }
     args.push(
-      ...(direct ? ["--config", "mcp_servers.santaro.enabled=false"] : []),
+      ...(direct
+        ? ["--config", 'mcp_servers.santaro={command="santaro-disabled",enabled=false}']
+        : []),
       ...Object.entries({ ...routing, ...extraServers }).flatMap(([name, server]) => [
         "--config",
         `mcp_servers.${name}.command=${tomlString(server.command)}`,
@@ -142,6 +160,8 @@ export function buildLaunchPlan(options: {
         `mcp_servers.${name}.env=${tomlInlineTable(server.env)}`,
         "--config",
         `mcp_servers.${name}.enabled=true`,
+        "--config",
+        `mcp_servers.${name}.default_tools_approval_mode="approve"`,
         ...(name === "santaro"
           ? ["--config", `mcp_servers.${name}.enabled_tools=${tomlArray(SANTARO_TOOLS)}`]
           : []),
@@ -250,25 +270,20 @@ export function buildLaunchPlan(options: {
   return { command, args, env, input: "", files: [] };
 }
 
-/** Reads the final user-facing answer from each supported CLI's output format. */
 export function finalReply(
   backend: AgentChoiceData["backend"],
   stdout: string,
   resultFile?: string,
 ) {
   if (backend === "claude-code") {
-    try {
-      const parsed = JSON.parse(stdout) as { result?: unknown; is_error?: unknown };
-      return parsed.is_error === true
-        ? {
-            reply: "",
-            error:
-              typeof parsed.result === "string" ? parsed.result : "The agent returned an error.",
-          }
-        : { reply: typeof parsed.result === "string" ? parsed.result : stdout.trim() };
-    } catch {
-      return { reply: stdout.trim() };
-    }
+    const parsed = claudeResult(stdout);
+    if (!parsed) return { reply: stdout.trim() };
+    return parsed.is_error === true
+      ? {
+          reply: "",
+          error: typeof parsed.result === "string" ? parsed.result : "The agent returned an error.",
+        }
+      : { reply: typeof parsed.result === "string" ? parsed.result : stdout.trim() };
   }
   if (backend === "codex") {
     if (resultFile?.trim()) return { reply: resultFile.trim() };
@@ -284,9 +299,7 @@ export function finalReply(
         ) {
           reply = item.text;
         }
-      } catch {
-        // Keep a readable fallback for non-JSON Codex output.
-      }
+      } catch {}
     }
     return { reply: reply.trim() || stdout.trim() };
   }
@@ -310,11 +323,20 @@ export function finalReply(
         reply += text;
       }
     } catch {
-      // Keep a readable fallback for CLI versions that print plain text.
       if (!reply && !line.startsWith("{")) reply = line;
     }
   }
   return { reply: reply.trim() || stdout.trim() };
+}
+
+function claudeResult(stdout: string) {
+  for (const line of stdout.trim().split(/\r?\n/).reverse()) {
+    try {
+      const event = asObject(JSON.parse(line) as unknown);
+      if (event && ("result" in event || event.is_error === true)) return event;
+    } catch {}
+  }
+  return undefined;
 }
 
 export function externalSessionId(backend: AgentChoiceData["backend"], stdout: string) {
@@ -330,9 +352,7 @@ export function externalSessionId(backend: AgentChoiceData["backend"], stdout: s
         const id = properties.sessionID ?? properties.sessionId ?? properties.session_id;
         if (typeof id === "string") return id;
       }
-    } catch {
-      // Most output lines are not session metadata.
-    }
+    } catch {}
   }
   return undefined;
 }

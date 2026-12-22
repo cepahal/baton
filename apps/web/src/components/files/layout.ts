@@ -7,12 +7,9 @@ export type Placed = {
   node: GraphNode;
   x: number;
   y: number;
-  /** Drawn radius. */
   r: number;
-  /** Top-level folder index: picks the cluster's colour. */
   group: number;
   depth: number;
-  /** For a file: how many code links touch it. */
   degree: number;
 };
 
@@ -30,7 +27,6 @@ export type Hull = {
 export type Layout = {
   placed: Map<string, Placed>;
   hulls: Hull[];
-  /** Symbols per file, already placed on an orbit around it. */
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
 };
 
@@ -38,11 +34,6 @@ type Item = { id: string; r: number; x: number; y: number; children?: Item[] };
 
 const GAP = 9;
 
-/**
- * Lays the project out the way the reference map does: each folder is a cluster of its files
- * and sub-folder clusters, packed tight around its centre; files grow with their code links;
- * symbols orbit their file; every folder gets a convex hull.
- */
 export function layoutGraph(graph: ProjectGraph): Layout {
   const children = new Map<string, GraphNode[]>();
   for (const n of graph.nodes) {
@@ -62,7 +53,6 @@ export function layoutGraph(graph: ProjectGraph): Layout {
   };
   const orbit = (n: GraphNode) => ((children.get(n.id) ?? []).length ? 9 : 0);
 
-  // Bottom-up: pack each folder's contents into local coordinates.
   const pack = (folder: GraphNode): Item => {
     const items: Item[] = [];
     for (const child of children.get(folder.id) ?? []) {
@@ -73,7 +63,6 @@ export function layoutGraph(graph: ProjectGraph): Layout {
     }
     items.sort((a, b) => b.r - a.r);
     placeItems(items);
-    // Centre the cluster on its bounding box, so its enclosing circle stays tight.
     if (items.length > 1) {
       let x0 = Infinity;
       let y0 = Infinity;
@@ -103,7 +92,6 @@ export function layoutGraph(graph: ProjectGraph): Layout {
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
   const root = pack(rootNode);
 
-  // Top-down: absolute positions, colour groups, hull points.
   const leafPoints = new Map<string, [number, number][]>();
   const place = (
     item: Item,
@@ -166,7 +154,6 @@ export function layoutGraph(graph: ProjectGraph): Layout {
         cy: y,
       });
     }
-    // Pad the hull a little for the parent, so nested hulls never touch.
     return hull.map(([px, py]) => {
       const dx = px - x;
       const dy = py - y;
@@ -192,10 +179,8 @@ export function layoutGraph(graph: ProjectGraph): Layout {
   return { placed, hulls, bounds: { minX, minY, maxX, maxY } };
 }
 
-/** Packs circles (largest first) as close to the origin as they fit without overlapping. */
 function placeItems(items: Item[]) {
   if (items.length > 70) {
-    // Big folders: a sunflower spiral is near enough and stays linear.
     const avg = items.reduce((s, it) => s + it.r, 0) / items.length;
     const step = avg * 2 + GAP;
     let k = 0;
@@ -245,7 +230,6 @@ function ring(x: number, y: number, r: number): [number, number][] {
   return out;
 }
 
-/** Monotone-chain convex hull. */
 export function convexHull(points: [number, number][]): [number, number][] {
   const pts = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   if (pts.length <= 2) return pts;

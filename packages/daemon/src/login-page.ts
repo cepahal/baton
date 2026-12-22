@@ -1,7 +1,3 @@
-/**
- * The team server's login form. It posts the token as JSON to `/login`, which
- * sets the viewer cookie, so the token never appears in a URL or history.
- */
 export const LOGIN_PAGE = `<!doctype html>
 <html lang="en">
 <head>
@@ -37,7 +33,6 @@ export const LOGIN_PAGE = `<!doctype html>
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ token }),
     }).catch(() => undefined);
-    // Back to the page that sent us here (only a path on this server), keeping its #fragment.
     const next = new URL(new URLSearchParams(location.search).get("next") || "/", location.href);
     const safe = next.origin === location.origin ? next.pathname + next.search : "/";
     if (res && res.ok) location.assign(safe + location.hash);

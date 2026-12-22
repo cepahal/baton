@@ -4,12 +4,6 @@ import { z } from "zod";
 import { Opening } from "./components/Opening.js";
 import "./styles.css";
 
-/**
- * The desktop shell's loading page. The shell shows it at once, starts the
- * daemon, and posts `baton:loaded` (or `baton:error`) through WebView2; this
- * page tells the shell when the opening has faded so it can show the app.
- */
-
 type Host = {
   postMessage(message: unknown): void;
   addEventListener(type: "message", listener: (e: { data: unknown }) => void): void;

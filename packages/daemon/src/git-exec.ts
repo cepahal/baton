@@ -2,7 +2,6 @@ import { execFile } from "node:child_process";
 
 export type GitResult = { code: number; stdout: string; stderr: string };
 
-/** Runs `git <args>` in `cwd` with extra env, never through a shell. */
 export type GitExec = (
   cwd: string,
   args: readonly string[],

@@ -67,7 +67,6 @@ describe("running them", () => {
     expect(a.text()).toContain(`Sharing sessions in ${folder}`);
     expect(await readSharing(sharingFile)).toMatchObject({ paused: false, folders: [folder] });
 
-    // Sharing the same folder twice keeps one entry.
     await runLocal({ kind: "share", dir: folder, sharingFile }, collect().out);
     expect((await readSharing(sharingFile))?.folders).toEqual([folder]);
 

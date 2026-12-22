@@ -1,9 +1,11 @@
 import type { AgentChoice } from "./orchestrator.js";
 import type { DelegationOrder } from "./protocol.js";
 
-export const DEFAULT_DELEGATION_ORDER: [string, string] = ["codex:default", "antigravity:default"];
+export const DEFAULT_DELEGATION_ORDER: [string, string] = [
+  "codex:gpt-6.1-sol",
+  "antigravity:default",
+];
 
-/** Move an existing worker to the target slot by swapping, or replace that slot. */
 export function assignDelegationSlot(
   order: DelegationOrder,
   slot: number,
@@ -17,7 +19,6 @@ export function assignDelegationSlot(
   return next;
 }
 
-/** Resolve the configured slots against the installed, selected workers for this run. */
 export function delegationWorkers(
   order: DelegationOrder,
   choices: AgentChoice[],

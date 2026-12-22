@@ -40,8 +40,6 @@ describe("TranscriptWatcher startup", () => {
       logger: silent,
       backlogPerSession: Number.POSITIVE_INFINITY,
       activeWindowMs: 60_000,
-      // `now` is read while opening the files found by the initial scan, so
-      // the late file lands after that scan and before chokidar is watching.
       now: () => {
         if (!created) {
           created = true;
@@ -53,7 +51,6 @@ describe("TranscriptWatcher startup", () => {
     await watcher.start();
     await until(() => events.some((e) => e.sessionId === SESSION_B && e.kind === "prompt"));
     expect(events.filter((e) => e.sessionId === SESSION_B && e.kind === "prompt")).toHaveLength(1);
-    // And it is watched from then on, not just read once.
     appendFileSync(late, `${record(SESSION_B, "user", "follow-up")}\n`);
     await until(
       () => events.filter((e) => e.sessionId === SESSION_B && e.kind === "prompt").length === 2,
@@ -117,13 +114,11 @@ describe("TranscriptWatcher startup", () => {
       logger: silent,
       backlogPerSession: Number.POSITIVE_INFINITY,
       activeWindowMs: 60_000,
-      // Polling that never fires stands in for change events that never come.
       poll: true,
       pollIntervalMs: 60 * 60_000,
       sweepIntervalMs: 50,
     });
     await watcher.start();
-    // Past the startup read's follow-up checks (RECHECK_MS).
     await new Promise((r) => setTimeout(r, 1000));
     appendFileSync(
       path,

@@ -6,17 +6,12 @@ import {
 } from "@baton/core";
 import { batonFetch } from "./mcp-app.js";
 
-/** `GET /canvas`: the team's saved node positions. */
 export async function fetchCanvas(signal?: AbortSignal): Promise<CanvasPositions> {
   const res = await batonFetch("/canvas", signal ? { signal } : {});
   if (!res.ok) throw new Error(`GET /canvas failed: HTTP ${res.status}`);
   return CanvasResponse.parse(await res.json()).positions;
 }
 
-/**
- * `PUT /canvas/positions`: nodes this viewer moved or took off the canvas. The
- * hub echoes the change to everyone.
- */
 export async function saveCanvas(
   positions: CanvasPositions,
   removed: readonly string[] = [],
@@ -29,7 +24,6 @@ export async function saveCanvas(
   if (!res.ok) throw new Error(`PUT /canvas/positions failed: HTTP ${res.status}`);
 }
 
-/** `PUT /sessions/:id/domain`: set a session's domain by hand, or clear it with `null`. */
 export async function saveDomain(
   session: Pick<SessionInfo, "sessionId">,
   label: DomainLabel | null,

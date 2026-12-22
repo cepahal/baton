@@ -24,27 +24,17 @@ import type { Hub } from "./hub.js";
 export type NoteRouteOptions = {
   hub: Hub;
   blobs: BlobStore;
-  /** Files still needed beyond the notes (pending note handoffs). */
   blobsInUse?: () => ReadonlySet<string>;
 };
 
 const IdParams = z.object({ id: NoteId });
 const BlobParams = z.object({ sha256: BlobId });
 const BlobQuery = z.object({
-  /** Ignored: how a file is served comes from its bytes. Kept so older viewers' URLs work. */
   type: z.string().max(100).optional(),
   name: z.string().max(200).optional(),
   download: z.literal("1").optional(),
 });
 
-/**
- * Sticky notes (`/notes`) and their files (`/blobs`). Every change is
- * broadcast to viewers as a `notes` message. Files are content-addressed.
- * Only PNG, JPEG, GIF and WebP, recognized by their magic bytes (never by
- * what the uploader claims), are shown inline; everything else is a download
- * served with `nosniff` and a sandboxing CSP. HTML and SVG documents are
- * refused at upload.
- */
 type BatonApp = FastifyInstance<
   RawServerDefault,
   RawRequestDefaultExpression,
@@ -141,7 +131,6 @@ export function registerNoteRoutes(app: BatonApp, options: NoteRouteOptions): vo
       .send(bytes);
   });
 
-  /** Deletes files no note or pending handoff needs. Never fails a request. */
   async function sweep(): Promise<void> {
     const keep = new Set(notes.blobsInUse());
     for (const id of options.blobsInUse?.() ?? []) keep.add(id);

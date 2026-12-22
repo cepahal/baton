@@ -1,9 +1,5 @@
 import type { ContractIssue } from "@baton/core";
 
-/**
- * A caution sign with a one-line guess at an I/O mismatch with another
- * session in the repo. The rest, if any, are in the tooltip.
- */
 export function ContractCaution({ issues }: { issues: readonly ContractIssue[] | undefined }) {
   const first = issues?.[0];
   if (!issues || !first) return null;

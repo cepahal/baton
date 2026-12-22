@@ -4,13 +4,11 @@ import type { CanvasCard } from "../../lib/canvas-model.js";
 
 type Props = {
   domain: CanvasCard["domain"];
-  /** A label picked by hand, or `null` to go back to automatic. */
   onPick(label: DomainLabel | null): void;
 };
 
 const PICKABLE = DOMAIN_LABELS.filter((l) => l !== "unknown");
 
-/** The session's domain and confidence. Blank when undetermined. Click to set it by hand. */
 export function DomainChip({ domain, onPick }: Props) {
   const [open, setOpen] = useState(false);
   const pick = (label: DomainLabel | null) => {

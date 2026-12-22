@@ -7,7 +7,6 @@ import {
   type SessionInfo,
 } from "@baton/core";
 
-/** How long after its last event a session still counts as crawling the project. */
 const ACTIVE_MS = 15 * 60_000;
 
 const norm = (path: string, platform: NodeJS.Platform) => {
@@ -16,7 +15,6 @@ const norm = (path: string, platform: NodeJS.Platform) => {
   return platform === "win32" || platform === "darwin" ? p.toLowerCase() : p;
 };
 
-/** `path` relative to `root` with `/` separators, or undefined when it lies outside. */
 export function inside(
   root: string,
   path: string,
@@ -28,11 +26,6 @@ export function inside(
   return rel.split(/[\\/]/).join("/");
 }
 
-/**
- * Who is working in `root`: each Santaro task holding claims there (its reads are where it
- * sits, its write and intent claims what it means to change), and each recent local session
- * whose tool calls read or edited files there.
- */
 export function graphAgents(
   root: string,
   sessions: readonly SessionInfo[],
@@ -55,7 +48,6 @@ export function graphAgents(
   }
   for (const [id, task] of tasks) {
     const session = titles.get(`santaro:${id}`);
-    // A task's own session events show what it actually read, newest last.
     const seen = session
       ? crawl(root, history(session.sessionId), platform)
       : { visits: [], changes: [] };

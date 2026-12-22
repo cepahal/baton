@@ -1,7 +1,3 @@
-// Shared pieces of the multi-machine tests: driving docker compose, reading the
-// team server's API, and checking that every event arrived exactly once and in
-// order. Needs the built core package (`pnpm build`), for the parser and the
-// wire schemas.
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -14,7 +10,6 @@ const FIXTURES = join(ROOT, "packages/core/test/fixtures");
 export const log = (...args) => console.log(`[${new Date().toISOString().slice(11, 19)}]`, ...args);
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Runs a command, streaming its output unless `quiet`; resolves with stdout. */
 export function run(cmd, args, { quiet = false, env = {}, allowFail = false } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, {
@@ -43,7 +38,6 @@ export function run(cmd, args, { quiet = false, env = {}, allowFail = false } = 
 export const compose = (args, options) =>
   run("docker", ["compose", "-f", COMPOSE_FILE, "-p", PROJECT, ...args], options);
 
-/** Brings the stack up, runs `body`, and always tears it down unless `keep`. */
 export async function withStack(
   { env = {}, keep = false, machines = FLEET.map((m) => m.name) },
   body,
@@ -78,7 +72,6 @@ export async function sessions() {
   return SessionsResponse.parse(await api("/sessions")).sessions;
 }
 
-/** Every event the server holds, in hub order, read page by page. */
 export async function allEvents() {
   const out = [];
   let after = 0;
@@ -93,7 +86,6 @@ export async function allEvents() {
   }
 }
 
-/** What the parser makes of each fixture: the event kinds a replay must deliver, in order. */
 export function expectedKinds() {
   return new Map(
     FLEET.map((m) => {
@@ -103,7 +95,6 @@ export function expectedKinds() {
   );
 }
 
-/** Events per machine, by the daemon name the server recorded for each session. */
 export async function progress() {
   const bySession = new Map((await sessions()).map((s) => [s.sessionId, s]));
   const { firstSeq, events } = await allEvents();
@@ -118,11 +109,6 @@ export async function progress() {
   return { firstSeq, events, perMachine, strays, sessions: [...bySession.values()] };
 }
 
-/**
- * Checks the server's view against the fixtures. Returns problems as strings;
- * none means every machine's session is there and every event arrived exactly
- * once, in order.
- */
 export function check(state, expected) {
   const problems = [];
   const { firstSeq, events, perMachine, strays, sessions: list } = state;
@@ -138,18 +124,15 @@ export function check(state, expected) {
     problems.push(`${list.length} sessions, expected ${FLEET.length}`);
   if (strays.length) problems.push(`${strays.length} events from sessions with no known machine`);
 
-  // Hub order: seqs 1..n with no holes means nothing was evicted or skipped.
   if (firstSeq > 1) problems.push(`server evicted events (firstSeq ${firstSeq})`);
   events.forEach((msg, i) => {
     if (msg.seq !== i + 1 && problems.length < 20)
       problems.push(`hub seq ${msg.seq} at position ${i + 1}`);
   });
-  // Ids are unique per session; forked Codex threads repeat item ids across sessions.
   const ids = events.map((m) => `${m.event.sessionId} ${m.event.id}`);
   const dupes = ids.length - new Set(ids).size;
   if (dupes) problems.push(`${dupes} duplicate event ids`);
 
-  // Per machine: the parser's seqs 0..n-1, in order, with the fixture's kinds.
   for (const m of FLEET) {
     const got = perMachine.get(m.name) ?? [];
     const want = expected.get(m.name) ?? [];
@@ -179,7 +162,6 @@ export function counts(state, expected) {
   ).join("  ");
 }
 
-/** Polls the server until every machine has delivered its whole session, or times out. */
 export async function waitForAll(expected, { timeoutMs, everyMs = 2000 }) {
   const deadline = Date.now() + timeoutMs;
   let last = "";
@@ -194,22 +176,18 @@ export async function waitForAll(expected, { timeoutMs, everyMs = 2000 }) {
   }
 }
 
-/** Waits until the server responds, the stack being up. */
 export async function waitForServer(timeoutMs = 60_000) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     try {
       const res = await fetch(`${BASE_URL}/health`);
       if (res.ok) return;
-    } catch {
-      // not up yet
-    }
+    } catch {}
     if (Date.now() > deadline) throw new Error(`no answer from ${BASE_URL}/health`);
     await sleep(500);
   }
 }
 
-/** Prints the verdict and returns the exit code. */
 export function report(problems, state, expected) {
   const total = FLEET.reduce((n, m) => n + (expected.get(m.name)?.length ?? 0), 0);
   if (problems.length === 0) {

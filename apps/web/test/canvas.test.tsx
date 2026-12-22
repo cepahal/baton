@@ -11,7 +11,6 @@ import {
   toNodes,
 } from "../src/components/canvas/Canvas.js";
 import { DomainChip } from "../src/components/canvas/DomainChip.js";
-import { floatingLine } from "../src/components/canvas/LinkEdge.js";
 import { SessionNode } from "../src/components/canvas/SessionNode.js";
 import { applyCanvasMessage } from "../src/hooks/useCanvasPositions.js";
 import {
@@ -194,10 +193,10 @@ describe("Santaro session graph", () => {
     expect(Object.values(layout).length).toBe(4);
     expect(new Set(Object.values(layout).map(({ x, y }) => `${x},${y}`)).size).toBe(4);
     expect(graph.links.map((link) => [link.source, link.target, link.label])).toEqual([
-      ["session:santaro-orchestrator:root", "session:santaro:codex", ""],
       ["session:santaro:codex", "session:santaro:agy", "Depends on"],
       ["session:santaro-orchestrator:root", "session:santaro:agy", ""],
       ["session:santaro-orchestrator:root", "session:santaro:claude", ""],
+      ["session:santaro-orchestrator:root", "session:santaro:codex", ""],
     ]);
     expect(personalLayout(runs.map((run) => ({ ...run, lastActivity: ago(0) })))).toEqual(layout);
   });
@@ -304,7 +303,6 @@ describe("placeDrop", () => {
       "session:b": { x: SPAWN_DISTANCE, y: 0 },
     });
     const n = session("n", inRepo("github.com/acme/shop", "x"));
-    // Angle 0 from a lands on b; half a turn lands left of a.
     expect(placeDrop(n, { x: 0, y: 0 }, model, fixed(0, 0.5))).toEqual({
       x: -SPAWN_DISTANCE,
       y: 0,
@@ -330,18 +328,6 @@ describe("applyCanvasMessage", () => {
         removed: ["session:b"],
       }),
     ).toEqual({ "session:a": { x: 9, y: 9 } });
-  });
-});
-
-describe("floatingLine", () => {
-  it("joins the two cards' edges, through their centres", () => {
-    const box = (x: number, y: number) => ({ x, y, width: 100, height: 50 });
-    const line = floatingLine(box(0, 0), box(300, 0));
-    expect(line.start).toEqual({ x: 100, y: 25 });
-    expect(line.end).toEqual({ x: 300, y: 25 });
-    expect(line.mid).toEqual({ x: 200, y: 25 });
-    expect(line.angle).toBe(0);
-    expect(floatingLine(box(0, 300), box(0, 0)).angle).toBe(-90);
   });
 });
 

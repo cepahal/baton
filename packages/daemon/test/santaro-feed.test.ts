@@ -56,7 +56,6 @@ type Register = (dir: string, port: number) => Promise<void>;
 
 async function feedEvents(register: Register): Promise<BatonEvent[]> {
   {
-    // Split one JSON line across two chunks, as checkpoints do.
     const cut = 40;
     const rows = [
       row(1, { kind: "task", attempt_id: null, model: null, status: "running" }),
@@ -128,7 +127,6 @@ describe("Santaro feed", () => {
   });
 
   it("finds a router that wrote only runtime.json in its state directory", async () => {
-    // Older routers (still held open by Claude Desktop) never put `http` in the registry.
     const events = await feedEvents(async (home, port) => {
       const state = join(home, "state");
       await mkdir(state);

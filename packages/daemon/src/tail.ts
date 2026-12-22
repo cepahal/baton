@@ -17,32 +17,22 @@ import {
 import { logKey } from "./sources.js";
 
 export type PartOptions = {
-  /** Bytes already taken from the file. Default 0. */
   offset?: number;
   ino?: string | undefined;
-  /**
-   * A compressed log whose length isn't known yet because it hasn't been
-   * decompressed. It counts as fully read, and is decompressed only if the
-   * session's history has to be replayed.
-   */
   sealed?: boolean;
 };
 
 export type TailOptions = PartOptions & {
-  /** Which adapter parses the lines. Default `claude-code`. */
   agent?: AgentId;
   parser?: AdapterOptions;
 };
 
 export type CatchUpResult = {
   events: BatonEvent[];
-  /** A file shrank or was replaced, so every file was read again from the start. */
   reset: boolean;
-  /** Files that disappeared; they're no longer part of the session. */
   gone: string[];
 };
 
-/** How far into one file events have been taken, as saved between runs. */
 export type PartState = {
   readonly path: string;
   readonly offset: number;
@@ -60,16 +50,6 @@ type Part = {
 
 type Opened = { log: LogFile } | { gone: true } | { skip: true };
 
-/**
- * Turns one session's log files into events. Usually that's one file; a Codex
- * thread that was rewound continues in segment files, read after it in order.
- * Keeps byte offsets, each file's trailing partial line, and one adapter for
- * the session's whole life so `seq` and tool names carry across reads and files.
- *
- * A tail created at an offset > 0 (resuming, or skipping an idle file's
- * history) is cold: the adapter hasn't seen the bytes before the offsets.
- * `catchUp` warms it first; `warmUp` does so explicitly and returns history.
- */
 export class TranscriptTail {
   readonly agent: AgentId;
   readonly #parserOptions: AdapterOptions;
@@ -84,7 +64,6 @@ export class TranscriptTail {
     this.addPart(path, options);
   }
 
-  /** The session's first file. */
   get path(): string {
     return this.#parts[0]?.path ?? "";
   }
@@ -98,12 +77,10 @@ export class TranscriptTail {
     }));
   }
 
-  /** Offset in the first file up to the last complete line. */
   get committedOffset(): number {
     return this.parts[0]?.offset ?? 0;
   }
 
-  /** Bytes taken so far across all files (sealed files count as 0). */
   get bytesRead(): number {
     return this.#parts.reduce((n, p) => n + (p.sealed ? 0 : p.offset), 0);
   }
@@ -112,7 +89,6 @@ export class TranscriptTail {
     return this.#warm;
   }
 
-  /** Cursor may rewrite a transcript at a checkpoint instead of appending. */
   rereadCursorHistory(): void {
     if (this.agent !== "cursor") return;
     const wasWarm = this.#warm;
@@ -126,13 +102,11 @@ export class TranscriptTail {
     }
   }
 
-  /** Is `path` (or its compressed / uncompressed twin) one of this session's files? */
   has(path: string): boolean {
     const key = logKey(path);
     return this.#parts.some((p) => logKey(p.path) === key);
   }
 
-  /** Adds a later file of the same session; its events follow the earlier files'. */
   addPart(path: string, options: PartOptions = {}): void {
     const offset = options.offset ?? 0;
     const sealed = options.sealed ?? false;
@@ -140,11 +114,6 @@ export class TranscriptTail {
     if (offset > 0 || sealed) this.#warm = false;
   }
 
-  /**
-   * Replays every file up to its offset through a fresh adapter, so later
-   * events get the right seq and tool names. Returns the last `keep` events of
-   * that history (`Infinity` = all). Makes the tail warm.
-   */
   async warmUp(keep = 0): Promise<BatonEvent[]> {
     this.#adapter = createAdapter(this.agent, this.#parserOptions);
     const history: BatonEvent[] = [];
@@ -165,7 +134,6 @@ export class TranscriptTail {
           }
         }
       });
-      // An unfinished last line is read again, whole, by the next catchUp.
       part.offset = end - buffer.pendingBytes;
       part.ino = log.ino;
       part.sealed = false;
@@ -174,7 +142,6 @@ export class TranscriptTail {
     return history;
   }
 
-  /** Has any file grown, shrunk, been replaced or gone away since it was last read? */
   async changed(): Promise<boolean> {
     for (const part of this.#parts) {
       if (part.sealed) {
@@ -186,7 +153,6 @@ export class TranscriptTail {
         log = await openLog(part.path);
       } catch (err) {
         if (errnoCode(err) !== "ENOENT") throw err;
-        // Codex compressed an idle log we hadn't read past: still idle.
         const zst = compressedPath(part.path);
         if (isCompressed(part.path) || !(await exists(zst))) return true;
         part.path = zst;
@@ -198,7 +164,6 @@ export class TranscriptTail {
     return false;
   }
 
-  /** Reads what was appended since the last call, from every file in order. */
   async catchUp(): Promise<CatchUpResult> {
     if (!this.#warm) await this.warmUp();
     const gone: string[] = [];
@@ -229,7 +194,6 @@ export class TranscriptTail {
         });
       }
       if (!restart) return { events, reset, gone };
-      // Rewritten in place: start the whole session over.
       reset = true;
       for (const part of this.#parts) {
         part.offset = 0;
@@ -245,10 +209,6 @@ export class TranscriptTail {
     return part.path;
   }
 
-  /**
-   * Opens a part's file. Codex replaces an idle `x.jsonl` with `x.jsonl.zst`;
-   * the text is the same, so reading carries on in the compressed copy.
-   */
   async #open(part: Part): Promise<Opened> {
     const attempt = async (path: string): Promise<Opened> => {
       try {

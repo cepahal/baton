@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { type BatonEvent, parseTranscript } from "../src/index.js";
 import { assistant, FIXTURES, jsonl, readFixture, toolResult, toolUse, user } from "./helpers.js";
 
-/** [kind, meta.source or meta.sources, text] for every event after session_start. */
 const labels = (text: string) =>
   parseTranscript(text)
     .events.slice(1)

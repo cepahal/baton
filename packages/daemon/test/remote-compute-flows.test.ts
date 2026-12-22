@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { BatonEvent } from "@baton/core";
 import Fastify from "fastify";
 import pino from "pino";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { LocalSessions } from "../src/local-sessions.js";
 import {
   REMOTE_TASKS_FILE,
@@ -20,6 +20,18 @@ import {
 import { RemotePeerStore } from "../src/remote-peer-store.js";
 import { parseTailscaleStatus } from "../src/tailscale.js";
 import { saveVersioned } from "../src/versioned-file.js";
+
+const santaro = vi.hoisted(() => ({ codex: ["gpt-6.1-sol"] }));
+
+vi.mock("../src/santaro-models.js", async () => {
+  const { listed } = await import("./santaro-listing.js");
+  const models = () => listed({ claude: true, codex: santaro.codex });
+  return {
+    santaroModels: models,
+    refreshSantaroModels: async () => models(),
+    ensureSantaroModels: async () => {},
+  };
+});
 
 const logger = pino({ level: "silent" });
 
@@ -111,7 +123,6 @@ async function harness(options: { state?: (dir: string) => void; selfAddresses?:
         executed.push("client");
         return {
           initialize: async () => {
-            // Park the model start so the test can count launches.
             await new Promise(() => {});
           },
           callTool: async () => ({}),
@@ -135,7 +146,6 @@ async function harness(options: { state?: (dir: string) => void; selfAddresses?:
   } satisfies Harness;
 }
 
-/** Pairs `requester` (at 100.101.102.2) with the harness's worker, the way the routes do. */
 function pair(h: Harness, address = "100.101.102.2") {
   const store = new RemotePeerStore();
   const now = h.clock.now;
@@ -168,7 +178,6 @@ describe("approval idempotency", () => {
     h.remote.registerLocalRoutes(localApp as never);
     const id = crypto.randomUUID();
     const workspace = (h.remote.status().workspace as { id?: string }).id;
-    // The shared workspace id is learned at start(); do it here without binding a listener.
     await h.remote.start();
     const workspaceId = (h.remote.status().workspace as { id?: string }).id ?? workspace;
     expect(workspaceId).toBeTruthy();
@@ -385,20 +394,19 @@ describe("remote routes", () => {
 });
 
 describe("remoteChoices", () => {
-  it.skipIf(process.platform !== "win32")("does not offer a CLI that is only a desktop app", () => {
+  it("offers only the providers Santaro lists", () => {
     const dir = tmp("baton-flow-");
     const bin = join(dir, "fake-binary");
     writeFileSync(bin, "");
-    mkdirSync(join(dir, "Programs", "Codex"), { recursive: true });
-    const env = {
-      SANTARO_BINARY: bin,
-      BATON_CLAUDE_BINARY: bin,
-      LOCALAPPDATA: dir,
-      USERPROFILE: dir,
-    };
-    const backends = remoteChoices(env).map((choice) => choice.backend);
-    expect(backends).toContain("claude-code");
-    expect(backends).not.toContain("codex");
+    santaro.codex = [];
+    try {
+      const backends = remoteChoices({ SANTARO_BINARY: bin }).map((choice) => choice.backend);
+      expect(backends).toContain("claude-code");
+      expect(backends).not.toContain("codex");
+      expect(backends).not.toContain("opencode");
+    } finally {
+      santaro.codex = ["gpt-6.1-sol"];
+    }
   });
 
   it("lists each available codex model via Santaro, and derives model_name from the id", () => {

@@ -11,7 +11,6 @@ import {
 } from "../src/index.js";
 import { CWD, jsonl, toolResult, toolUse, user } from "./helpers.js";
 
-/** Small Claude Code transcripts, one per domain, parsed by the real parser. */
 let id = 0;
 const edit = (path: string) => [
   toolUse(`t${++id}`, "Edit", { file_path: `${CWD}/${path}`, old_string: "a", new_string: "b" }),
@@ -89,7 +88,7 @@ describe("classifyDomain", () => {
 
   it("ranks file edits above prompt words", () => {
     const events = claude(
-      user("react component css tailwind layout"), // five frontend words, capped at three
+      user("react component css tailwind layout"),
       edit("server/api/handler.go"),
     );
     expect(classifyDomain(events).label).toBe("backend");
@@ -100,7 +99,6 @@ describe("classifyDomain", () => {
     const result = classifyDomain(events, { repoRelativeCwd: "infra/terraform" });
     expect(result).toMatchObject({ label: "infra" });
     expect(result.reasons[0]).toBe("cwd infra/terraform (infra/)");
-    // The repo root itself says nothing.
     expect(classifyDomain(events, { repoRelativeCwd: "" }).label).toBe("unknown");
   });
 
@@ -134,7 +132,6 @@ describe("classifyDomain", () => {
     const shifted = classifyDomain([...backendWork, ...frontendWork]);
     expect(frontendWork.length).toBeGreaterThanOrEqual(DOMAIN_WINDOW / 2);
     expect(shifted.label).toBe("frontend");
-    // Once the backend edits leave the window, nothing of them remains.
     const later = classifyDomain([...backendWork, ...frontendWork, ...frontendWork]);
     expect(later.label).toBe("frontend");
     expect(later.reasons.join(" ")).not.toContain("backend");
@@ -194,7 +191,6 @@ describe("classifyDomain", () => {
       toolUse("o3", "NotebookEdit", { notebook_path: `${CWD}/sql/eda.ipynb` }),
     );
     expect(classifyDomain(odd).label).toBe("data");
-    // A notebook alone is as much ml as data.
     const notebook = claude(toolUse("o4", "NotebookEdit", { notebook_path: `${CWD}/eda.ipynb` }));
     expect(classifyDomain(notebook).reasons[0]).toBe("tie between ml, data");
   });

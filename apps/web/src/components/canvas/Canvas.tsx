@@ -12,10 +12,12 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type Box, type Route, routeCables } from "../../lib/cable-routing.js";
 import { resolveOverlap } from "../../lib/canvas-layout.js";
 import type { CanvasLink, CanvasModel } from "../../lib/canvas-model.js";
-import { CARD_H, CARD_W } from "../../lib/canvas-model.js";
+import { CARD_H, CARD_W, cableRank, trunkLinks } from "../../lib/canvas-model.js";
 import { type HandoffDrag, SESSION_DRAG_TYPE } from "../../lib/drag.js";
+import { lightUp } from "../../lib/link-highlight.js";
 import { LinkEdge, type LinkEdgeType } from "./LinkEdge.js";
 import { NoteNode, type NoteNodeType } from "./NoteNode.js";
 import { NOTE_PAD_DRAG_TYPE, NotePad } from "./NotePad.js";
@@ -32,15 +34,10 @@ type Props = {
   onOpen(sessionId: string): void;
   onRemove(sessionId: string): void;
   onDomain(sessionId: string, label: DomainLabel | null): void;
-  /** Cards moved, by canvas key, at their new top-left corners. */
   onMove(moved: CanvasPositions): void;
-  /** A session dragged in from the sidebar, dropped at `point` (canvas coordinates). */
   onDropSession(sessionId: string, point: CanvasPoint, target?: string): void;
-  /** A handoff (card grip or feed event) dropped on the card of `toSessionId`. */
   onHandoff(drag: HandoffDrag, toSessionId: string): void;
-  /** The canvas's sticky notes, shared with everyone. */
   notes?: readonly Note[];
-  /** A note pulled off the pad (or files dropped on bare canvas) at `point`. */
   onNoteCreate?(point: CanvasPoint, files?: File[]): void;
   onNoteMove?(id: string, point: CanvasPoint): void;
   onNoteText?(id: string, text: string): void;
@@ -48,7 +45,6 @@ type Props = {
   onNotePreview?(id: string): void;
 };
 
-/** A note's size on the canvas; new notes are centred on where they're dropped. */
 export const NOTE_SIZE = 180;
 
 type CanvasNode = RepoNodeType | SessionNodeType | NoteNodeType;
@@ -56,18 +52,12 @@ type CanvasNode = RepoNodeType | SessionNodeType | NoteNodeType;
 const nodeTypes = { repo: RepoNode, session: SessionNode, note: NoteNode };
 const edgeTypes = { link: LinkEdge };
 
-/**
- * Links are orange; red (glowing, split in the middle) where two sessions
- * touched the same file, a possible merge conflict. Brighter when the same
- * lines were written.
- */
 export const LINK_COLORS: Record<CanvasLink["level"], string> = {
   none: "#ff8a2b",
   file: "#ff3b4f",
   lines: "#ff1f3d",
 };
 
-/** Repo groups of session cards, the cards in each group linked together. */
 export function Canvas(props: Props) {
   return (
     <ReactFlowProvider>
@@ -88,7 +78,6 @@ function CanvasFlow(props: Props) {
     onNoteFiles,
     onNotePreview,
   } = props;
-  // The session card a dragged note is over: letting go there hands the note off.
   const [noteTarget, setNoteTarget] = useState<{ note: string; session: string } | undefined>(
     undefined,
   );
@@ -124,14 +113,12 @@ function CanvasFlow(props: Props) {
     ],
   );
   const [nodes, setNodes] = useState<CanvasNode[]>(built);
-  // New data replaces the nodes, keeping what React Flow learnt about them.
   useEffect(() => setNodes((current) => mergeNodes(current, built)), [built]);
 
   const onNodesChange = useCallback(
     (changes: NodeChange<CanvasNode>[]) => setNodes((ns) => applyNodeChanges(changes, ns)),
     [],
   );
-  /** The session card under a dragged note, if any. */
   const sessionUnder = useCallback(
     (node: Node): string | undefined => {
       const hit = flow
@@ -164,7 +151,6 @@ function CanvasFlow(props: Props) {
         const note = notes.find((n) => n.id === id);
         const session = props.shareable ? undefined : sessionUnder(node);
         if (note && session !== undefined) {
-          // Handing off copies the note: it goes back where it was.
           setNodes((ns) =>
             ns.map((n) => (n.id === node.id ? { ...n, position: { x: note.x, y: note.y } } : n)),
           );
@@ -209,7 +195,21 @@ function CanvasFlow(props: Props) {
     fitted.current = cardCount;
     void flow.fitView({ padding: 0.15, minZoom: 0.2, maxZoom: 1 });
   }, [flow, measured, cardCount, props.fitOnPopulate]);
-  const edges = useMemo(() => model.links.map(toEdge), [model.links]);
+  const links = useMemo(() => trunkLinks(model.links), [model.links]);
+  const [hovered, setHovered] = useState<string>();
+  const edges = useMemo(() => {
+    const routes = routeCables(
+      sessionBoxes(nodes),
+      links.map((link) => ({
+        id: link.key,
+        source: link.source,
+        target: link.target,
+        rank: cableRank(link),
+      })),
+    );
+    return links.map((link) => toEdge(link, routes.get(link.key)));
+  }, [links, nodes]);
+  const shownEdges = useMemo(() => lightUp(edges, hovered), [edges, hovered]);
 
   return (
     <main
@@ -245,7 +245,6 @@ function CanvasFlow(props: Props) {
           e.preventDefault();
           onNoteCreate(dropPoint(e));
         } else if (onNoteFiles && e.dataTransfer.files.length > 0) {
-          // Files dropped on bare canvas: a new note holding them.
           e.preventDefault();
           onNoteCreate(dropPoint(e), Array.from(e.dataTransfer.files));
         }
@@ -253,7 +252,9 @@ function CanvasFlow(props: Props) {
     >
       <ReactFlow<CanvasNode, LinkEdgeType>
         nodes={nodes}
-        edges={edges}
+        edges={shownEdges}
+        onEdgeMouseEnter={(_, edge) => setHovered(edge.id)}
+        onEdgeMouseLeave={() => setHovered(undefined)}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
@@ -280,7 +281,6 @@ function CanvasFlow(props: Props) {
               clientX: box.left + box.width / 2,
               clientY: box.top + box.height / 2,
             });
-            // Fan new notes out a little so repeated clicks don't stack exactly.
             const jitter = (notes.length % 6) * 18;
             onNoteCreate({ x: p.x + jitter, y: p.y + jitter });
           }}
@@ -299,10 +299,6 @@ type Handlers = Pick<Props, "now" | "openId" | "onOpen" | "onRemove" | "onDomain
   shareable?: boolean | undefined;
 };
 
-/**
- * React Flow nodes: each group's box, then its cards (children must follow
- * their parent), placed relative to the box so dragging the box moves them.
- */
 export function toNodes(model: CanvasModel, h: Handlers, noteTarget?: string): CanvasNode[] {
   const nodes: CanvasNode[] = [];
   for (const g of model.groups) {
@@ -349,7 +345,6 @@ function noteIdOf(nodeId: string): string {
   return nodeId.startsWith(NOTE_PREFIX) ? nodeId.slice(NOTE_PREFIX.length) : nodeId;
 }
 
-/** Sticky notes as React Flow nodes, above the cards, at their canvas positions. */
 export function toNoteNodes(
   notes: readonly Note[],
   h: Pick<NoteNodeType["data"], "onText" | "onFiles" | "onPreview">,
@@ -365,7 +360,26 @@ export function toNoteNodes(
   }));
 }
 
-export function toEdge(link: CanvasLink): LinkEdgeType {
+export function sessionBoxes(nodes: readonly Node[]): Map<string, Box> {
+  const origins = new Map(nodes.map((node) => [node.id, node.position]));
+  return new Map(
+    nodes
+      .filter((node) => node.type === "session")
+      .map((node) => {
+        const origin = origins.get(node.parentId ?? "") ?? { x: 0, y: 0 };
+        const box = {
+          x: origin.x + node.position.x,
+          y: origin.y + node.position.y,
+          width: node.measured?.width ?? CARD_W,
+          height: node.measured?.height ?? CARD_H,
+          group: node.parentId,
+        };
+        return [node.id, box];
+      }),
+  );
+}
+
+export function toEdge(link: CanvasLink, route?: Route): LinkEdgeType {
   const color = link.santaro ? "#ff7900" : LINK_COLORS[link.level];
   return {
     id: link.key,
@@ -382,14 +396,11 @@ export function toEdge(link: CanvasLink): LinkEdgeType {
       shared: link.shared,
       color,
       ...(link.santaro ? { santaro: true } : {}),
+      ...(route ? { route } : {}),
     },
   };
 }
 
-/**
- * Cards whose canvas position a drag changed: the dragged cards, and every
- * card in a dragged group.
- */
 export function cardsMoved(nodes: readonly Node[], dragged: readonly Node[]): string[] {
   const ids = new Set<string>();
   const groups = new Set<string>();
@@ -402,12 +413,6 @@ export function cardsMoved(nodes: readonly Node[], dragged: readonly Node[]): st
   return [...ids];
 }
 
-/**
- * `built` with React Flow's own state carried over from `current`: measured
- * sizes (without them it hides a node until it measures it again, so every
- * clock tick made the cards flicker and miss clicks), selection, and the
- * position of a node being dragged.
- */
 export function mergeNodes<N extends Node>(current: readonly N[], built: readonly N[]): N[] {
   const byId = new Map(current.map((n) => [n.id, n]));
   return built.map((n) => {

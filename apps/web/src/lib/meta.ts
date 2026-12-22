@@ -1,8 +1,5 @@
 import type { BatonEvent } from "@baton/core";
 
-// Typed reads of `event.meta`. Missing or mistyped keys read as undefined;
-// the spec says viewers ignore keys they don't understand.
-
 export function metaString(event: BatonEvent, key: string): string | undefined {
   const v = event.meta?.[key];
   return typeof v === "string" ? v : undefined;

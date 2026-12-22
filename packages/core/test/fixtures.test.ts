@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-// Guards against committing unredacted transcripts. See fixtures/README.md.
 const FIXTURE_DIR = join(import.meta.dirname, "fixtures");
 const CODEX_DIR = join(FIXTURE_DIR, "codex");
 const jsonlIn = (dir: string, prefix = "") =>
@@ -40,8 +39,6 @@ describe.each(fixtures)("fixture %s", (name) => {
   it("has ~200 records, each a JSON object with a string type", () => {
     expect(lines.length).toBeGreaterThan(50);
     expect(lines.length).toBeLessThanOrEqual(250);
-    // Codex thread_items rows (see docs/spec.md, "Codex fixtures") carry
-    // item_type/item_id instead of a record type.
     const shape = name.endsWith(".thread-items.jsonl")
       ? {
           item_id: expect.any(String),

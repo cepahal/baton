@@ -41,7 +41,6 @@ describe("MemoryEventLog", () => {
   });
 
   it("keeps the same event id in two sessions (ids are unique per session)", () => {
-    // A forked Codex thread repeats its parent's item ids.
     const log = new MemoryEventLog({ maxBytes: 1024 * 1024 });
     log.append(ev("parent", "item_1:0"), false);
     const other = { ...ev("fork", "item_1:0"), sessionId: SESSION_B };
@@ -61,7 +60,7 @@ describe("MemoryEventLog", () => {
     expect(log.lastSeq).toBe(10);
     expect(texts(log, 0).map((t) => t[0])).toEqual(["8", "9"]);
     expect(texts(log, 9).map((t) => t[0])).toEqual(["9"]);
-    expect(evictions).toHaveLength(1); // warns once, not on every append
+    expect(evictions).toHaveLength(1);
   });
 
   it("forgets the ids of dropped events", () => {

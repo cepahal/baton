@@ -11,11 +11,9 @@ const AGENT_NAMES = {
 export type NoteHeader = {
   sender: string;
   to: { sessionId: string; user?: string | undefined; agent: keyof typeof AGENT_NAMES };
-  /** ISO time the draft was made. */
   at: string;
 };
 
-/** A sticky note as handoff markdown. Pure; the sender edits the result. */
 export function renderNote(header: NoteHeader, note: Note): string {
   const to = `${header.to.user ?? "someone"}'s ${AGENT_NAMES[header.to.agent]} session \`${header.to.sessionId.slice(0, 8)}\``;
   const out = [

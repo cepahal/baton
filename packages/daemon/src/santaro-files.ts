@@ -21,7 +21,6 @@ const ToolResult = z.object({
 const CLAUDE_EDITS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
 const AGY_EDITS = new Set(["write_to_file", "replace_file_content", "multi_replace_file_content"]);
 
-/** Only structured, successful writes become evidence for a shared-file link. */
 export class SantaroFiles {
   #partial = "";
   #skip = false;

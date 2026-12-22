@@ -122,14 +122,12 @@ export type CliResult =
   | { command: "local"; action: LocalAction }
   | { command: "error"; message: string };
 
-/** Environment variables the CLI reads, validated like the flags. */
 const Env = z.object({
   BATON_TOKEN: z.string().min(1).optional(),
   BATON_SUMMARIZER: z.string().min(1).optional(),
   BATON_SUMMARIZER_MODEL: z.string().min(1).optional(),
   BATON_OLLAMA_URL: z.string().min(1).optional(),
   BATON_REMOTE: z.string().min(1).optional(),
-  /** Where `pnpm baton …` was typed: pnpm runs scripts from the repo root, and says where it came from here. */
   INIT_CWD: z.string().min(1).optional(),
 });
 
@@ -151,7 +149,6 @@ const ReplayArgs = z.object({
   logLevel: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
 });
 
-/** Parses `baton` arguments (without the node and script paths). Never throws. */
 export function parseCli(
   argv: readonly string[],
   env: Record<string, string | undefined> = process.env,
@@ -246,7 +243,6 @@ export function parseCli(
         if (token === undefined) {
           return { command: "error", message: "serve needs the team token in BATON_TOKEN" };
         }
-        // Existing explicit bind addresses continue to select direct transport.
         const transport = values.transport ?? (values.host === undefined ? "tunnel" : "tailscale");
         if (transport !== "tunnel" && transport !== "tailscale") {
           return { command: "error", message: "--transport must be tunnel or tailscale" };
@@ -381,7 +377,6 @@ function parse(argv: readonly string[]) {
   });
 }
 
-/** `share`, `doctor` and the other commands that act on this machine and exit. */
 function localCommand(
   command: "share" | "unshare" | "sharing" | "pause" | "resume" | "doctor" | "report" | "version",
   rest: readonly string[],
@@ -402,7 +397,6 @@ function localCommand(
   switch (command) {
     case "share":
     case "unshare":
-      // Relative to where the user typed it, even through `pnpm baton`.
       return {
         command: "local",
         action: { kind: command, dir: resolve(initCwd ?? ".", rest[0] ?? "."), sharingFile },
@@ -438,7 +432,6 @@ function localCommand(
   }
 }
 
-/** `baton handoff apply|start <id>`: run in the folder a handoff was accepted into. */
 function handoffCommand(
   rest: readonly string[],
   values: Record<string, unknown>,
@@ -469,7 +462,6 @@ function handoffCommand(
   };
 }
 
-/** `baton pair`: a fresh one-time link that pairs a browser with this machine. */
 function pairCommand(
   rest: readonly string[],
   values: Record<string, unknown>,
@@ -506,11 +498,9 @@ function firstSet(values: Record<string, unknown>, flags: readonly string[]): st
   return flags.find((f) => values[f] !== undefined);
 }
 
-/** `bufferSize` → `buffer-size`; `maxGap` → `max-gap`. */
 const flagName = (key: PropertyKey | undefined) =>
   String(key ?? "").replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 
-/** Runs the CLI; resolves once the command has started (start/serve then run until a signal). */
 export async function main(argv: readonly string[]): Promise<void> {
   const result = parseCli(argv);
   if (result.command === "help") {
@@ -558,7 +548,6 @@ export async function main(argv: readonly string[]): Promise<void> {
   );
   let close: Close;
   try {
-    // A refused daemon won't be taken until something changes here: say so and stop.
     close = await runService({
       start: (onRefused) => startCommand(result, logger, onRefused),
       report: (message) =>
@@ -645,7 +634,6 @@ async function startCommand(
   };
 }
 
-/** Registration is best effort: Baton runs without the agentlink registry. */
 function register(url: string, logger: Logger): () => void {
   try {
     return registerBaton(url.replace(/\/+$/, ""));

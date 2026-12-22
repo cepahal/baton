@@ -18,7 +18,6 @@ namespace BatonDesktop {
         readonly Uri origin;
         readonly bool portable;
         readonly Uri sidebarUrl;
-        // The opening animation plays from the built web app while the daemon starts.
         const string LoaderHost = "baton-app.local";
         bool pageReady, daemonReady;
         string failure;
@@ -100,7 +99,6 @@ namespace BatonDesktop {
             view.CoreWebView2.PostWebMessageAsString(new JavaScriptSerializer().Serialize(message));
         }
 
-        /** Tells the opening page how loading went, once both it and the daemon are ready. */
         void Announce() {
             if (!pageReady) return;
             if (failure != null) Post(new { type = "baton:error", message = failure });
@@ -110,7 +108,6 @@ namespace BatonDesktop {
         async Task Open() {
             try {
                 var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Baton","Desktop");
-                // No rubber-band overscroll: the window should stay put when a scroll hits an edge.
                 var options = new CoreWebView2EnvironmentOptions("--disable-features=ElasticOverscroll");
                 var env = await CoreWebView2Environment.CreateAsync(null,data,options);
                 view.DefaultBackgroundColor = Color.Black;
@@ -134,7 +131,6 @@ namespace BatonDesktop {
                         var message = new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(raw);
                         object field;
                         var type = message.TryGetValue("type", out field) ? field as string : null;
-                        // Echoed back so each picker in the page only takes its own answer.
                         var purpose = message.TryGetValue("purpose", out field) ? field as string : null;
                         if (type == "opening-ready") { pageReady = true; Announce(); return; }
                         if (type == "opening-done") { view.Source = origin; return; }
@@ -167,7 +163,6 @@ namespace BatonDesktop {
                             Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
                         }
                     } catch {
-                        // Ignore malformed or unopenable path messages.
                     }
                 };
                 view.BringToFront();

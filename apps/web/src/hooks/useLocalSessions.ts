@@ -19,9 +19,7 @@ export function useLocalPoll<T>(path: string | undefined, delay: number): T | un
         const response = await batonFetch(path, { signal: controller.signal, cache: "no-store" });
         if (response.ok) setResult({ path, data: (await response.json()) as T });
         if (response.status === 404) return;
-      } catch {
-        // The daemon may still be starting.
-      }
+      } catch {}
       if (!controller.signal.aborted) next = setTimeout(poll, delay);
     };
     void poll();

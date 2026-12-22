@@ -9,7 +9,6 @@ import { z } from "zod";
 import { availableAgentChoices } from "./agent-catalog.js";
 import type { AgentCommand } from "./agentlink.js";
 import { isDirectLoopback } from "./auth.js";
-import { santaroServer } from "./delegation.js";
 import type { BatonApp } from "./handoff-routes.js";
 import type { LocalSessions } from "./local-sessions.js";
 import { type Notifier, osNotify } from "./notify.js";
@@ -32,6 +31,7 @@ import {
 } from "./resource-gate.js";
 import { readSantaroClaims } from "./santaro.js";
 import { mcpPayload, SantaroMcpClient } from "./santaro-mcp-client.js";
+import { santaroServer } from "./santaro-server.js";
 import {
   resolveSharedPathAsync,
   sharedWorkspaceIdAsync,
@@ -57,13 +57,10 @@ import {
   taskPatch,
 } from "./workspace-sync.js";
 
-/** Spoken by `/remote/v1/hello`; bump when remote machines of different builds can no longer talk. */
 export const REMOTE_PROTOCOL_VERSION = 1;
 const MAX_KEPT_TERMINAL_TASKS = 200;
 const MAX_PENDING_PAIR_REQUESTS_PER_MINUTE = 5;
-/** Per source address, across every /remote/v1 route (task polling is a few per second at most). */
 const MAX_REMOTE_REQUESTS_PER_MINUTE = 300;
-/** A peer's reply is never larger than this; a bigger body is refused rather than buffered. */
 export const MAX_RESPONSE_BYTES = 1_000_000;
 
 const Backend = z.enum(["claude-code", "codex", "antigravity", "opencode", "local"]);
@@ -140,7 +137,6 @@ const RemoteTask = z.object({
     .max(64),
   santaroTaskId: z.string().optional(),
   claims: SantaroClaims.optional(),
-  /** Admin-workspace mode: the branch the admin put this task's changes on, or why not. */
   integration: z.string().max(2000).optional(),
   result: z.string().max(256_000).optional(),
   error: z.string().max(4000).optional(),
@@ -198,7 +194,6 @@ const PushEnvelope = z.object({
   message: z.string().max(4000),
 });
 const TaskIdEnvelope = z.object({ type: z.enum(["task_status", "task_cancel"]), id: z.uuid() });
-/** A Tailscale StableNodeID such as `n7nRw1xH7J11CNTRL`; it must still match an online peer. */
 const PairId = z.object({ id: z.string().min(1).max(256) });
 const Hello = z.object({ baton: z.literal(true), protocol: z.number().int() });
 const Approval = z.object({ decision: z.enum(["yes", "no"]) });
@@ -210,11 +205,6 @@ type RemoteChoice = {
   classification: "open" | "non-open" | "unknown";
   efforts: string[];
 };
-/**
- * The remote tasks file. Version 0 was the bare `{ version: 1, tasks }` object
- * with a hard 256 cap. Tasks are checked one by one, so one bad record never
- * stops the daemon, and finished tasks are pruned to the newest 200.
- */
 export const REMOTE_TASKS_FILE: VersionedSpec<RemoteTaskRecord[]> = {
   what: "remote tasks",
   version: 1,
@@ -229,7 +219,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Keeps every unfinished task and only the newest finished ones. */
 export function pruneTasks(tasks: RemoteTaskRecord[], keep = MAX_KEPT_TERMINAL_TASKS) {
   const finished = tasks
     .filter((task) => isTerminal(task.state))
@@ -247,7 +236,6 @@ function santaroBackend(backend: z.infer<typeof Backend>): string {
 
 export function remoteChoices(env: NodeJS.ProcessEnv = process.env): RemoteChoice[] {
   if (!santaroServer(env)) return [];
-  // A CLI that isn't installed here is listed as unavailable; never advertise it as runnable.
   const found = availableAgentChoices(env).filter((choice) => choice.available);
   const providers = new Set(found.map((choice) => choice.backend));
   const classifications = (() => {
@@ -271,9 +259,7 @@ export function remoteChoices(env: NodeJS.ProcessEnv = process.env): RemoteChoic
         label: "Antigravity · Santaro configured model",
         efforts: ["default"],
       },
-      { backend: "opencode", label: "OpenCode · Santaro configured model", efforts: ["default"] },
     ];
-  // Santaro's run_local drives this machine's own local model (Ollama, LM Studio, …).
   candidates.push({
     backend: "local",
     label: "Local model · Santaro run_local",
@@ -288,17 +274,10 @@ export function remoteChoices(env: NodeJS.ProcessEnv = process.env): RemoteChoic
         configured === "open" || configured === "non-open" ? configured : "unknown";
       return { id, label, backend, classification, efforts };
     });
-  // Each concrete model this machine knows for a backend Santaro can route to by name.
   const namedChoices: RemoteChoice[] = [];
   for (const choice of found) {
     if (!choice.model) continue;
-    if (
-      choice.backend !== "claude-code" &&
-      choice.backend !== "codex" &&
-      choice.backend !== "opencode"
-    ) {
-      continue;
-    }
+    if (choice.backend !== "claude-code" && choice.backend !== "codex") continue;
     const id = `remote:${choice.backend}:${choice.model}`;
     const configured = classifications[id] ?? classifications[choice.id];
     namedChoices.push({
@@ -312,13 +291,11 @@ export function remoteChoices(env: NodeJS.ProcessEnv = process.env): RemoteChoic
   return [...configuredChoices, ...namedChoices];
 }
 
-/** The model name in a `remote:<backend>:<model>` id, or undefined for `remote:<backend>`. */
 export function remoteModelName(modelId: string): string | undefined {
   const match = /^remote:[^:]+:(.+)$/.exec(modelId);
   return match?.[1];
 }
 
-/** Reads a JSON body of at most `max` bytes; rejects (without buffering the rest) when it is larger. */
 async function readJsonBounded(response: Response, max: number): Promise<unknown> {
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > max) {
@@ -361,42 +338,27 @@ function eventAgent(backend: RemoteTaskRecord["backend"]): BatonEvent["agent"] {
 }
 
 export type RemoteComputeOptions = {
-  /** Shows the OS notification for a new incoming pairing request. */
   notify?: Notifier;
-  /** Where the local viewer is, for the notification. */
   viewerUrl?: () => string;
-  /** Reads Tailscale's status; replaceable in tests. */
   tailnet?: (env: NodeJS.ProcessEnv) => Promise<TailnetStatus>;
-  /** Calls a paired or candidate peer; replaceable in tests. */
   fetch?: typeof fetch;
-  /** The clock for retry throttling; replaceable in tests. */
   now?: () => number;
-  /** Starts the Tailscale listener (default: `server.listen` on the address); replaceable in tests. */
   listen?: (server: FastifyInstance, address: string, port: number) => Promise<unknown>;
-  /** Starts the Santaro MCP client for a task; replaceable in tests. */
   santaroClient?: (command: AgentCommand, env: NodeJS.ProcessEnv) => SantaroClient;
-  /** Measures this machine's resources (default: a rolling local sample); replaceable in tests. */
   sampleResources?: () => Promise<ResourceSnapshot>;
 };
 
-/** What a remote task needs from the Santaro MCP client. */
 export type SantaroClient = Pick<SantaroMcpClient, "initialize" | "callTool" | "close">;
 
 const EMPTY_TAILNET: TailnetStatus = { running: false, peers: [] };
 const REFRESH_MS = 5000;
 const HELLO_TTL_MS = 20_000;
 
-/**
- * The opt-in shared-compute service (`baton start --remote`). Its remote
- * listener binds only to a local Tailscale address. Every remote request is
- * identity-signed and paired-peer checked.
- */
 export class RemoteCompute {
   readonly #tasks = new Map<string, TargetTask>();
   readonly #controllers = new Map<string, AbortController>();
   readonly #clients = new Map<string, SantaroClient>();
   readonly #root: string | undefined;
-  /** Admin-workspace mode: the admin's machine ID when this machine follows one. */
   readonly #admin: string | undefined;
   readonly #isAdmin: boolean;
   readonly #taskFile: string;
@@ -430,7 +392,6 @@ export class RemoteCompute {
   ) {
     this.#admin = env.BATON_WORKSPACE_ADMIN?.trim() || undefined;
     this.#isAdmin = env.BATON_WORKSPACE_ROLE === "admin";
-    // A follower's root is its local mirror of the admin's repositories.
     this.#root =
       env.BATON_SHARED_WORKSPACE_ROOT?.trim() ||
       (this.#admin ? join(stateDir, "workspace-mirror") : undefined);
@@ -439,11 +400,6 @@ export class RemoteCompute {
     this.#restoreTasks(restored);
   }
 
-  /**
-   * Loads the machine identity, the paired peers and the saved tasks. If any of
-   * them cannot be loaded, shared compute stays off (and says why in the log);
-   * the rest of the daemon is unaffected.
-   */
   static async create(
     stateDir: string,
     sessions: LocalSessions,
@@ -500,9 +456,7 @@ export class RemoteCompute {
             { task_id: item.record.santaroTaskId },
             AbortSignal.timeout(1500),
           );
-        } catch {
-          // Killing the target-side MCP process below is the fallback on shutdown.
-        }
+        } catch {}
       }
       controller.abort();
       client?.close(true);
@@ -534,7 +488,6 @@ export class RemoteCompute {
     this.#tailnet = await (this.options.tailnet ?? readTailscaleStatus)(this.env);
   }
 
-  /** In admin mode every machine names the workspace after its admin, so no ID needs typing. */
   async #readWorkspaceId(root: string) {
     if (this.#isAdmin) return `admin:${this.identity.machineId}`;
     if (this.#admin) {
@@ -544,7 +497,6 @@ export class RemoteCompute {
     return sharedWorkspaceIdAsync(root, this.env.BATON_SHARED_WORKSPACE_ID);
   }
 
-  /** Probes the shared workspace in the background; `status()` only ever reads the result. */
   async #refreshWorkspace() {
     const root = this.#root;
     if (!root) return;
@@ -567,12 +519,10 @@ export class RemoteCompute {
     }
   }
 
-  /** Runs one background pass now (the interval does this every few seconds; tests call it directly). */
   refreshNow(): Promise<void> {
     return this.#refresh();
   }
 
-  /** One background pass: Tailscale, listener, peer addresses, revoke notices, hello probes, workspace. */
   async #refresh() {
     if (this.#refreshing || this.#closed) return;
     this.#refreshing = true;
@@ -592,7 +542,6 @@ export class RemoteCompute {
     }
   }
 
-  /** Binds the listener once a Tailscale address exists, and moves it when the address changes. */
   async #syncListener() {
     if (this.#closed) return;
     const address = this.#tailnet.running
@@ -629,7 +578,6 @@ export class RemoteCompute {
     }
   }
 
-  /** A paired machine keeps its identity when Tailscale gives it a new address; follow it by node ID. */
   #followPeers() {
     if (!this.#tailnet.running || !this.#tailnet.peers.length) return;
     for (const peer of this.peers.snapshot().peers) {
@@ -646,7 +594,6 @@ export class RemoteCompute {
     }
   }
 
-  /** Delivers revoke notices queued while the other machine was unreachable. */
   async #retryRevokes() {
     for (const notice of this.peers.revokeQueue()) {
       const node = this.#tailnet.peers.find((item) => item.addresses.includes(notice.address));
@@ -664,7 +611,6 @@ export class RemoteCompute {
         notice.identity,
       );
     } catch (error) {
-      // The other side already forgot us: nothing left to tell it.
       if (!(error instanceof Error && error.message.includes("not paired with Baton")))
         return false;
     }
@@ -672,7 +618,6 @@ export class RemoteCompute {
     return true;
   }
 
-  /** Asks every online, unpaired Tailscale machine whether it runs Baton (unauthenticated hello). */
   async #probeHello() {
     if (!this.#tailnet.running) return;
     const now = Date.now();
@@ -701,7 +646,6 @@ export class RemoteCompute {
     );
   }
 
-  /** Cached view: never touches Tailscale or the shared workspace itself. */
   status(): Record<string, unknown> {
     const tailnet = this.#tailnet;
     const paired = this.peers.snapshot();
@@ -820,9 +764,7 @@ export class RemoteCompute {
       try {
         await this.#post(pending.target.address, "/remote/v1/pair/reject", rejection);
         remoteNotified = true;
-      } catch {
-        // Local decline takes effect immediately, even when the peer is offline.
-      }
+      } catch {}
       return reply.send({ ok: true, remoteNotified });
     });
     app.post<{ Params: { id: string } }>("/local/remote/peers/:id/revoke", async (req, reply) => {
@@ -830,8 +772,6 @@ export class RemoteCompute {
       const peer = this.peers.find(req.params.id);
       if (!peer) return reply.code(404).send({ error: "Paired machine not found." });
       this.peers.revoke(peer.identity.machineId);
-      // Local revocation is effective immediately. The signed notice is queued and retried
-      // until the peer is reachable, so it cannot keep believing it is still paired.
       this.peers.queueRevoke(peer);
       const remoteNotified = await this.#sendRevoke({
         machineId: peer.identity.machineId,
@@ -1015,7 +955,6 @@ export class RemoteCompute {
         });
         return reply.code(409).send({ task: this.#publicTask(item.record) });
       }
-      // Claim the task before awaiting: a second click (or request) now sees "starting" and gets a 409.
       this.#update(item, { state: "starting" });
       let current: ResourceSnapshot;
       try {
@@ -1098,7 +1037,6 @@ export class RemoteCompute {
     });
   }
 
-  /** The Tailscale-facing routes; public so tests can drive them without a Tailscale interface. */
   registerRemoteRoutes(app: FastifyInstance) {
     const tailscaleOnly = async (
       req: { ip: string },
@@ -1107,12 +1045,10 @@ export class RemoteCompute {
       if (!isTailscaleAddress(req.ip)) return reply.code(404).send();
     };
     app.addHook("onRequest", tailscaleOnly);
-    // Every route is limited per source address, before any signature or disk work.
     app.addHook("onRequest", async (req, reply) => {
       if (!this.#requestLimiter.allow(req.ip, this.#now()))
         return reply.code(429).send({ error: "Too many requests; slow down." });
     });
-    // Says only that Baton is here, so the pairing list can show which Tailscale machines run it.
     app.get("/remote/v1/hello", async () => ({ baton: true, protocol: REMOTE_PROTOCOL_VERSION }));
     app.post("/remote/v1/pair/request", async (req, reply) => {
       if (!this.#pairLimiter.allow(req.ip, this.#now()))
@@ -1242,7 +1178,6 @@ export class RemoteCompute {
         await verifySharedWorkspaceAsync(this.#root);
         if (this.#tasks.has(payload.id)) throw new Error("This remote task ID was already used.");
         if (this.#admin) {
-          // Followers pull the folder from the admin when the task starts.
           relativeWorkspacePath(payload.workingDirectory);
         } else {
           const workingDir = await resolveSharedPathAsync(this.#root, payload.workingDirectory);
@@ -1477,7 +1412,6 @@ export class RemoteCompute {
   }
 
   async #execute(item: TargetTask) {
-    // Already running (or being started) for this task: never launch a second model.
     if (item.client || item.cancel || this.#controllers.has(item.record.id)) return;
     if (isTerminal(item.record.state)) return;
     const controller = new AbortController();
@@ -1620,7 +1554,6 @@ export class RemoteCompute {
     }
   }
 
-  /** Follower: fetch the task's folder from the admin into a fresh worktree. */
   async #pullFromAdmin(item: TargetTask) {
     const root = this.#root as string;
     const admin = this.peers.find(this.#admin as string);
@@ -1643,7 +1576,6 @@ export class RemoteCompute {
     return { repo: reply.repo, commit: reply.commit, workingDir: sub ? join(tree, sub) : tree };
   }
 
-  /** Follower: send the task's changes back; the admin puts them on a branch. */
   async #pushToAdmin(item: TargetTask, pulled: { repo: string; commit: string }) {
     const admin = this.peers.find(this.#admin as string);
     if (!admin || !this.#root) return;
@@ -1768,9 +1700,7 @@ export class RemoteCompute {
           { task_id: item.record.santaroTaskId },
           AbortSignal.timeout(1500),
         );
-      } catch {
-        /* process termination below still cancels the local task */
-      }
+      } catch {}
     }
     item.cancel?.abort();
     client?.close(true);
@@ -1804,9 +1734,7 @@ export class RemoteCompute {
           approvalEvents: incoming.data.approvalEvents,
           claims: incoming.data.claims,
         });
-      } catch {
-        // Preserve the last verified state; a later poll can recover after a transient disconnect.
-      }
+      } catch {}
     }
   }
 
@@ -1918,7 +1846,6 @@ export class RemoteCompute {
     const seq = (this.#seq.get(id) ?? 0) + 1;
     this.#seq.set(id, seq);
     const task = item.record;
-    // Lexical only: the path was validated when the task arrived, and this runs on every state change.
     const projectPath = this.#root
       ? resolve(this.#root, task.workingDirectory)
       : task.workingDirectory;
@@ -1973,7 +1900,6 @@ export class RemoteCompute {
       if (task !== raw) interrupted.push(item);
     }
     this.#saveTasks();
-    // Only tasks this restart cut off are news; the finished history stays quiet.
     for (const item of interrupted)
       this.#emit(item, `Restored remote task as ${item.record.state.replaceAll("_", " ")}.`);
   }
@@ -2000,6 +1926,5 @@ function stateOf(item: TargetTask): RemoteTaskRecord["state"] {
 }
 
 function isTerminal(state: RemoteTaskRecord["state"]) {
-  // A disconnected outgoing task can be reconciled from its worker after reconnect.
   return ["completed", "failed", "cancelled", "denied"].includes(state);
 }

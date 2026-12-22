@@ -3,30 +3,13 @@ import { dirname } from "node:path";
 import type { Logger } from "pino";
 import { z } from "zod";
 
-/**
- * How one saved JSON file is versioned. Files are written as
- * `{ "version": n, "data": … }`. A file without that envelope is version 0:
- * the bare format every store wrote before versioning existed.
- */
 export type VersionedSpec<T> = {
-  /** Used in log messages, e.g. "notes". */
   what: string;
-  /** Version written by this build. */
   version: number;
-  /**
-   * `migrations[n]` turns version-n data into version n+1, so there is one
-   * per version below `version`. Each step only reshapes; `parse` validates.
-   */
   migrations: readonly ((data: unknown) => unknown)[];
-  /**
-   * Reads current-version data leniently: records that fail their schema are
-   * skipped and counted, never fatal. Undefined when the shape is wrong as a
-   * whole (e.g. not an array).
-   */
   parse(data: unknown): { value: T; dropped: number } | undefined;
 };
 
-/** The saved file was written by a newer Baton; loading it would lose what it knows. */
 export class NewerFileError extends Error {
   constructor(
     readonly file: string,
@@ -44,20 +27,6 @@ const Envelope = z.object({ version: z.number().int().nonnegative(), data: z.unk
 
 const stamp = (now: Date) => now.toISOString().replace(/[:.]/g, "-");
 
-/**
- * Loads a versioned file: missing means `undefined`. Never loses data on the
- * way in:
- *
- * - unreadable JSON, or data of the wrong shape, is renamed aside to
- *   `<file>.corrupt-<time>` before starting empty, so the next save can't
- *   overwrite it;
- * - an older version is copied to `<file>.v<n>.bak`, then migrated;
- * - records skipped as invalid are kept in a `<file>.dropped-<time>` copy;
- * - a newer version throws `NewerFileError` (the caller should refuse to start).
- *
- * Read errors other than "missing" (permissions, I/O) are thrown too: starting
- * empty would mean overwriting the file on the next save.
- */
 export async function loadVersioned<T>(
   file: string,
   spec: VersionedSpec<T>,
@@ -138,7 +107,6 @@ async function setAside(
   );
 }
 
-/** Writes `{ version, data }` atomically (temp file, then rename). */
 export async function saveVersioned(file: string, version: number, data: unknown): Promise<void> {
   await mkdir(dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
@@ -146,7 +114,6 @@ export async function saveVersioned(file: string, version: number, data: unknown
   await rename(tmp, file);
 }
 
-/** `parse` for an array of records: each checked alone, invalid ones skipped, at most `max` kept. */
 export function parseRecords<S extends z.ZodType>(
   schema: S,
   max: number,

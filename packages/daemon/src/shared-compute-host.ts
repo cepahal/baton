@@ -8,23 +8,12 @@ import type { LocalSessions } from "./local-sessions.js";
 import { RemoteCompute, type RemoteComputeOptions } from "./remote-compute.js";
 import { loadVersioned, saveVersioned, type VersionedSpec } from "./versioned-file.js";
 
-/**
- * Shared compute, switched on and configured from the app. `baton start
- * --remote` (or BATON_REMOTE=1) still forces it on; otherwise the saved
- * setting decides. Off means no Tailscale listener and no RemoteCompute.
- */
 export const SharedComputeSettings = z.object({
   enabled: z.boolean().default(false),
-  /**
-   * admin: this machine owns the workspace folder; followers pull from it.
-   * follower: pull from the paired machine `admin`.
-   * mounted: every machine mounts the same SMB share at `root` (legacy).
-   */
   mode: z.enum(["admin", "follower", "mounted"]).default("admin"),
   root: z.string().max(4096).optional(),
   admin: z.string().max(128).optional(),
   workspaceId: z.string().max(256).optional(),
-  /** `remote:<backend>` → openness, gating non-open models on busy machines. */
   classifications: z.record(z.string().max(256), z.enum(["open", "non-open"])).default({}),
 });
 export type SharedComputeSettings = z.infer<typeof SharedComputeSettings>;
@@ -32,7 +21,6 @@ export type SharedComputeSettings = z.infer<typeof SharedComputeSettings>;
 export const SHARED_COMPUTE_FILE: VersionedSpec<SharedComputeSettings> = {
   what: "shared compute settings",
   version: 1,
-  // Version 0 never existed on disk; a bare object is read as-is.
   migrations: [(data) => data],
   parse(data) {
     const parsed = SharedComputeSettings.safeParse(data);
@@ -40,7 +28,6 @@ export const SHARED_COMPUTE_FILE: VersionedSpec<SharedComputeSettings> = {
   },
 };
 
-/** Settings → the env RemoteCompute reads. Values from the real env win for the legacy path. */
 export function sharedComputeEnv(
   settings: SharedComputeSettings,
   base: NodeJS.ProcessEnv,
@@ -83,7 +70,6 @@ export class SharedComputeHost {
     readonly stateDir: string,
     readonly sessions: LocalSessions,
     readonly logger: Logger,
-    /** `--remote` / BATON_REMOTE=1: on regardless of the saved setting. */
     readonly forced: boolean,
     readonly options: RemoteComputeOptions = {},
     readonly env: NodeJS.ProcessEnv = process.env,
@@ -135,7 +121,6 @@ export class SharedComputeHost {
     const run = this.#chain.then(async () => {
       this.#settings = next;
       await saveVersioned(this.#file, SHARED_COMPUTE_FILE.version, next);
-      // Restart so a new mode, folder or admin takes effect.
       await this.#disable();
       if (this.forced || next.enabled) await this.#enable();
     });
@@ -156,7 +141,6 @@ export class SharedComputeHost {
       if (!input.success)
         return reply.code(400).send({ error: "Invalid shared compute settings." });
       const next = input.data;
-      // Pairing works before a workspace is chosen, so neither folder nor admin is required yet.
       try {
         await this.#apply(next);
       } catch (error) {

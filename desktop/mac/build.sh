@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Build an unsigned Baton.app bundle on macOS with Node, pnpm, and Xcode Command Line Tools.
-# Santaro and Keegan are separate downloads: they find Baton through the agentlink registry.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -44,11 +42,3 @@ cp -R "$APP" "$ROOT/dist/Baton.app"
 
 echo "Packaged unsigned $ROOT/dist/Baton.app"
 echo "Note: signing and notarization are not run automatically."
-# Optional distribution steps (run manually with an Apple Developer ID certificate):
-#   codesign --force --options runtime --timestamp --sign "Developer ID Application: <Your Name> (<TEAM_ID>)" \
-#     "$ROOT/dist/Baton.app/Contents/Resources/runtime/node"
-#   codesign --force --options runtime --timestamp --sign "Developer ID Application: <Your Name> (<TEAM_ID>)" \
-#     "$ROOT/dist/Baton.app"
-#   ditto -c -k --keepParent "$ROOT/dist/Baton.app" "$ROOT/dist/Baton-macos.zip"
-#   xcrun notarytool submit "$ROOT/dist/Baton-macos.zip" --keychain-profile "baton-notary" --wait
-#   xcrun stapler staple "$ROOT/dist/Baton.app"

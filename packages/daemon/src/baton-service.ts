@@ -5,7 +5,6 @@ import { type DesktopLauncher, readService, writeService } from "./agentlink.js"
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-/** Resolves the desktop app launcher (`BATON_DESKTOP_APP` or the packaged location). */
 export function resolveDesktopLauncher(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
@@ -16,10 +15,8 @@ export function resolveDesktopLauncher(
   if (fromEnv) {
     candidates.push(resolve(fromEnv));
   } else if (platform === "darwin") {
-    // Baton.app/Contents/Resources/packages/daemon/dist -> Baton.app/Contents/MacOS/Baton
     candidates.push(resolve(baseDir, "../../../../MacOS/Baton"));
   } else if (platform === "win32") {
-    // Baton/packages/daemon/dist -> Baton/Baton.exe
     candidates.push(resolve(baseDir, "../../../Baton.exe"));
   }
   for (const candidate of candidates) {
@@ -35,11 +32,6 @@ export function resolveDesktopLauncher(
   return undefined;
 }
 
-/**
- * Registers this daemon in the agentlink registry, so Santaro can open the
- * Baton sidebar and start the daemon when it is not running. Returns a function
- * that clears the live parts (pid, endpoint) again on shutdown.
- */
 export function registerBaton(
   url: string,
   home?: string,

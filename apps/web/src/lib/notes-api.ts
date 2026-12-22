@@ -13,7 +13,6 @@ import { batonFetch } from "./mcp-app.js";
 
 export const NOTE_COLORS: readonly NoteColor[] = ["yellow", "pink", "orange", "blue"];
 
-/** A note's color when it's stuck up: any of the four, at random. */
 export function randomNoteColor(random: () => number = Math.random): NoteColor {
   return NOTE_COLORS[Math.floor(random() * NOTE_COLORS.length) % NOTE_COLORS.length] ?? "yellow";
 }
@@ -64,7 +63,6 @@ export async function deleteNote(id: string, personal = false): Promise<void> {
   if (!res.ok && res.status !== 404) throw await failure(res, "Couldn't remove the note");
 }
 
-/** Uploads one file to the hub; returns it as a note file. */
 export async function uploadFile(file: File): Promise<NoteFile> {
   if (file.size > NOTE_FILE_MAX_BYTES) {
     throw new Error(`${file.name} is over ${NOTE_FILE_MAX_BYTES / (1024 * 1024)} MB`);
@@ -76,14 +74,12 @@ export async function uploadFile(file: File): Promise<NoteFile> {
   });
   if (!res.ok) throw await failure(res, `Couldn't upload ${file.name}`);
   const { sha256, size, image } = BlobResponse.parse(await res.json());
-  // The hub read the bytes: use its image type, and never label a non-image as one.
   const claimed = (file.type || "application/octet-stream").slice(0, 100);
   const mime =
     image ?? (claimed.toLowerCase().startsWith("image/") ? "application/octet-stream" : claimed);
   return { sha256, name: (file.name || "file").slice(0, 200), mime, size };
 }
 
-/** Where a note file is served: inline for images, a download otherwise. */
 export function blobUrl(f: NoteFile, download = false): string {
   const q = new URLSearchParams({ type: f.mime, name: f.name });
   if (download) q.set("download", "1");

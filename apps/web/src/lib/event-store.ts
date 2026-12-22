@@ -12,15 +12,9 @@ class SessionLog {
 }
 
 export type EventStoreOptions = {
-  /** Runs a flush later; batches notifications (the app uses requestAnimationFrame). */
   schedule?: (flush: () => void) => void;
 };
 
-/**
- * Every event received, per session, ordered by `event.seq` and de-duplicated
- * by `event.id` (replays after a reconnect or daemon restart repeat events).
- * Listeners are notified once per batch, not once per event.
- */
 export class EventStore {
   readonly #sessions = new Map<string, SessionLog>();
   readonly #listeners = new Map<string, Set<Listener>>();
@@ -34,7 +28,6 @@ export class EventStore {
     this.#schedule = options.schedule ?? queueMicrotask;
   }
 
-  /** Adds one event; false if it was already there. */
   add(event: BatonEvent): boolean {
     let log = this.#sessions.get(event.sessionId);
     if (!log) {
@@ -51,7 +44,6 @@ export class EventStore {
     return true;
   }
 
-  /** Forgets a session (removed from the hub); its listeners see it empty. */
   remove(sessionId: string): void {
     if (!this.#sessions.delete(sessionId)) return;
     this.#dirty.add(sessionId);
@@ -59,7 +51,6 @@ export class EventStore {
     this.#requestFlush();
   }
 
-  /** A session's events. The same array until the session changes. */
   events(sessionId: string): readonly BatonEvent[] {
     const log = this.#sessions.get(sessionId);
     if (!log) return EMPTY;
@@ -70,7 +61,6 @@ export class EventStore {
     return log.snapshot;
   }
 
-  /** `ts` of a session's newest event, if any. */
   lastTs(sessionId: string): string | undefined {
     return this.#sessions.get(sessionId)?.events.at(-1)?.ts;
   }
@@ -79,7 +69,6 @@ export class EventStore {
     return [...this.#sessions.keys()];
   }
 
-  /** Called after a batch that changed `sessionId`. */
   subscribe(sessionId: string, listener: Listener): () => void {
     let set = this.#listeners.get(sessionId);
     if (!set) {
@@ -93,7 +82,6 @@ export class EventStore {
     };
   }
 
-  /** Called after a batch that added a session the store hadn't seen. */
   subscribeSessions(listener: Listener): () => void {
     this.#sessionListeners.add(listener);
     return () => {
@@ -107,7 +95,6 @@ export class EventStore {
     this.#schedule(() => this.flush());
   }
 
-  /** Notifies listeners of everything added since the last flush. */
   flush(): void {
     this.#scheduled = false;
     const dirty = [...this.#dirty];
@@ -120,7 +107,6 @@ export class EventStore {
   }
 }
 
-/** Appends in the common case; binary-inserts an out-of-order event. */
 function insertBySeq(events: BatonEvent[], event: BatonEvent): void {
   const last = events.at(-1);
   if (!last || last.seq <= event.seq) {

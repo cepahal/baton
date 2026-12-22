@@ -4,20 +4,26 @@ import { metaBool, metaString } from "./meta.js";
 export type FeedRow =
   | { type: "event"; key: string; event: BatonEvent }
   | {
-      /** A run of subagent events, shown as one collapsed group. */
       type: "sidechain";
       key: string;
       agentId: string | undefined;
       events: BatonEvent[];
-    };
+    }
+  | { type: "work"; key: string; events: BatonEvent[]; endedAt: string | undefined };
 
-/**
- * One row per event, except that consecutive subagent (sidechain) events from
- * the same agent fold into one group row (spec: "Subagent (sidechain) events").
- */
 export function buildFeedRows(events: readonly BatonEvent[]): FeedRow[] {
   const rows: FeedRow[] = [];
   for (const event of events) {
+    const last = rows.at(-1);
+    if (metaBool(event, "activity")) {
+      if (last?.type === "work" && last.endedAt === undefined) last.events.push(event);
+      else {
+        const key = `work:${event.id}`;
+        rows.push({ type: "work", key, events: [event], endedAt: undefined });
+      }
+      continue;
+    }
+    if (last?.type === "work") last.endedAt = event.ts;
     if (!metaBool(event, "sidechain")) {
       rows.push({ type: "event", key: event.id, event });
       continue;

@@ -3,13 +3,16 @@ import {
   assignDelegationSlot,
   type DelegationOrder,
   DelegationOrderResponse,
+  type DelegationPicks,
 } from "@baton/core";
 import { useEffect, useState } from "react";
 import { batonFetch } from "../lib/mcp-app.js";
+import { QwenPicks } from "./QwenPicks.js";
 
 const AGENT_DRAG_TYPE = "application/x-baton-delegation-agent";
+const PICKS_REFRESH_MS = 5000;
 const DEFAULT_LABELS = new Map([
-  ["codex:default", "Codex"],
+  ["codex:gpt-6.1-sol", "Codex · gpt-6.1-sol"],
   ["antigravity:default", "agy"],
 ]);
 
@@ -21,6 +24,7 @@ export function DelegationSettings({
   catalogError: string;
 }) {
   const [order, setOrder] = useState<DelegationOrder>();
+  const [picks, setPicks] = useState<DelegationPicks>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [over, setOver] = useState<number>();
@@ -51,7 +55,9 @@ export function DelegationSettings({
             "The running Baton daemon lacks delegation settings. Restart the updated daemon.",
           );
         if (!response.ok) throw new Error("Could not load delegation order.");
-        setOrder(DelegationOrderResponse.parse(await response.json()).order);
+        const loaded = DelegationOrderResponse.parse(await response.json());
+        setOrder(loaded.order);
+        setPicks(loaded.picks);
       } catch (cause) {
         if (!controller.signal.aborted)
           setError(cause instanceof Error ? cause.message : "Could not load delegation order.");
@@ -60,6 +66,19 @@ export function DelegationSettings({
     void load();
     return () => controller.abort();
   }, []);
+
+  const automatic = order?.length === 1;
+  useEffect(() => {
+    if (!automatic) return;
+    const timer = setInterval(() => {
+      void batonFetch("/local/delegation-order", { cache: "no-store" })
+        .then(async (response) => {
+          if (response.ok) setPicks(DelegationOrderResponse.parse(await response.json()).picks);
+        })
+        .catch(() => {});
+    }, PICKS_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [automatic]);
 
   async function assign(slot: number, id: string) {
     if (!order || saving || (!order.includes(id) && !choices.some((choice) => choice.id === id)))
@@ -157,7 +176,7 @@ export function DelegationSettings({
             />
           </svg>
         )}
-        <div
+        <fieldset
           className="delegation-slot"
           draggable={!saving}
           onDragStart={(event) => dragAgent(event, id)}
@@ -192,19 +211,32 @@ export function DelegationSettings({
           >
             ×
           </button>
-        </div>
+        </fieldset>
       </li>
     );
   }
   return (
     <div className="delegation-settings">
       <h2>Delegation order</h2>
-      <p>Project tasks start at the top. If a worker can’t finish, the next one takes over.</p>
+      <p>
+        The model at the top leads and delegates down the list. With only that model listed, Qwen
+        picks the workers for each task. With delegation off, only the lead is used.
+      </p>
       {order && (
         <>
-          <ol className="delegation-slots">{order.map((_, i) => middleSlot(order, i))}</ol>
+          <ol className="delegation-slots">
+            {order.map((_, i) => middleSlot(order, i))}
+            {automatic && <QwenPicks picks={picks} />}
+          </ol>
+          {automatic && picks && (
+            <p className="delegation-why">
+              Last task “{picks.task}”: {picks.reason}.
+            </p>
+          )}
           <div className="delegation-add" {...dropTarget(order.length)}>
-            Drop a worker here to place it last
+            {automatic
+              ? "Drop a worker here to set your own flow"
+              : "Drop a worker here to place it last"}
           </div>
         </>
       )}

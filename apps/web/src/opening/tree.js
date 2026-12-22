@@ -1,23 +1,17 @@
 const OPENING = document.documentElement.hasAttribute("data-opening");
-// While Baton loads, the opening holds on the logo: it bobs and petals keep falling.
-// `doneAt` is the logo-clock second the parent said loading finished.
 const NOT_YET = 1e9;
 const LOAD = { ready: !OPENING, doneAt: NOT_YET };
 if (OPENING)
   window.addEventListener("message", (e) => {
     if (e.source === parent && e.data === "baton:loaded") LOAD.ready = true;
   });
-// The opening fills the screen: the grid widens to its aspect, so the tree's
-// outer branches (cut off by the square demo) come back into view.
 const WIDE = OPENING ? Math.max(1, innerWidth / Math.max(1, innerHeight)) : 1;
 const DURATION = 22.33,
-  // The opening plays 1.5x as fast as the demo.
   SPEED = OPENING ? 1.5 : 1,
   BASE_COLS = 150,
   COLS = Math.round(BASE_COLS * WIDE),
   ROWS = 100,
   PHRASE = "santaro-baton-";
-// Seconds, downward pitch (radians), zoom, screen x/y of the orbit target.
 const CAMERA_KEYFRAMES = [
   [0, 0.04, 1, 0.48, 0.36],
   [8.5, 0.11, 1, 0.48, 0.36],
@@ -36,8 +30,6 @@ const CAMERA_KEYFRAMES = [
   [21.2, 0.22, 0.99, 0.5, 0.4],
   [22.33, 0.25, 0.95, 0.5, 0.36],
 ];
-// One continuous turntable: barely moving while the tree grows, then a steady spin that
-// eases down (but never stops) as the two clouds come round to face the viewer.
 const SPIN = {
   start: 9.5,
   full: 11.5,
@@ -48,7 +40,6 @@ const SPIN = {
   slow: 0.06,
   offset: -0.05,
 };
-// Integral of a smoothstep from a to b: how far a rate that fades in over [a,b] has carried.
 function ramp01(a, b, t) {
   const w = b - a,
     u = Math.min(1, Math.max(0, (t - a) / w));
@@ -60,8 +51,6 @@ function yawAt(t) {
     offset + idle * t + fast * ramp01(start, full, t) - (fast - slow) * ramp01(slowFrom, slowBy, t)
   );
 }
-// The opening stops when the camera has swung round to look square at the back of the tree
-// (half a turn). yawAt only ever grows, so bisect for that moment.
 function backViewTime() {
   let lo = 0,
     hi = DURATION;
@@ -73,7 +62,6 @@ function backViewTime() {
   return hi;
 }
 const OPENING_END = backViewTime();
-// Fritsch-Carlson cubic: velocity stays continuous through keyframes, without overshoot.
 function spline(table) {
   const n = table.length,
     tracks = table[0].slice(1).map((_, j) => {
@@ -101,7 +89,6 @@ function spline(table) {
     );
   };
 }
-// Each row gives the shadow, midtone and sunlit blossom colours.
 const COLOUR_KEYFRAMES = [
   [9, "#ed90b8", "#ffcada", "#fff1f5"],
   [10.2, "#c92a6c", "#ff74b2", "#ffdcec"],
@@ -134,7 +121,6 @@ const signed = () => 2 * rand() - 1,
   TAU = Math.PI * 2;
 const wood = [],
   flowers = [];
-// Sample the surface of a bent, tapered limb. Child limbs start on its centreline.
 function limb(a, b, r0, r1, start, end, bow, level) {
   const dx = b[0] - a[0],
     dy = b[1] - a[1],
@@ -171,14 +157,11 @@ function limb(a, b, r0, r1, start, end, bow, level) {
     }
   }
 }
-// Skeleton and blossom clumps are traced in screen coordinates of the front view.
-// world() undoes the camera so a traced point lands where it was traced, at any depth.
 function world(u, v, z) {
   const s = 1 - z / 2.9;
   return [((u - 0.48) / 1.08) * s, 0.48 + (0.36 - v) * s, z];
 }
 const skeleton = [];
-// Short stubby nubs give the limbs a natural silhouette without a dense lattice.
 function twig(a, angle, length, radius, level, start) {
   const b = [
     a[0] + Math.cos(angle) * length,
@@ -188,7 +171,6 @@ function twig(a, angle, length, radius, level, start) {
   const end = start + 0.35 + rand() * 0.2;
   limb(a, b, radius, radius * 0.55, start, end, signed() * 0.004, level);
 }
-// path: traced [u,v] points. depth: how far the tip swings towards (+) or away from the viewer.
 function bough(path, depth, r0, r1, start, end, spurs = 1) {
   const n = path.length - 1,
     step = (end - start) / n;
@@ -203,8 +185,6 @@ function bough(path, depth, r0, r1, start, end, spurs = 1) {
     limb(a, b, ra, rb, start + step * (i - 1), start + step * i, signed() * 0.008, 1);
     skeleton.push(b);
     const heading = Math.atan2(b[1] - a[1], b[0] - a[0]);
-    // Tufts follow the outer limbs in little fans with a common attachment.
-    // The central leader and inner arms keep their exposed lengths.
     const fans = spurs === 2 && (path[i][0] < 0.34 || path[i][0] > 0.63);
     const count = fans ? Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) * 86) : 0;
     for (let j = 0; j < count; j++) {
@@ -232,7 +212,6 @@ function bough(path, depth, r0, r1, start, end, spurs = 1) {
     for (const side of [-1, 1])
       twig(last, heading + side * 0.45, 0.02 + rand() * 0.016, r1 * 0.65, 2, end - 0.2);
 }
-// A side branch starts at its parent's depth.
 const from = (depth, path) => Object.assign(path, { root: depth });
 bough(
   [
@@ -249,7 +228,6 @@ bough(
   4.32,
   0,
 );
-// Long lower arms carry the smaller, rising limbs.
 bough(
   [
     [0.536, 0.6],
@@ -312,7 +290,6 @@ bough(
   7.72,
   2,
 );
-// The narrow leader rises through the left fan and splits near the top.
 bough(
   from(-0.018, [
     [0.38, 0.47],
@@ -455,7 +432,6 @@ bough(
   7.66,
   2,
 );
-// Depth-facing limbs stay within the side masses in the front view.
 bough(
   from(0.035, [
     [0.42, 0.542],
@@ -480,9 +456,7 @@ bough(
   5.4,
   7.2,
 );
-// Blossom clumps as [x, y, radius] in pixels of a 640px trace of the 10.15 s frame.
 const CLUMPS = [
-  // left cloud
   [190, 62, 48],
   [252, 88, 52],
   [196, 135, 66],
@@ -499,7 +473,6 @@ const CLUMPS = [
   [142, 292, 42],
   [20, 120, 30],
   [212, 42, 26],
-  // right cloud
   [420, 140, 46],
   [382, 172, 36],
   [462, 192, 58],
@@ -517,7 +490,6 @@ const CLUMPS = [
   [644, 250, 48],
   [628, 46, 26],
 ];
-// Clumps that stay shut until the camera pushes in, so the front-on gap survives until then.
 const LATE = [
   [300, 150, 0.24],
   [350, 200, -0.26],
@@ -531,7 +503,6 @@ for (const [px, py, pr] of CLUMPS) {
   const u = 0.536 + (px / 640 - 0.555) / 1.18,
     v = 0.6 + (py / 640 - 0.71) / 1.18;
   const flat = world(u, v, 0);
-  // Take depth from the nearest branch so the clump stays attached as the tree turns.
   const near = skeleton.reduce((a, b) =>
     Math.hypot(a[0] - flat[0], a[1] - flat[1]) < Math.hypot(b[0] - flat[0], b[1] - flat[1]) ? a : b,
   );
@@ -546,7 +517,6 @@ for (const [px, py, z] of LATE) {
     v = 0.6 + (py / 640 - 0.71) / 1.18;
   clumps.push({ at: world(u, v, z), r: 0.074, late: true });
 }
-// Each clump is a ragged ball lit from above, so every lump reads separately.
 for (const {
   at: [cx, cy, cz],
   r,
@@ -560,7 +530,6 @@ for (const {
     const v = signed(),
       theta = rand() * TAU,
       ring = Math.sqrt(1 - v * v);
-    // Ragged, lacy silhouette: angular lobes, spiky outliers, and small dark holes.
     const lobe =
       1 +
       0.32 * Math.sin(3 * theta + cx * 40) * Math.cos(2 * v * Math.PI + cy * 40) +
@@ -588,7 +557,6 @@ const ground = particles(880),
   sparks = particles(130),
   petals = particles(1500),
   embers = particles(230);
-// Sample once per spatial voxel. The same glyph that drifts in becomes permanent bark.
 const voxels = [],
   occupied = new Set();
 for (const [x, y, z, birth, shade, noise] of wood) {
@@ -650,10 +618,8 @@ const bark = ramp(rgb("#893f37"), rgb("#e68a65"), rgb("#ffe1a9"));
 const grass = rgb("#3a4526"),
   petal = rgb("#c2306a"),
   sparkColours = ["#fff6e1", "#ffc5db", "#ffd04e"].map(rgb);
-// Pinpoints of white, soft pink and warm gold for the whirlpool; pink, peach and white for the motes.
 const orbitColours = ["#ffffff", "#ffb8d0", "#ffc84a"].map(rgb),
   moteColours = ["#ff8fb8", "#ffb894", "#fff1ea"].map(rgb);
-// spin: the turntable's own clock, which keeps going after the opening freezes the timeline.
 function paintGrid(t, spin = t) {
   depth.fill(-Infinity);
   data.fill(0);
@@ -694,8 +660,6 @@ function paintGrid(t, spin = t) {
         grassLight * (0.14 + 0.44 * n),
       );
     }
-  // Leftover motes swirl loosely above the seed; age runs negative before the loop point, so
-  // every term below depends only on age and the picture is identical either side of the join.
   if (t < 3.8 || t > 21.4)
     for (const [u, v, n, w, h] of embers) {
       const age = t < 3.8 ? t : t - DURATION,
@@ -731,13 +695,11 @@ function paintGrid(t, spin = t) {
           sparkColours[2],
           fade * (0.14 + i * 0.014) * (1 - ease(1.65, 2.25, age)),
         );
-    // A tilted whirlpool: it bursts open, spins faster and drains into the seed.
     const burst = ease(0.12, 0.55, t),
       tighten = ease(0.55, 1.6, t),
       spin = 2.4 * t + 2.3 * t * t;
     for (const [u, v, n, w] of sparks) {
       const radius = (0.02 + 0.19 * Math.sqrt(u)) * mix(1, 0.08, tighten) * burst;
-      // A short trail behind each spark makes the rotation visible.
       for (let tail = 0; tail < 2; tail++) {
         const angle = v * TAU + spin * (1.25 - 0.5 * u) - tail * 0.11;
         const x = 0.48 + Math.cos(angle) * radius;
@@ -747,7 +709,6 @@ function paintGrid(t, spin = t) {
           Math.sin(angle) * radius * 0.36 +
           (n - 0.5) * 0.05 * burst * (1 - tighten);
         if (age > 0.12 && w < 0.8 + 0.2 * Math.cos(t * 16 + v * TAU)) {
-          // The near half of the ring (sin > 0) burns bright and the far half dims.
           const colour = orbitColours[t > 1.25 ? 2 : Math.floor(n * 3)],
             z = 2 + Math.sin(angle) - tail * 0.1;
           const light =
@@ -755,7 +716,6 @@ function paintGrid(t, spin = t) {
             (0.7 + 0.3 * n) *
             mix(0.6, 1.05, 0.5 + 0.5 * Math.sin(angle)) *
             (1 - tail * 0.65);
-          // One glyph cell is a thin letter, so each spark takes two neighbouring cells.
           cell(x, y, z, colour, light);
           if (w > 0.7) cell(x + 1 / BASE_COLS, y, z, colour, 0.6 * light);
         }
@@ -805,17 +765,14 @@ function paintGrid(t, spin = t) {
       }
     }
   if (t > 8.9) {
-    // Delay the crimson wave toward the perimeter.
     const palettes = Array.from({ length: 12 }, (_, i) => {
       const c = track(colourRows, t - (t > 20.4 ? i * 0.027 : 0));
       return ramp(c.slice(0, 3), c.slice(3, 6), c.slice(6, 9));
     });
-    // Thin the cloud as it lifts away, leaving a sparse ghost at the loop point.
     const fresh = rgb("#ffe3ed"),
       survival = (1 - late) ** 2.2 * (1 - ease(21.55, 22.24, t));
     for (const [x, y, z, birth, n, w, band, isLate] of flowers) {
       if (t < birth || w >= survival) continue;
-      // The clumps that closed the middle shed again, reopening the gap over the trunk.
       if (isLate && w < ease(15.8, 17.4, t)) continue;
       const age = t - birth,
         shimmer = 0.5 + 0.5 * Math.sin(yaw * 9 + w * 40 + x * 35 + z * 35);
@@ -845,7 +802,6 @@ function paintGrid(t, spin = t) {
       );
     }
   if (OPENING && spin > OPENING_END) {
-    // The loading rain: the same petals, falling across the whole screen until Baton is ready.
     const wall = (spin - OPENING_END) / SPEED,
       pour =
         ease(LOGO_REVEAL * 0.5, LOGO_REVEAL + 0.8, wall) *
@@ -869,10 +825,6 @@ function paintGrid(t, spin = t) {
   if (LOGO.shown) logoGc.putImageData(logoPixels, 0, 0);
 }
 
-// The Baton wordmark, drawn on its own glyph grid LOGO_DENSITY times finer than the tree's,
-// so thin details such as the split between the t's stem and its baton survive. It glitches
-// in out of the blossom colours when the tree reaches its back view, then holds still in
-// front of the tree, which keeps turning at full brightness.
 const LOGO_DENSITY = 2,
   FINE_COLS = COLS * LOGO_DENSITY,
   FINE_ROWS = ROWS * LOGO_DENSITY,
@@ -886,7 +838,6 @@ const LOGO_DENSITY = 2,
     shown: false,
   },
   LOGO_REVEAL = 1.1,
-  // Fine columns a glitch tear can throw a glyph sideways.
   LOGO_TEAR = 16,
   logoInk = rgb("#f2e9df"),
   logoBlossom = ["#ff8fb8", "#c2306a", "#ffe3ed", "#ffb894"].map(rgb),
@@ -895,7 +846,6 @@ const logoGrid = surface(FINE_COLS, FINE_ROWS),
   logoGc = logoGrid.getContext("2d"),
   logoPixels = logoGc.createImageData(FINE_COLS, FINE_ROWS),
   logoData = logoPixels.data;
-/** Opaque pixels of the source, shrunk by `r` so hairline gaps open up to a glyph's width. */
 function logoMask(image, r) {
   const w = image.naturalWidth,
     h = image.naturalHeight,
@@ -907,7 +857,6 @@ function logoMask(image, r) {
     across = new Uint8Array(w * h),
     mask = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) solid[i] = alpha[i * 4 + 3] > 128 ? 1 : 0;
-  // A square erosion, done as a horizontal then a vertical minimum.
   for (let y = 0; y < h; y++)
     for (let xx = 0; xx < w; xx++) {
       let all = 1;
@@ -930,7 +879,6 @@ function logoMask(image, r) {
   const image = new Image();
   image.onload = () => {
     const cols = LOGO.cols,
-      // A cell is two-thirds as wide as it is tall.
       rows = Math.max(1, Math.round((cols * (2 / 3) * image.naturalHeight) / image.naturalWidth));
     const { mask, w, h } = logoMask(image, Math.max(1, Math.round(image.naturalHeight / 80)));
     LOGO.rows = rows;
@@ -938,7 +886,6 @@ function logoMask(image, r) {
     LOGO.row0 = Math.round(FINE_ROWS / 2 - rows / 2);
     for (let row = 0; row < rows; row++)
       for (let col = 0; col < cols; col++) {
-        // Light a cell when most of the (eroded) wordmark covers it.
         const x0 = Math.floor((col * w) / cols),
           x1 = Math.max(x0 + 1, Math.floor(((col + 1) * w) / cols)),
           y0 = Math.floor((row * h) / rows),
@@ -957,7 +904,6 @@ function logoMask(image, r) {
   };
   image.src = source;
 })();
-// Fine rows the settled logo floats up or down while Baton loads.
 let bob = 0;
 const BOB_ROWS = 5;
 function put(col, row, c, light) {
@@ -969,13 +915,11 @@ function put(col, row, c, light) {
   logoData[k + 2] = Math.min(255, c[2] * light);
   logoData[k + 3] = 255;
 }
-// The letters stand in front of the tree: clear the tree glyph a settled logo glyph covers.
 function occlude(col, row) {
   row += bob;
   const k = (Math.floor(row / LOGO_DENSITY) * COLS + Math.floor(col / LOGO_DENSITY)) * 4;
   data[k] = data[k + 1] = data[k + 2] = 0;
 }
-// Cheap deterministic noise, so a glitch frame looks the same however often it is drawn.
 function hash(a, b) {
   const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
   return s - Math.floor(s);
@@ -984,17 +928,14 @@ function paintLogo(wall) {
   logoData.fill(0);
   LOGO.shown = LOGO.ready;
   if (!LOGO.ready) return;
-  // A slow sine bob once the glitch has settled, easing back to rest when loading is done.
   const float =
     ease(LOGO_REVEAL, LOGO_REVEAL + 0.8, wall) * (1 - ease(LOAD.doneAt, LOAD.doneAt + 0.6, wall));
   bob = Math.round(Math.sin((wall - LOGO_REVEAL) * 2.6) * BOB_ROWS * float);
   const p = clamp(wall / LOGO_REVEAL),
-    // The tears jump every 55 ms, like a bad signal.
     beat = Math.floor(wall / 0.055);
   for (const { col, row, reveal, hue } of LOGO.cells) {
     const front = p * 1.3 - reveal;
     if (front < 0) {
-      // Not yet arrived: now and then a stray blossom-coloured glyph flickers in.
       if (hash(beat, col * 7 + row) < 0.06 * p)
         put(
           col + Math.round((hash(row, beat) - 0.5) * LOGO_TEAR * 2),
@@ -1019,8 +960,6 @@ function paintLogo(wall) {
   }
 }
 const lamp = params.get("glow") !== "0";
-// Cache the entire phase-aligned glyph grid as one alpha atlas. One mask blit
-// colours every glyph, including partially occluded silhouettes at cell boundaries.
 function renderer(canvas) {
   const ctx = canvas.getContext("2d", { alpha: false });
   let atlas, layer, lc, bg, haze, logoAtlas, logoLayer, logoLc;
@@ -1071,7 +1010,6 @@ function renderer(canvas) {
     logoLayer = surface(width, size);
     logoLc = logoLayer.getContext("2d");
   }
-  // Glyphs for the logo's finer grid, only around the wordmark, once it has loaded.
   function logoGlyphs() {
     const width = canvas.width,
       size = canvas.height;
@@ -1132,17 +1070,13 @@ let running = false,
   origin = 0,
   request = 0,
   draw;
-// Logo-clock seconds the logo rests after loading before Baton is told the opening is complete.
 const SETTLE = 0.9;
 let announced = false;
 function frame(now) {
   const elapsed = ((now - origin) * SPEED) / 1000;
   if (OPENING && elapsed >= OPENING_END) {
-    // The timeline holds at the back view; the turntable, logo and loading rain move on
-    // for as long as Baton is still loading.
     time = OPENING_END;
     const wall = (elapsed - OPENING_END) / SPEED;
-    // Loading can finish early; the logo still glitches in fully before it settles.
     if (LOAD.ready && LOAD.doneAt === NOT_YET) LOAD.doneAt = Math.max(wall, LOGO_REVEAL + 0.4);
     draw(time, elapsed);
     if (!announced && wall >= LOAD.doneAt + SETTLE) {

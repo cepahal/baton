@@ -10,11 +10,6 @@ function hits(a: Point, b: Point, size: Size, gap: number): boolean {
   );
 }
 
-/**
- * The nearest top-left to `moved` where a card of `size` doesn't overlap any of
- * `others` (keeping `gap` between them). Searches outward in card-sized steps,
- * trying right, then down, then left, then up at each ring; `moved` itself if free.
- */
 export function resolveOverlap(
   moved: Point,
   others: readonly Point[],
@@ -33,7 +28,6 @@ export function resolveOverlap(
       cands.push({ x: moved.x - ring * sx, y: moved.y + i * sy });
       cands.push({ x: moved.x + i * sx, y: moved.y - ring * sy });
     }
-    // Stable sort by distance keeps the right-then-down preference on ties.
     const dist = (p: Point) => Math.hypot(p.x - moved.x, p.y - moved.y);
     cands.sort((a, b) => dist(a) - dist(b));
     const hit = cands.find(free);

@@ -30,7 +30,6 @@ function providerOf(choice: AgentChoiceData): ProviderId {
   return "external";
 }
 
-/** Group agent choices by provider, in fixed order, omitting empty providers. */
 export function groupByProvider(choices: AgentChoiceData[]): ProviderGroup[] {
   const buckets = new Map<ProviderId, AgentChoiceData[]>();
   for (const choice of choices) {

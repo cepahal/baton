@@ -7,16 +7,9 @@ import { osDir, pathsFoldCase } from "./paths.js";
 import type { EventSink, PublishOptions } from "./sink.js";
 import { loadVersioned, saveVersioned, type VersionedSpec } from "./versioned-file.js";
 
-/**
- * What this machine shares with a team server. Nothing is shared until a
- * repo (by git remote) or folder is added: see docs/what-baton-shares.md.
- */
 export const Sharing = z.object({
-  /** While true, nothing is sent at all. */
   paused: z.boolean().default(false),
-  /** repoIds (normalized git remotes, see `lookupRepo`) whose sessions are shared. */
   repos: z.array(z.string().min(1)).default([]),
-  /** Absolute folders whose sessions are shared, for work outside git. */
   folders: z.array(z.string().min(1)).default([]),
 });
 export type Sharing = z.infer<typeof Sharing>;
@@ -41,10 +34,6 @@ export async function writeSharing(file: string, sharing: Sharing): Promise<void
   await saveVersioned(file, SHARING_FILE.version, sharing);
 }
 
-/**
- * Whether `dir` is `folder` or inside it. Case-insensitive on Windows, and on macOS when the
- * volume ignores case (see `pathsFoldCase`); `probe` answers that, and tests replace it.
- */
 export function isInside(
   folder: string,
   dir: string,
@@ -58,7 +47,6 @@ export function isInside(
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
-/** Pure: is a session in `dir` (whose git identity is `repo`) shared under `sharing`? */
 export function isShared(
   sharing: Sharing,
   dir: string,
@@ -72,19 +60,13 @@ export function isShared(
 
 export type SharingPolicyOptions = {
   file: string;
-  /** Git identity of a directory (a `RepoResolver`'s `resolve`). */
   repoOf: (dir: string) => Promise<RepoInfo>;
   logger: Logger;
-  /** How often the file is checked for changes. Default 1 s. */
   recheckMs?: number;
   now?: () => number;
   platform?: NodeJS.Platform;
 };
 
-/**
- * The sharing file as the running daemon sees it: re-read whenever it
- * changes, so `baton share`/`pause` take effect without a restart.
- */
 export class SharingPolicy {
   #sharing: Sharing = EMPTY_SHARING;
   #mtimeMs: number | undefined;
@@ -94,7 +76,6 @@ export class SharingPolicy {
 
   constructor(readonly options: SharingPolicyOptions) {}
 
-  /** Changes whenever the settings do (share, unshare, pause, resume). */
   get generation(): number {
     return this.#generation;
   }
@@ -111,7 +92,6 @@ export class SharingPolicy {
     return this.#sharing;
   }
 
-  /** Whether a session working in `rawDir` (as its log spells it) is shared. */
   async shared(rawDir: string): Promise<boolean> {
     const sharing = await this.current();
     if (sharing.paused || rawDir === "") return false;
@@ -135,7 +115,6 @@ export class SharingPolicy {
     try {
       this.#sharing = (await readSharing(this.options.file, this.options.logger)) ?? EMPTY_SHARING;
     } catch (err) {
-      // A file from a newer Baton, or unreadable: share nothing rather than guess.
       this.options.logger.error({ err }, "could not read the sharing file; sharing nothing");
       this.#sharing = { ...EMPTY_SHARING, paused: true };
     }
@@ -145,17 +124,6 @@ export class SharingPolicy {
   }
 }
 
-/**
- * Wraps the team sink so only shared sessions leave the machine, with
- * credentials masked. Events of unshared sessions are dropped here; the
- * watcher still reads them (it only talks to its sink), so sharing a repo
- * later sends its sessions from then on, not their past.
- *
- * The session is the unit: once an event of a session is in a shared repo or
- * folder, the rest of that session is shared too, even when the agent works
- * in a subfolder or the log spells the path another way (`C:\…`, `c:\…`,
- * `/c/…`). Any change to the settings (unshare, pause) forgets that at once.
- */
 export class SharingSink implements EventSink {
   readonly #skipped = new Set<string>();
   readonly #sharedSessions = new Set<string>();

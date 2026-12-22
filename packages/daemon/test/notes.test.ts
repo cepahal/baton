@@ -128,7 +128,6 @@ describe("sticky notes on a daemon", () => {
     const note = await createNote(d, { x: 0, y: 0, color: "orange" });
     const png = await upload(d, PNG, "shot.png", "image/png");
     expect(png.sha256).toBe(sha(PNG));
-    // Not an image whatever it claims: text with a .png name and type.
     const fake = await upload(
       d,
       new TextEncoder().encode("GIF?? not really"),
@@ -136,7 +135,6 @@ describe("sticky notes on a daemon", () => {
       "image/png",
     );
 
-    // Files must be uploaded before a note can point at them.
     const missing = { ...png, sha256: "0".repeat(64) };
     expect(
       (await fetch(`${d.url}/notes/${note.id}`, send("PATCH", { files: [missing] }))).status,
@@ -145,14 +143,12 @@ describe("sticky notes on a daemon", () => {
       (await fetch(`${d.url}/notes/${note.id}`, send("PATCH", { files: [png, fake] }))).status,
     ).toBe(200);
 
-    // The type in the URL is ignored: a real PNG is inline even when called text.
     const img = await fetch(`${d.url}/blobs/${png.sha256}?type=text/html&name=shot.png`);
     expect(img.headers.get("content-type")).toBe("image/png");
     expect(img.headers.get("content-disposition")).toMatch(/^inline/);
     expect(img.headers.get("x-content-type-options")).toBe("nosniff");
     expect(new Uint8Array(await img.arrayBuffer())).toEqual(PNG);
 
-    // ...and a non-image is a sandboxed download even when called a PNG.
     const page = await fetch(`${d.url}/blobs/${fake.sha256}?type=image/png&name=x.png`);
     expect(page.headers.get("content-type")).toBe("application/octet-stream");
     expect(page.headers.get("content-disposition")).toMatch(/^attachment/);
@@ -161,7 +157,6 @@ describe("sticky notes on a daemon", () => {
 
     expect((await fetch(`${d.url}/blobs/nothex`)).status).toBe(404);
 
-    // Taking the note down drops files nothing else needs.
     await fetch(`${d.url}/notes/${note.id}`, { method: "DELETE" });
     await until(async () => (await fetch(`${d.url}/blobs/${png.sha256}`)).status === 404, "sweep");
   });
@@ -200,8 +195,6 @@ describe("sticky notes on a daemon", () => {
   it("refuses uploads over the size cap", async () => {
     const d = await start();
     const big = new Uint8Array(NOTE_FILE_MAX_BYTES + 1);
-    // The hub answers 413 and closes as soon as the body is too big; under load
-    // the client can see that close (a reset) before it reads the answer.
     const outcome = await fetch(`${d.url}/blobs`, {
       method: "POST",
       headers: { "content-type": "application/octet-stream" },
@@ -260,7 +253,6 @@ describe("handing off a sticky note", () => {
     expect(h.kind).toBe("note");
     expect(h.attachments).toEqual([png]);
 
-    // Taking the note down now must not lose the file the pending handoff needs.
     await fetch(`${d.url}/notes/${note.id}`, { method: "DELETE" });
     expect((await fetch(`${d.url}/blobs/${png.sha256}`)).status).toBe(200);
 
@@ -273,7 +265,6 @@ describe("handing off a sticky note", () => {
     const written = await readFile(join(dir, `${h.id}.md`), "utf8");
     expect(written).toContain("Problem: totals are off by one");
     expect(written).toContain("Files saved with this handoff");
-    // The file name is cleaned: it can't climb out of the handoff folder.
     const saved = await readFile(join(dir, h.id, "evil shot.png"));
     expect(new Uint8Array(saved)).toEqual(PNG);
   });
@@ -334,10 +325,8 @@ describe("BlobStore", () => {
     const blobs = new BlobStore({ graceMs: 60_000, now: () => now });
     const fresh = await blobs.put(Buffer.from("just uploaded"));
     if (!fresh) throw new Error("no id");
-    // Another viewer takes a note down before this upload is pinned to its note.
     await blobs.sweep(new Set());
     expect(await blobs.has(fresh)).toBe(true);
-    // Pinned (a sweep sees it in use), then its note is taken down: gone at once.
     await blobs.sweep(new Set([fresh]));
     now = 1;
     await blobs.sweep(new Set());
@@ -409,7 +398,6 @@ describe("sticky notes on a team server", () => {
     expect(up.status).toBe(201);
     const { sha256 } = (await up.json()) as { sha256: string };
 
-    // A second machine sees the same notes and fetches the same file.
     const listed = await fetch(`${server.url}/notes`, { headers: auth });
     expect(NotesResponse.parse(await listed.json()).notes[0]?.text).toBe("for everyone");
     const get = remoteBlobFetcher(server.url.replace("http", "ws"), TOKEN);

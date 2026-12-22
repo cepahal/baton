@@ -4,7 +4,6 @@ import { requestPairLink } from "./pair-client.js";
 import { PAIR_COOKIE } from "./pairing-store.js";
 import { httpBase } from "./remote-blobs.js";
 
-/** Give the embedded viewer the same machine-bound handoff permissions as a paired browser. */
 export function mcpTeam(options: {
   server: string;
   token: string;

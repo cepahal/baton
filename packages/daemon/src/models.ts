@@ -4,16 +4,11 @@ import { type AskModel, anthropicAsk, LlmTieBreaker } from "./llm-tie-breaker.js
 import { Ollama } from "./ollama.js";
 import { modelSummarizer, type Summarizer } from "./summarizer.js";
 
-/** What `BATON_SUMMARIZER` turns on: the handoff summarizer and the domain tie-break. */
 export type Models = {
   summarize?: Summarizer | undefined;
   tieBreaker?: LlmTieBreaker | undefined;
 };
 
-/**
- * Builds the model-backed helpers from config. Both share one client, so a
- * local Ollama sees one request at a time from this process.
- */
 export function modelsFor(config: SummarizerConfig, logger: Logger): Models {
   switch (config.summarizer) {
     case "off":

@@ -13,7 +13,6 @@ const THREAD = "00000000-0000-4000-8000-000000000001";
 let ordinal = 0;
 let clock = 0;
 
-/** One rollout line. */
 const line = (type: string, payload: unknown) =>
   JSON.stringify({
     timestamp: new Date(Date.UTC(2026, 10, 1, 12, 0, clock++)).toISOString(),
@@ -279,7 +278,6 @@ describe("Codex adapter", () => {
     ];
     for (const b of bad) expect(() => adapter.parse(b)).not.toThrow();
     const { warnings } = parseSession("codex", bad.join("\n"));
-    // Line 6 has no payload; line 7's session_meta has no id.
     expect(warnings.map((w) => w.line)).toEqual([3, 4, 5, 6, 7, 8, 9]);
   });
 
@@ -342,7 +340,6 @@ describe.each(CODEX_FIXTURES)("codex fixture %s", (name) => {
   });
 
   it("emits one event group per thread_items row that has content", () => {
-    // Ids are `<item id>:<n>`, and item ids are thread_items.item_id.
     const emitted = new Set(events.map((e) => e.id.replace(/:\d+$/, "")));
     const rowsWithContent = readCodexThreadItems(name)
       .split("\n")
