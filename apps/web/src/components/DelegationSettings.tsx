@@ -8,6 +8,7 @@ import {
 import { useEffect, useState } from "react";
 import { batonFetch } from "../lib/mcp-app.js";
 import { QwenPicks } from "./QwenPicks.js";
+import { TokenSavings } from "./TokenSavings.js";
 
 const AGENT_DRAG_TYPE = "application/x-baton-delegation-agent";
 const PICKS_REFRESH_MS = 5000;
@@ -241,6 +242,7 @@ export function DelegationSettings({
         </>
       )}
       {!order && !error && <p role="status">Loading delegation order…</p>}
+      <TokenSavings />
       <h3>Available workers</h3>
       <p>
         {available.length

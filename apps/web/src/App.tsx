@@ -38,10 +38,12 @@ import {
   buildCanvas,
   cardKey,
   dedupe,
+  familySpot,
   isSantaro,
   personalLayout,
   placeDrop,
 } from "./lib/canvas-model.js";
+import { familyOf } from "./lib/delegation-family.js";
 import { type HandoffDrag, SESSION_DRAG_TYPE } from "./lib/drag.js";
 import { EventStore } from "./lib/event-store.js";
 import { loadSender } from "./lib/handoff-api.js";
@@ -177,9 +179,17 @@ export function App({ me }: { me: MeResponse | undefined }) {
   const [publishError, setPublishError] = useState<string>();
   const [composing, setComposing] = useState<{ drag: HandoffDrag; to: string }>();
 
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const toggle = useCallback((id: string) => {
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }, []);
   const model = useMemo(
-    () => buildCanvas(sessions, canvas.positions, { handoffs: canvasHandoffs }),
-    [sessions, canvas.positions, canvasHandoffs],
+    () => buildCanvas(sessions, canvas.positions, { handoffs: canvasHandoffs, expanded }),
+    [sessions, canvas.positions, canvasHandoffs, expanded],
   );
   const onCanvas = useMemo(
     () => model.groups.flatMap((g) => g.cards.map((c) => c.session.sessionId)),
@@ -245,34 +255,63 @@ export function App({ me }: { me: MeResponse | undefined }) {
     (id: string, point: CanvasPoint, target?: string) => {
       const session = byId.get(id);
       if (!session) return;
-      const p = placeDrop(session, point, model);
+      const family = familyOf(id, sidebar);
+      const head = family[0] ?? session;
+      const spot = placeDrop(head, point, model);
       const handoff = () => {
         if (target && target !== id)
           setComposing({ drag: { kind: "full", sessionId: id }, to: target });
       };
-      if (sessions.some((item) => item.sessionId === id)) {
-        move({ [cardKey(id)]: p });
+      const shared = new Set(sessions.map((item) => item.sessionId));
+      if (shared.has(head.sessionId)) move({ [cardKey(head.sessionId)]: spot });
+      const unshared = family
+        .map((member, index) => ({ id: member.sessionId, at: familySpot(spot, index) }))
+        .filter((member) => !shared.has(member.id));
+      if (unshared.length === 0) {
         handoff();
-      } else {
-        void publishLocalSession(id, p).then(
-          () => {
-            setPublishError(undefined);
-            setRefresh((value) => value + 1);
-            handoff();
-          },
-          (error: Error) => setPublishError(error.message),
-        );
+        return;
       }
+      void (async () => {
+        for (const member of unshared) await publishLocalSession(member.id, member.at);
+      })().then(
+        () => {
+          setPublishError(undefined);
+          setRefresh((value) => value + 1);
+          handoff();
+        },
+        (error: Error) => setPublishError(error.message),
+      );
     },
-    [byId, model, move, sessions],
+    [byId, model, move, sessions, sidebar],
+  );
+  const moveShared = useCallback(
+    (moved: CanvasPositions) => {
+      const next = { ...moved };
+      for (const [key, to] of Object.entries(moved)) {
+        const from = canvas.positions[key];
+        if (!from) continue;
+        const [head, ...members] = familyOf(key.slice(cardKey("").length), sessions);
+        if (!head || cardKey(head.sessionId) !== key) continue;
+        for (const member of members) {
+          const childKey = cardKey(member.sessionId);
+          const at = canvas.positions[childKey];
+          if (at && !moved[childKey])
+            next[childKey] = { x: at.x + to.x - from.x, y: at.y + to.y - from.y };
+        }
+      }
+      move(next);
+    },
+    [canvas.positions, sessions, move],
   );
   const open = useCallback((id: string) => setOpenId((cur) => (cur === id ? undefined : id)), []);
   const removeCard = useCallback(
     (id: string) => {
-      remove([cardKey(id)]);
-      setOpenId((cur) => (cur === id ? undefined : cur));
+      const [head, ...members] = familyOf(id, sessions);
+      const ids = head?.sessionId === id ? [id, ...members.map((m) => m.sessionId)] : [id];
+      remove(ids.map(cardKey));
+      setOpenId((cur) => (cur && ids.includes(cur) ? undefined : cur));
     },
-    [remove],
+    [remove, sessions],
   );
   const [domainError, setDomainError] = useState<string | undefined>(undefined);
   const setDomain = useCallback(
@@ -664,7 +703,8 @@ export function App({ me }: { me: MeResponse | undefined }) {
                 onOpen={open}
                 onRemove={personal ? removePersonal : removeCard}
                 onDomain={setDomain}
-                onMove={personal ? movePersonal : move}
+                onMove={personal ? movePersonal : moveShared}
+                {...(!personal ? { onToggle: toggle } : {})}
                 onDropSession={personal ? dropPersonal : drop}
                 onHandoff={requestHandoff}
                 notes={

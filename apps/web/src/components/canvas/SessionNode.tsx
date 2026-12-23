@@ -25,6 +25,7 @@ export type SessionNodeData = {
   onDomain(sessionId: string, label: DomainLabel | null): void;
   shareable?: boolean | undefined;
   onHandoff(drag: HandoffDrag, toSessionId: string): void;
+  onToggle?: ((sessionId: string) => void) | undefined;
 };
 const CATEGORY_LABELS: Record<string, string> = {
   boilerplate_or_feature: "Implementation",
@@ -146,6 +147,20 @@ export function SessionNode({ data }: NodeProps<SessionNodeType>) {
         </div>
       )}
       {run && <div className="scard-work">{run.title}</div>}
+      {card.attached && (
+        <button
+          type="button"
+          className="scard-attached nodrag"
+          aria-expanded={card.attached.expanded}
+          onClick={(e) => {
+            e.stopPropagation();
+            data.onToggle?.(s.sessionId);
+          }}
+        >
+          <span aria-hidden>{card.attached.expanded ? "▾" : "▸"}</span> {card.attached.count}{" "}
+          delegation{card.attached.count === 1 ? "" : "s"}
+        </button>
+      )}
       <ContractCaution issues={s.contractIssues} />
       <footer className="scard-foot">
         {run?.state === "running" && <span className="work-pulse">Thinking… </span>}

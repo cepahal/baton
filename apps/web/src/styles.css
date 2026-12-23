@@ -2512,6 +2512,16 @@ button.scard-grip {
   color: #495671;
   background: #e6ebf8;
 }
+.scard-attached {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
 .scard-work {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4288,6 +4298,11 @@ body {
   font-size: 12px;
   color: var(--ink-soft);
   overflow-wrap: anywhere;
+}
+.delegation-settings .token-savings-total {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
 }
 .delegation-grip {
   color: var(--ink-faint);

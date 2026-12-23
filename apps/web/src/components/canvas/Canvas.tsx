@@ -37,6 +37,7 @@ type Props = {
   onMove(moved: CanvasPositions): void;
   onDropSession(sessionId: string, point: CanvasPoint, target?: string): void;
   onHandoff(drag: HandoffDrag, toSessionId: string): void;
+  onToggle?: ((sessionId: string) => void) | undefined;
   notes?: readonly Note[];
   onNoteCreate?(point: CanvasPoint, files?: File[]): void;
   onNoteMove?(id: string, point: CanvasPoint): void;
@@ -93,7 +94,16 @@ function CanvasFlow(props: Props) {
     () => [
       ...toNodes(
         model,
-        { now, openId, onOpen, onRemove, onDomain, onHandoff, shareable: props.shareable },
+        {
+          now,
+          openId,
+          onOpen,
+          onRemove,
+          onDomain,
+          onHandoff,
+          onToggle: props.onToggle,
+          shareable: props.shareable,
+        },
         noteTarget?.session,
       ),
       ...toNoteNodes(notes, noteHandlers, noteTarget?.note),
@@ -110,6 +120,7 @@ function CanvasFlow(props: Props) {
       noteHandlers,
       noteTarget,
       props.shareable,
+      props.onToggle,
     ],
   );
   const [nodes, setNodes] = useState<CanvasNode[]>(built);
@@ -295,7 +306,10 @@ function CanvasFlow(props: Props) {
   );
 }
 
-type Handlers = Pick<Props, "now" | "openId" | "onOpen" | "onRemove" | "onDomain" | "onHandoff"> & {
+type Handlers = Pick<
+  Props,
+  "now" | "openId" | "onOpen" | "onRemove" | "onDomain" | "onHandoff" | "onToggle"
+> & {
   shareable?: boolean | undefined;
 };
 
@@ -327,6 +341,7 @@ export function toNodes(model: CanvasModel, h: Handlers, noteTarget?: string): C
           onRemove: h.onRemove,
           onDomain: h.onDomain,
           onHandoff: h.onHandoff,
+          onToggle: h.onToggle,
           shareable: h.shareable,
         },
         ...(c.session.sessionId === noteTarget ? { className: "is-note-target" } : {}),

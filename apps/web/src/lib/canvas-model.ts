@@ -6,6 +6,7 @@ import type {
   SessionInfo,
   TouchedFile,
 } from "@baton/core";
+import { headFinder } from "./delegation-family.js";
 
 export const CARD_W = 236;
 export const CARD_H = 132;
@@ -28,6 +29,7 @@ export type CanvasCard = {
   session: SessionInfo;
   position: CanvasPoint;
   domain: { label: KnownDomain; confidence: number; manual: boolean } | undefined;
+  attached?: { count: number; expanded: boolean };
 };
 
 export type CanvasGroup = {
@@ -58,6 +60,7 @@ export type CanvasModel = { groups: CanvasGroup[]; links: CanvasLink[] };
 type CanvasOptions = {
   personal?: boolean;
   handoffs?: readonly Pick<Handoff, "from" | "to" | "status">[];
+  expanded?: ReadonlySet<string>;
 };
 
 export const cardKey = (sessionId: string) => `session:${sessionId}`;
@@ -68,9 +71,14 @@ export function buildCanvas(
   options: CanvasOptions = {},
 ): CanvasModel {
   const groups = new Map<string, { title: string; subtitle: string; cards: CanvasCard[] }>();
-  const keyOf = options.personal ? taskKeys(dedupe(sessions)) : groupKey;
-  const titleOf = options.personal ? taskTitle : groupTitle;
-  for (const session of dedupe(sessions)) {
+  const byTask = options.personal || options.expanded !== undefined;
+  const keyOf = byTask ? taskKeys(dedupe(sessions)) : groupKey;
+  const titleOf = byTask ? taskTitle : groupTitle;
+  const { shown, attached } = collapse(
+    dedupe(sessions).filter((session) => positions[cardKey(session.sessionId)]),
+    options.expanded,
+  );
+  for (const session of shown) {
     const key = cardKey(session.sessionId);
     const position = positions[key];
     if (!position) continue;
@@ -82,7 +90,15 @@ export function buildCanvas(
     } else if (leadsTask(session) || !isSantaro(session)) {
       g.title = titleOf(session).title;
     }
-    g.cards.push({ key, groupKey: gk, session, position, domain: cardDomain(session) });
+    const folded = attached.get(session.sessionId);
+    g.cards.push({
+      key,
+      groupKey: gk,
+      session,
+      position,
+      domain: cardDomain(session),
+      ...(folded ? { attached: folded } : {}),
+    });
   }
   const out: CanvasGroup[] = [];
   for (const [key, g] of groups) {
@@ -92,6 +108,29 @@ export function buildCanvas(
   const links = out.flatMap((group) => linksIn(group.cards));
   const cards = out.flatMap((group) => group.cards);
   return { groups: out, links: [...links, ...santaroLinks(cards, options)] };
+}
+
+function collapse(sessions: SessionInfo[], expanded: ReadonlySet<string> | undefined) {
+  const attached = new Map<string, NonNullable<CanvasCard["attached"]>>();
+  if (!expanded) return { shown: sessions, attached };
+  const headOf = headFinder(sessions);
+  const shown = sessions.filter((session) => {
+    const head = headOf(session).sessionId;
+    if (head === session.sessionId) return true;
+    const open = expanded.has(head);
+    attached.set(head, { count: (attached.get(head)?.count ?? 0) + 1, expanded: open });
+    return open;
+  });
+  return { shown, attached };
+}
+
+export function familySpot(head: CanvasPoint, index: number): CanvasPoint {
+  if (index === 0) return head;
+  const at = index - 1;
+  return {
+    x: head.x + (at % FAMILY_COLUMNS) * COLUMN,
+    y: head.y + (Math.floor(at / FAMILY_COLUMNS) + 1) * ROW,
+  };
 }
 
 export function groupBox(
@@ -236,6 +275,7 @@ export function taskTitle(s: SessionInfo): { title: string; subtitle: string } {
 const ROW = CARD_H + 72;
 const COLUMN = CARD_W + 56;
 const PER_ROW = 8;
+const FAMILY_COLUMNS = 3;
 const CLEAR_X = 40;
 const CLEAR_Y = GROUP_HEAD + GROUP_PAD + 8;
 const REACH = 8;
