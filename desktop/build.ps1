@@ -27,14 +27,14 @@ try {
     if ((Get-FileHash $zip).Hash -ne $hash) { throw "WebView2 SDK checksum mismatch." }
     $sdk = Join-Path $stage 'webview'
     New-Item -ItemType Directory $sdk | Out-Null
-    tar -xf $zip -C $sdk
+    & "$env:windir\System32\tar.exe" -xf $zip -C $sdk
     if ($LASTEXITCODE) { throw "Could not extract WebView2 SDK." }
     foreach ($file in 'Core','WinForms') { Copy-Item "$sdk/lib/net462/Microsoft.Web.WebView2.$file.dll" $out }
     Copy-Item "$sdk/runtimes/win-x64/native/WebView2Loader.dll" $out
     Get-ChildItem $sdk -Filter '*LICENSE*' -File | Copy-Item -Destination "$out/runtime/"
     $nodeLicense = Join-Path (Split-Path (Get-Command node.exe).Source) 'LICENSE'
     if (Test-Path $nodeLicense) { Copy-Item $nodeLicense "$out/runtime/NODE-LICENSE" }
-    & "$env:windir/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /platform:x64 "/out:$out/Baton.exe" "/win32icon:$(Join-Path $root 'desktop\baton.ico')" /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll "/r:$out/Microsoft.Web.WebView2.Core.dll" "/r:$out/Microsoft.Web.WebView2.WinForms.dll" (Join-Path $root 'desktop\Baton.cs')
+    & "$env:windir/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /platform:x64 "/out:$out/Baton.exe" "/win32icon:$(Join-Path $root 'desktop\baton.ico')" /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll "/r:$out/Microsoft.Web.WebView2.Core.dll" "/r:$out/Microsoft.Web.WebView2.WinForms.dll" (Join-Path $root 'desktop\Baton.cs') (Join-Path $root 'desktop\DaemonLog.cs')
     if ($LASTEXITCODE) { throw "Desktop build failed." }
 
     if ($SantaroRelease) {

@@ -348,6 +348,9 @@ try {
         Write-Log "  - $item"
     }
     Write-Log 'Note: Claude Desktop/Code must reconnect the Keegan MCP server. Santaro reloads on its own.'
+} catch {
+    Write-Log "Update failed, the installed version is unchanged or incomplete: $($_.Exception.Message)" 'ERROR'
+    exit 1
 } finally {
     if ($lockStream) {
         $lockStream.Dispose()

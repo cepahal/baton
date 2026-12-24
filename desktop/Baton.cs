@@ -74,8 +74,9 @@ namespace BatonDesktop {
                 var entry = Path.Combine(root, "packages", "daemon", "dist", "index.js");
                 var info = new ProcessStartInfo(Path.Combine(root,"runtime","node.exe"),
                     "\"" + entry + "\" start --port " + origin.Port);
+                var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Baton");
                 if (portable) {
-                    var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Baton", "Portable");
+                    profile = Path.Combine(profile, "Portable");
                     Directory.CreateDirectory(profile);
                     info.Arguments += " --state-file \"" + Path.Combine(profile,"state.json") + "\"";
                     var router = Path.Combine(root,"Santaro","santaro.exe");
@@ -87,8 +88,11 @@ namespace BatonDesktop {
                 using (var process = Process.Start(info)) {
                     var timer = Stopwatch.StartNew();
                     while (!await Ready(client)) {
-                        if (timer.Elapsed.TotalSeconds > 35 || process.HasExited)
-                            throw new InvalidOperationException("Baton could not start its local service. See the logs in %LOCALAPPDATA%\\baton\\logs.");
+                        if (timer.Elapsed.TotalSeconds > 35 || process.HasExited) {
+                            var log = Path.Combine(profile, "logs", "daemon.log");
+                            var reason = DaemonLog.FatalMessage(log, process.Id);
+                            throw new InvalidOperationException("Baton could not start its local service. " + (reason ?? "See the log at " + log + "."));
+                        }
                         await Task.Delay(250);
                     }
                 }
