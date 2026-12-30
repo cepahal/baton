@@ -1,10 +1,8 @@
+import { DEFAULT_CODEX_ID } from "./default-models.js";
 import type { AgentChoice } from "./orchestrator.js";
 import type { DelegationOrder } from "./protocol.js";
 
-export const DEFAULT_DELEGATION_ORDER: [string, string] = [
-  "codex:gpt-6.1-sol",
-  "antigravity:default",
-];
+export const DEFAULT_DELEGATION_ORDER: [string, string] = [DEFAULT_CODEX_ID, "antigravity:default"];
 
 export function assignDelegationSlot(
   order: DelegationOrder,

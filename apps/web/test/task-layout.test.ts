@@ -1,15 +1,6 @@
 import type { CanvasPositions, SessionInfo } from "@baton/core";
 import { describe, expect, it } from "vitest";
 import {
-  type Box,
-  type Cable,
-  cablePath,
-  cardsCrossed,
-  crossings,
-  type Point,
-  routeCables,
-} from "../src/lib/cable-routing.js";
-import {
   CARD_H,
   CARD_W,
   type CanvasLink,
@@ -18,120 +9,6 @@ import {
   taskTitle,
   trunkLinks,
 } from "../src/lib/canvas-model.js";
-
-const box = (x: number, y: number): Box => ({ x, y, width: CARD_W, height: CARD_H });
-const cable = (source: string, target: string, rank = 0): Cable => ({
-  id: `${source}>${target}`,
-  source,
-  target,
-  rank,
-});
-
-const orthogonal = (points: readonly Point[]) =>
-  points.slice(1).every((point, i) => point.x === points[i]?.x || point.y === points[i]?.y);
-
-const through = (points: readonly Point[], card: Box) =>
-  points.slice(1).some((point, i) => {
-    const from = points[i] as Point;
-    return (
-      Math.max(from.x, point.x) > card.x &&
-      Math.min(from.x, point.x) < card.x + card.width &&
-      Math.max(from.y, point.y) > card.y &&
-      Math.min(from.y, point.y) < card.y + card.height
-    );
-  });
-
-describe("routeCables", () => {
-  const tangle = () => {
-    const boxes = new Map<string, Box>();
-    for (let i = 0; i < 6; i++) {
-      boxes.set(`up${i}`, box(i * 292, 0));
-      boxes.set(`down${i}`, box(i * 292, 408));
-    }
-    const cables: Cable[] = [];
-    for (let i = 0; i < 6; i++)
-      for (let j = 0; j < 6; j++) cables.push(cable(`up${i}`, `down${j}`));
-    return { boxes, cables };
-  };
-
-  it("draws every cable, however tangled, without passing over a card", () => {
-    const { boxes, cables } = tangle();
-    const routes = routeCables(boxes, cables);
-    expect(routes.size).toBe(cables.length);
-    for (const route of routes.values())
-      expect(cardsCrossed(route.points, [...boxes.values()])).toBe(0);
-  });
-
-  it("runs in right angles from the source card to the target card", () => {
-    const { boxes, cables } = tangle();
-    for (const [id, route] of routeCables(boxes, cables)) {
-      const [source, target] = id.split(">") as [string, string];
-      expect(orthogonal(route.points)).toBe(true);
-      expect(route.points[0]?.y).toBe((boxes.get(source)?.y ?? 0) + CARD_H);
-      expect(route.points.at(-1)?.y).toBe(boxes.get(target)?.y);
-    }
-  });
-
-  it("bundles the cables into one card without crossing each other", () => {
-    const boxes = new Map<string, Box>([["sink", box(1200, 408)]]);
-    for (let i = 0; i < 5; i++) boxes.set(`s${i}`, box(i * 292, 0));
-    const routes = [
-      ...routeCables(
-        boxes,
-        ["s0", "s1", "s2", "s3", "s4"].map((s) => cable(s, "sink")),
-      ).values(),
-    ];
-    for (const [i, a] of routes.entries())
-      for (const b of routes.slice(i + 1)) expect(crossings(a.points, b.points)).toBe(0);
-  });
-
-  it("runs round the outside when every gap in between is filled", () => {
-    const wall = Array.from({ length: 7 }, (_, i) => box(i * CARD_W, 204));
-    const boxes = new Map<string, Box>([
-      ["top", box(600, 0)],
-      ["bottom", box(600, 408)],
-      ...wall.map((card, i): [string, Box] => [`wall${i}`, card]),
-    ]);
-    const route = routeCables(boxes, [cable("top", "bottom")]).get("top>bottom");
-    expect(cardsCrossed(route?.points ?? [], wall)).toBe(0);
-    expect(Math.min(...(route?.points.map((point) => point.x) ?? []))).toBeLessThan(0);
-  });
-
-  it("passes over a card only when there is no way round", () => {
-    const lid: Box = { x: -1000, y: 150, width: 3000, height: 100 };
-    const boxes = new Map<string, Box>([
-      ["top", box(0, 0)],
-      ["lid", lid],
-      ["bottom", box(0, 408)],
-    ]);
-    const route = routeCables(boxes, [cable("top", "bottom")]).get("top>bottom");
-    expect(cardsCrossed(route?.points ?? [], [lid])).toBe(1);
-    expect(route?.points.at(-1)?.y).toBe(408);
-  });
-
-  it("draws bends as curves and lets long runs sag", () => {
-    const path = cablePath([
-      { x: 0, y: 0 },
-      { x: 0, y: 100 },
-      { x: 400, y: 100 },
-      { x: 400, y: 200 },
-    ]);
-    expect(path).toBe(
-      "M 0 0 L 0 70 Q 0 100 30 100 Q 200 115.1 370 100 Q 400 100 400 130 L 400 200",
-    );
-  });
-
-  it("goes around a card that stands between the two ends", () => {
-    const boxes = new Map([
-      ["top", box(300, 0)],
-      ["middle", box(300, 204)],
-      ["bottom", box(300, 408)],
-    ]);
-    const route = routeCables(boxes, [cable("top", "bottom")]).get("top>bottom");
-    expect(through(route?.points ?? [], boxes.get("middle") as Box)).toBe(false);
-    expect(route?.points.length).toBeGreaterThan(2);
-  });
-});
 
 const run = (sessionId: string, santaro: SessionInfo["santaro"]): SessionInfo => ({
   agent: "codex",
@@ -164,12 +41,12 @@ const overlapping = (positions: CanvasPositions) => {
   );
 };
 
-const heights = (positions: CanvasPositions, cards: readonly SessionInfo[]) =>
-  cards.map((card) => positions[`session:${card.sessionId}`]?.y ?? 0);
+const lefts = (positions: CanvasPositions, cards: readonly SessionInfo[]) =>
+  cards.map((card) => positions[`session:${card.sessionId}`]?.x ?? 0);
 
-const rows = (positions: CanvasPositions, cards: readonly SessionInfo[]) => {
-  const all = heights(positions, cards);
-  return new Set(all.map((y) => Math.round((y - Math.min(...all)) / (CARD_H + 72)))).size;
+const columns = (positions: CanvasPositions, cards: readonly SessionInfo[]) => {
+  const all = lefts(positions, cards);
+  return new Set(all.map((x) => Math.round((x - Math.min(...all)) / (CARD_W + 96)))).size;
 };
 
 describe("task layout", () => {
@@ -193,22 +70,22 @@ describe("task layout", () => {
     expect(keyOf(chat)).toBe(keyOf(worker));
     expect(keyOf(unrelated)).not.toBe(keyOf(chat));
     const layout = personalLayout([worker, chat]);
-    expect(layout["session:santaro:w"]?.x).toBe(layout["session:7c3b7f10"]?.x);
+    expect(layout["session:santaro:w"]?.y).toBe(layout["session:7c3b7f10"]?.y);
   });
 
   it("takes its shape from how the work depended on itself", () => {
     const fan = task("fan", 3);
     const chain = task("chain", 3, true);
     const layout = personalLayout([...fan, ...chain]);
-    expect(rows(layout, fan)).toBe(2);
-    expect(rows(layout, chain)).toBe(4);
+    expect(columns(layout, fan)).toBe(2);
+    expect(columns(layout, chain)).toBe(4);
     expect(overlapping(layout)).toBe(false);
   });
 
   it("hangs side-by-side runs a little unevenly, the same way every time", () => {
     const fan = task("fan", 4);
     const layout = personalLayout(fan);
-    expect(new Set(heights(layout, fan.slice(1))).size).toBeGreaterThan(1);
+    expect(new Set(lefts(layout, fan.slice(1))).size).toBeGreaterThan(1);
     expect(personalLayout(fan)).toEqual(layout);
   });
 
@@ -221,7 +98,7 @@ describe("task layout", () => {
     expect(overlapping(after)).toBe(false);
   });
 
-  it("sets each check directly under the work it checks", () => {
+  it("sets each check level with the work it checks, downstream of it", () => {
     const cards = task("checked", 3);
     const check = run("santaro:check", {
       role: "subagent",
@@ -229,7 +106,9 @@ describe("task layout", () => {
       dependencies: ["santaro:checked-2"],
     });
     const layout = personalLayout([...cards, check]);
-    expect(layout["session:santaro:check"]?.x).toBe(layout["session:santaro:checked-2"]?.x);
+    const checked = layout["session:santaro:checked-2"];
+    expect(layout["session:santaro:check"]?.y).toBe(checked?.y);
+    expect(layout["session:santaro:check"]?.x).toBeGreaterThan(checked?.x ?? 0);
   });
 
   it("keeps a task that grows next to a neighbour from spreading over it", () => {
@@ -269,10 +148,10 @@ describe("task layout", () => {
     const tidied = personalLayout(spread, stale);
     const gap = (positions: CanvasPositions) =>
       Math.abs(
-        (positions["session:santaro:a-0"]?.x ?? 0) -
-          (positions["session:santaro-orchestrator:a"]?.x ?? 0),
+        (positions["session:santaro:a-0"]?.y ?? 0) -
+          (positions["session:santaro-orchestrator:a"]?.y ?? 0),
       );
-    expect(gap(tidied)).toBeLessThan(CARD_W);
+    expect(gap(tidied)).toBeLessThan(CARD_H);
     expect(tidied["session:santaro-orchestrator:b"]).toEqual(
       stale["session:santaro-orchestrator:b"],
     );

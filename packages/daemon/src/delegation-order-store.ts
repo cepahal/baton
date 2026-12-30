@@ -1,4 +1,9 @@
-import { DEFAULT_DELEGATION_ORDER, DelegationOrder, type DelegationPicks } from "@baton/core";
+import {
+  DEFAULT_DELEGATION_ORDER,
+  DEFAULT_LOCAL_ID,
+  DelegationOrder,
+  type DelegationPicks,
+} from "@baton/core";
 import { isDirectLoopback } from "./auth.js";
 import type { BatonApp } from "./handoff-routes.js";
 import { loadVersioned, saveVersioned, type VersionedSpec } from "./versioned-file.js";
@@ -26,7 +31,7 @@ export function registerDelegationOrder(
   file: string | undefined,
   selected: () => string[],
   picks: () => DelegationPicks | undefined = () => undefined,
-): () => DelegationOrder {
+): { current: () => DelegationOrder; save: (next: DelegationOrder) => Promise<boolean> } {
   let order: DelegationOrder = DEFAULT_DELEGATION_ORDER;
   let writes = Promise.resolve();
 
@@ -42,16 +47,12 @@ export function registerDelegationOrder(
       .send({ version: 1, order, picks: picks() });
   });
 
-  app.put("/local/delegation-order", async (req, reply) => {
-    if (!isDirectLoopback(req)) return reply.code(404).send();
-    const parsed = DelegationOrder.safeParse(req.body);
-    if (!parsed.success) return reply.code(400).send({ error: "Invalid delegation order." });
-    const next = parsed.data;
+  function save(next: DelegationOrder): Promise<boolean> {
     const write = writes.then(async () => {
       const selectedIds = selected();
       if (
         next.some(
-          (id) => id !== "ollama:qwen3.5:4b" && !order.includes(id) && !selectedIds.includes(id),
+          (id) => id !== DEFAULT_LOCAL_ID && !order.includes(id) && !selectedIds.includes(id),
         )
       )
         return false;
@@ -63,9 +64,18 @@ export function registerDelegationOrder(
       () => undefined,
       () => undefined,
     );
-    if (!(await write)) return reply.code(400).send({ error: "Choose a selected agent model." });
+    return write;
+  }
+
+  app.put("/local/delegation-order", async (req, reply) => {
+    if (!isDirectLoopback(req)) return reply.code(404).send();
+    const parsed = DelegationOrder.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid delegation order." });
+    const next = parsed.data;
+    if (!(await save(next)))
+      return reply.code(400).send({ error: "Choose a selected agent model." });
     return reply.header("cache-control", "no-store").send({ version: 1, order: next });
   });
 
-  return () => order;
+  return { current: () => order, save };
 }

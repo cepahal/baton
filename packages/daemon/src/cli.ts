@@ -1,5 +1,6 @@
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { DEFAULT_SUMMARIZER_MODEL } from "@baton/core";
 import { type Logger, pino } from "pino";
 import { z } from "zod";
 import { registerBaton } from "./baton-service.js";
@@ -9,7 +10,6 @@ import {
   DEFAULT_PORT,
   DEFAULT_QUEUE_MB,
   DEFAULT_RECENT,
-  DEFAULT_SUMMARIZER_MODEL,
   defaultCodexDir,
   defaultCursorDir,
   defaultDaemonName,

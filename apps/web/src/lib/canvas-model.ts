@@ -128,8 +128,8 @@ export function familySpot(head: CanvasPoint, index: number): CanvasPoint {
   if (index === 0) return head;
   const at = index - 1;
   return {
-    x: head.x + (at % FAMILY_COLUMNS) * COLUMN,
-    y: head.y + (Math.floor(at / FAMILY_COLUMNS) + 1) * ROW,
+    x: head.x + (Math.floor(at / FAMILY_ROWS) + 1) * COLUMN,
+    y: head.y + (at % FAMILY_ROWS) * ROW,
   };
 }
 
@@ -272,10 +272,11 @@ export function taskTitle(s: SessionInfo): { title: string; subtitle: string } {
   return { title: `${project.title || "Santaro"} · ${short}`, subtitle: project.subtitle };
 }
 
-const ROW = CARD_H + 72;
-const COLUMN = CARD_W + 56;
-const PER_ROW = 8;
-const FAMILY_COLUMNS = 3;
+const ROW = CARD_H + 40;
+const COLUMN = CARD_W + 96;
+const PER_LEVEL = 8;
+const SHELF_COLUMNS = 8;
+const FAMILY_ROWS = 3;
 const CLEAR_X = 40;
 const CLEAR_Y = GROUP_HEAD + GROUP_PAD + 8;
 const REACH = 8;
@@ -364,15 +365,15 @@ function tiers(cards: readonly SessionInfo[]): Slot[][] {
     level.sort((a, b) => wanted(a) - wanted(b) || a.sessionId.localeCompare(b.sessionId));
     let next = 0;
     for (const [index, card] of level.entries()) {
-      const wraps = level.length > PER_ROW;
-      const at = wraps ? index % PER_ROW : Math.max(next, Math.round(wanted(card)));
+      const wraps = level.length > PER_LEVEL;
+      const at = wraps ? index % PER_LEVEL : Math.max(next, Math.round(wanted(card)));
       column.set(card.sessionId, at);
       next = at + 1;
     }
-    for (let index = 0; index < level.length; index += PER_ROW) {
+    for (let index = 0; index < level.length; index += PER_LEVEL) {
       rows.push(
         level
-          .slice(index, index + PER_ROW)
+          .slice(index, index + PER_LEVEL)
           .map((card) => ({ card, column: column.get(card.sessionId) ?? 0 })),
       );
     }
@@ -420,7 +421,7 @@ function roomFor(
 ): CanvasPoint | undefined {
   const boxedIn = others.some((other) => touches(span(mine), other));
   for (const { across, down } of NEARBY) {
-    const spot = { x: wanted.x + across * COLUMN, y: wanted.y + down * ROW };
+    const spot = { x: wanted.x + down * COLUMN, y: wanted.y + across * ROW };
     if (mine.some((own) => overlaps(own, spot))) continue;
     const grown = boxedIn ? span([spot]) : span([...mine, spot]);
     if (!others.some((other) => touches(grown, other))) return spot;
@@ -515,15 +516,18 @@ export function personalLayout(
     for (const { card } of tiers(cards).flat()) {
       if (positions[cardKey(card.sessionId)]) continue;
       const mine = spotsOf(cards);
-      const under = spotsOf(feeders(card, block).map((id) => block.get(id) as SessionInfo)).reduce<
-        CanvasPoint | undefined
-      >((low, spot) => (!low || spot.y > low.y ? spot : low), undefined);
+      const upstream = spotsOf(
+        feeders(card, block).map((id) => block.get(id) as SessionInfo),
+      ).reduce<CanvasPoint | undefined>(
+        (far, spot) => (!far || spot.x > far.x ? spot : far),
+        undefined,
+      );
       const area = span(mine);
       const needed = card.santaro?.dependencies ?? [];
       const tied = leans(card, block).some((id) => needed.includes(id));
       const lean = tied ? { x: 0, y: 0 } : sway(card.sessionId);
-      const wanted = under
-        ? { x: under.x + lean.x, y: under.y + ROW + lean.y }
+      const wanted = upstream
+        ? { x: upstream.x + COLUMN + lean.x, y: upstream.y + lean.y }
         : { x: area.left + lean.x, y: area.top + lean.y };
       const spot = roomFor(wanted, mine, around(key));
       if (!spot) {
@@ -537,7 +541,7 @@ export function personalLayout(
     }
   }
   const total = blocks.size === 0 ? 0 : [...blocks.values()].flat().length + absent.length;
-  const shelf = Math.max(PER_ROW, Math.ceil(Math.sqrt(total * 2.5))) * COLUMN;
+  const shelf = Math.max(SHELF_COLUMNS, Math.ceil(Math.sqrt(total * 2.5))) * COLUMN;
   for (const [key, cards] of fresh) {
     const rows = tiers(cards);
     const block = new Map(cards.map((card) => [card.sessionId, card]));
@@ -547,8 +551,8 @@ export function personalLayout(
         const lean = sway(chainHead(card, block));
         return {
           key: cardKey(card.sessionId),
-          x: Math.round((column - first) * COLUMN) + lean.x,
-          y: level * ROW + lean.y,
+          x: level * COLUMN + lean.x,
+          y: Math.round((column - first) * ROW) + lean.y,
         };
       }),
     );

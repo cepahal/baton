@@ -17,8 +17,6 @@ const LOG_LEVELS = ["fatal", "error", "warn", "info", "debug", "trace", "silent"
 
 const int = (min: number) => z.coerce.number().int().min(min);
 
-export const DEFAULT_SUMMARIZER_MODEL = "claude-opus-5-5";
-
 export const SUMMARIZERS = ["off", "ollama", "anthropic"] as const;
 export type SummarizerKind = (typeof SUMMARIZERS)[number];
 

@@ -30,6 +30,7 @@ const Snapshot = EventsResponse.extend({
           model: z.string(),
           effort: z.string(),
           state: z.enum(["running", "ready", "waiting", "failed"]),
+          handoff: z.string().optional(),
         }),
       ),
     })

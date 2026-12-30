@@ -58,10 +58,9 @@ export function AgentCheckboxes({
 function ProviderLogo({ id }: { id: ProviderId }) {
   const paths: Record<ProviderId, string> = {
     openai: "M8 1.5l5.5 3.2v6.6L8 14.5l-5.5-3.2V4.7zM8 5v6M5 6.5l3 1.5 3-1.5",
-    anthropic: "M2 13L8 2l6 11M4.5 9.5h7",
-    ollama: "M4 14V7a4 4 0 018 0v7M6.5 7.5h.01M9.5 7.5h.01",
-    cursor: "M3 2l10 6-4.2 1.2L7.5 13.5z",
-    external: "M6 3H3v10h10v-3M9 2h5v5M14 2L7.5 8.5",
+    claude: "M2 13L8 2l6 11M4.5 9.5h7",
+    local: "M4 14V7a4 4 0 018 0v7M6.5 7.5h.01M9.5 7.5h.01",
+    other: "M6 3H3v10h10v-3M9 2h5v5M14 2L7.5 8.5",
   };
   return (
     <svg

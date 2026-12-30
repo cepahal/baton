@@ -95,7 +95,7 @@ export function buildLaunchPlan(options: {
       "--effort",
       run.effort,
       run.resumed ? "--resume" : "--session-id",
-      run.id,
+      run.cliSession ?? run.id,
       "--strict-mcp-config",
       "--mcp-config",
       JSON.stringify(mcp),

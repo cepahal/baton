@@ -1,19 +1,36 @@
 import {
   type AgentCatalogData,
+  type AgentChoiceData,
   assignDelegationSlot,
+  DEFAULT_CODEX_ID,
+  DEFAULT_CODEX_MODEL,
+  DEFAULT_LOCAL_ID,
+  DEFAULT_LOCAL_LABEL,
+  DEFAULT_LOCAL_MODEL,
+  DelegationHandoffResponse,
   type DelegationOrder,
   DelegationOrderResponse,
   type DelegationPicks,
 } from "@baton/core";
 import { useEffect, useState } from "react";
 import { batonFetch } from "../lib/mcp-app.js";
+import { groupByProvider } from "../lib/providers.js";
+import { ConfirmModelHandoff } from "./ConfirmModelHandoff.js";
 import { QwenPicks } from "./QwenPicks.js";
 import { TokenSavings } from "./TokenSavings.js";
 
 const AGENT_DRAG_TYPE = "application/x-baton-delegation-agent";
 const PICKS_REFRESH_MS = 5000;
+const ADD_AT_END = -1;
+type Worker = Pick<AgentChoiceData, "id" | "label" | "backend">;
+type PendingHandoff = {
+  order: DelegationOrder;
+  from: string;
+  to: string;
+  delegations: { id: string; title: string }[];
+};
 const DEFAULT_LABELS = new Map([
-  ["codex:gpt-6.1-sol", "Codex · gpt-6.1-sol"],
+  [DEFAULT_CODEX_ID, `Codex · ${DEFAULT_CODEX_MODEL}`],
   ["antigravity:default", "agy"],
 ]);
 
@@ -29,15 +46,16 @@ export function DelegationSettings({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [over, setOver] = useState<number>();
-  const choices = [
-    { id: "ollama:qwen3.5:4b", label: "Qwen 3.5 4B" },
+  const [pending, setPending] = useState<PendingHandoff>();
+  const choices: Worker[] = [
+    { id: DEFAULT_LOCAL_ID, label: DEFAULT_LOCAL_LABEL, backend: "ollama" },
     ...(catalog?.available.filter(
       (choice) =>
         catalog.selected.includes(choice.id) &&
         (["codex", "claude-code", "antigravity"].includes(choice.backend) ||
           !!choice.model?.startsWith("ollama/")) &&
-        choice.id !== "ollama:qwen3.5:4b" &&
-        choice.model !== "ollama/qwen3.5:4b",
+        choice.id !== DEFAULT_LOCAL_ID &&
+        choice.model !== `ollama/${DEFAULT_LOCAL_MODEL}`,
     ) ?? []),
   ];
   const label = (id: string) =>
@@ -84,9 +102,52 @@ export function DelegationSettings({
   async function assign(slot: number, id: string) {
     if (!order || saving || (!order.includes(id) && !choices.some((choice) => choice.id === id)))
       return;
-    const next = assignDelegationSlot(order, slot, id);
-    if (next === order) return;
-    await save(next);
+    const shown =
+      automatic && picks && slot > 0
+        ? [...new Set([...order, ...picks.agents.map((agent) => agent.id)])]
+        : order;
+    const from = shown[slot];
+    if (from === undefined || from === id) return;
+    await handOff({ order: assignDelegationSlot(shown, slot, id), from, to: id });
+  }
+
+  async function reorder(next: DelegationOrder) {
+    const [from] = order ?? [];
+    const [to] = next;
+    if (from === undefined || to === undefined || from === to) await save(next);
+    else await handOff({ order: next, from, to });
+  }
+
+  async function handOff(
+    change: Omit<PendingHandoff, "delegations"> & Partial<PendingHandoff>,
+  ): Promise<void> {
+    setSaving(true);
+    setError("");
+    try {
+      const response = await batonFetch("/local/delegation-handoff", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ order: change.order, confirmed: !!change.delegations }),
+      });
+      if (!response.ok) {
+        const reason = (await response.json().catch(() => null))?.error;
+        throw new Error(
+          typeof reason === "string" ? reason : `Could not hand off (HTTP ${response.status}).`,
+        );
+      }
+      const result = DelegationHandoffResponse.parse(await response.json());
+      if (result.status === "confirm") {
+        setPending({ ...change, delegations: result.delegations });
+        return;
+      }
+      setOrder(result.order);
+      setPending(undefined);
+    } catch (cause) {
+      setPending(undefined);
+      setError(cause instanceof Error ? cause.message : "Could not hand off.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function save(next: DelegationOrder) {
@@ -150,11 +211,15 @@ export function DelegationSettings({
         )
           return;
         event.preventDefault();
-        const original = order.indexOf(dataId);
-        if (original === index) return;
+        if (index !== ADD_AT_END && !order.includes(dataId)) {
+          void assign(index, dataId);
+          return;
+        }
+        const slot = index === ADD_AT_END ? order.length : index;
+        if (order[slot] === dataId || (slot >= order.length && order.at(-1) === dataId)) return;
         const next = order.filter((id) => id !== dataId);
-        next.splice(index, 0, dataId);
-        void save(next);
+        next.splice(slot, 0, dataId);
+        void reorder(next);
       },
     };
   }
@@ -208,7 +273,9 @@ export function DelegationSettings({
             className="delegation-remove"
             aria-label={`Remove agent from ${slotLabel}`}
             disabled={saving || order.length === 1}
-            onClick={() => void save(order.filter((x) => x !== id))}
+            onClick={() => {
+              void reorder(order.filter((x) => x !== id));
+            }}
           >
             ×
           </button>
@@ -218,55 +285,75 @@ export function DelegationSettings({
   }
   return (
     <div className="delegation-settings">
-      <h2>Delegation order</h2>
-      <p>
-        The model at the top leads and delegates down the list. With only that model listed, Qwen
-        picks the workers for each task. With delegation off, only the lead is used.
-      </p>
-      {order && (
-        <>
-          <ol className="delegation-slots">
-            {order.map((_, i) => middleSlot(order, i))}
-            {automatic && <QwenPicks picks={picks} />}
-          </ol>
-          {automatic && picks && (
-            <p className="delegation-why">
-              Last task “{picks.task}”: {picks.reason}.
-            </p>
-          )}
-          <div className="delegation-add" {...dropTarget(order.length)}>
-            {automatic
-              ? "Drop a worker here to set your own flow"
-              : "Drop a worker here to place it last"}
-          </div>
-        </>
-      )}
-      {!order && !error && <p role="status">Loading delegation order…</p>}
-      <TokenSavings />
+      <div className="delegation-order">
+        <h2>Delegation order</h2>
+        <p>
+          The model at the top leads and delegates down the list. With only that model listed, Qwen
+          picks the workers for each task. With delegation off, only the lead is used. Drop a model
+          onto another to replace it, even while a task is open.
+        </p>
+        {order && (
+          <>
+            <ol className="delegation-slots">
+              {order.map((_, i) => middleSlot(order, i))}
+              {automatic && <QwenPicks picks={picks} dropTarget={dropTarget} />}
+            </ol>
+            {automatic && picks && (
+              <p className="delegation-why">
+                Last task “{picks.task}”: {picks.reason}.
+              </p>
+            )}
+            <div className="delegation-add" {...dropTarget(ADD_AT_END)}>
+              {automatic
+                ? "Drop a worker here to set your own flow"
+                : "Drop a worker here to place it last"}
+            </div>
+          </>
+        )}
+        {!order && !error && <p role="status">Loading delegation order…</p>}
+        <TokenSavings />
+      </div>
       <h3>Available workers</h3>
       <p>
         {available.length
           ? "Drag a worker into the order or click to add it at the end."
           : "All selected workers are in the order."}
       </p>
-      <ul className="delegation-models">
-        {available.map((c) => (
-          <li key={c.id}>
-            <button
-              type="button"
-              disabled={!order || saving}
-              draggable={!!order && !saving}
-              onDragStart={(event) => dragAgent(event, c.id)}
-              onDragEnd={() => setOver(undefined)}
-              onClick={() => order && void save([...order, c.id])}
-            >
-              <span aria-hidden="true">＋</span>
-              {c.label.replace(/^Local \u00b7 /, "")}
-              {local(c.id) && <span className="delegation-local">Local</span>}
-            </button>
-          </li>
-        ))}
-      </ul>
+      {groupByProvider(available).map((group) => (
+        <section key={group.id} aria-labelledby={`workers-${group.id}`}>
+          <h4 id={`workers-${group.id}`} className="delegation-provider">
+            {group.label}
+          </h4>
+          <ul className="delegation-models">
+            {group.choices.map((c) => (
+              <li key={c.id}>
+                <button
+                  type="button"
+                  disabled={!order || saving}
+                  draggable={!!order && !saving}
+                  onDragStart={(event) => dragAgent(event, c.id)}
+                  onDragEnd={() => setOver(undefined)}
+                  onClick={() => order && void save([...order, c.id])}
+                >
+                  <span aria-hidden="true">＋</span>
+                  {c.label.replace(/^Local \u00b7 /, "")}
+                  {local(c.id) && <span className="delegation-local">Local</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+      {pending && (
+        <ConfirmModelHandoff
+          from={label(pending.from)}
+          to={label(pending.to)}
+          delegations={pending.delegations}
+          busy={saving}
+          onConfirm={() => void handOff(pending)}
+          onCancel={() => setPending(undefined)}
+        />
+      )}
       {saving && <p role="status">Saving order…</p>}
       {(error || catalogError) && <p role="alert">{error || catalogError}</p>}
     </div>

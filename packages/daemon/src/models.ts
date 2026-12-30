@@ -1,5 +1,6 @@
+import { DEFAULT_SUMMARIZER_MODEL } from "@baton/core";
 import type { Logger } from "pino";
-import { DEFAULT_SUMMARIZER_MODEL, type SummarizerConfig } from "./config.js";
+import type { SummarizerConfig } from "./config.js";
 import { type AskModel, anthropicAsk, LlmTieBreaker } from "./llm-tie-breaker.js";
 import { Ollama } from "./ollama.js";
 import { modelSummarizer, type Summarizer } from "./summarizer.js";

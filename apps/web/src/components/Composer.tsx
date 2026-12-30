@@ -7,6 +7,7 @@ import { AttachButton, AttachedPaths } from "./AttachBar.js";
 
 export type Conversation = {
   id: string;
+  handoff?: string | undefined;
   title: string;
   agent?: string | undefined;
   model: string;
@@ -257,6 +258,8 @@ export function Composer({ run, onStarted }: { run?: Conversation; onStarted?(id
         ) : run ? (
           <small>
             {runChoice?.label ?? run.model} · {run.effort} · {run.state}
+            {run.handoff &&
+              ` · ${catalog?.available.find((choice) => choice.id === run.handoff)?.label ?? run.handoff} takes over next turn`}
           </small>
         ) : (
           <>

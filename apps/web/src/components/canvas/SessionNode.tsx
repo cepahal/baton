@@ -45,7 +45,7 @@ export function SessionNode({ data }: NodeProps<SessionNodeType>) {
   const [target, setTarget] = useState(false);
   return (
     <article
-      className={`scard${run?.state === "waiting" ? " needs-input" : ""}${open ? " is-open" : ""}${target ? " is-drop-target" : ""}`}
+      className={`scard is-role-${s.santaro?.role ?? "session"}${run?.state === "waiting" ? " needs-input" : ""}${open ? " is-open" : ""}${target ? " is-drop-target" : ""}`}
       data-baton-session={s.sessionId}
       aria-label={`Session ${s.projectName}`}
       title={s.projectPath}
@@ -69,6 +69,9 @@ export function SessionNode({ data }: NodeProps<SessionNodeType>) {
       <Handle type="target" position={Position.Left} className="scard-handle" />
       <Handle type="source" position={Position.Right} className="scard-handle" />
       <header className="scard-head">
+        <span className="scard-chevron" aria-hidden>
+          ▾
+        </span>
         <button
           type="button"
           className="scard-grip nodrag"

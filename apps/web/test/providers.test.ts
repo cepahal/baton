@@ -17,13 +17,13 @@ describe("groupByProvider", () => {
       c("f", "ollama"),
     ]);
     expect(groups.map((g) => g.label)).toEqual([
+      "Claude",
       "OpenAI",
-      "Anthropic",
-      "Ollama",
-      "X (Cursor)",
-      "External",
+      "Other Providers",
+      "Local Models",
     ]);
-    expect(groups[2]?.choices.map((x) => x.id)).toEqual(["e", "f"]);
+    expect(groups[2]?.choices.map((x) => x.id)).toEqual(["a", "b"]);
+    expect(groups[3]?.choices.map((x) => x.id)).toEqual(["e", "f"]);
   });
   it("omits providers with no choices", () => {
     expect(groupByProvider([c("d", "codex")]).map((g) => g.id)).toEqual(["openai"]);

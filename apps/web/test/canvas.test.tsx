@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
   cardsMoved,
+  DELEGATION_COLOR,
   LINK_COLORS,
   mergeNodes,
   toEdge,
@@ -147,16 +148,16 @@ describe("flowBetween", () => {
 });
 
 describe("Santaro session graph", () => {
-  it("places the spawned orchestrator below its prompt with an orange parent link", () => {
+  it("places the spawned orchestrator after its prompt with a yellow parent link", () => {
     const prompt = session("santaro-prompt:root", { santaro: { role: "prompt", title: "Fix UI" } });
     const agent = session("santaro-orchestrator:root", {
       agent: "codex",
       santaro: { role: "orchestrator", parentSessionId: prompt.sessionId, title: "Fix UI" },
     });
     const layout = personalLayout([agent, prompt]);
-    expect(layout[`session:${agent.sessionId}`]?.x).toBe(layout[`session:${prompt.sessionId}`]?.x);
-    expect(layout[`session:${agent.sessionId}`]?.y).toBe(
-      (layout[`session:${prompt.sessionId}`]?.y ?? 0) + CARD_H + 72,
+    expect(layout[`session:${agent.sessionId}`]?.y).toBe(layout[`session:${prompt.sessionId}`]?.y);
+    expect(layout[`session:${agent.sessionId}`]?.x).toBe(
+      (layout[`session:${prompt.sessionId}`]?.x ?? 0) + CARD_W + 96,
     );
     const graph = buildCanvas([agent, prompt], layout, { personal: true });
     const link = graph.links.find(
@@ -165,7 +166,7 @@ describe("Santaro session graph", () => {
         item.target === `session:${agent.sessionId}`,
     );
     expect(link).toBeDefined();
-    expect(link && toEdge(link).style?.stroke).toBe("#ff7900");
+    expect(link && toEdge(link).style?.stroke).toBe(DELEGATION_COLOR);
   });
   const orchestrator = session("santaro-orchestrator:root", {
     santaro: { role: "orchestrator" },
@@ -219,7 +220,7 @@ describe("Santaro session graph", () => {
     ]);
   });
 
-  it("links two shared models in bright orange without grouping or overlapping them", () => {
+  it("links two shared models in delegation yellow without grouping or overlapping them", () => {
     const first = buildCanvas([codex], { "session:santaro:codex": { x: 0, y: 0 } });
     const dropped = placeDrop(agy, { x: CARD_W / 2, y: CARD_H / 2 }, first, () => 0);
     expect(dropped.x).toBe(SPAWN_DISTANCE);
@@ -230,7 +231,7 @@ describe("Santaro session graph", () => {
     expect(graph.groups).toHaveLength(2);
     expect(graph.links).toHaveLength(1);
     const [link] = graph.links;
-    expect(link && toEdge(link).style).toMatchObject({ stroke: "#ff7900", strokeWidth: 3 });
+    expect(link && toEdge(link).style).toMatchObject({ stroke: DELEGATION_COLOR, strokeWidth: 3 });
   });
 
   it("hangs delegated runs under the chat whose session id is the orchestrator id", () => {
@@ -442,9 +443,9 @@ describe("canvas nodes and edges", () => {
     expect(nodes[1]?.position).toEqual({ x: GROUP_PAD, y: GROUP_HEAD });
   });
 
-  it("draws links orange, red where lines overlap", () => {
+  it("draws links grey like a Blender noodle, red where lines overlap", () => {
     const base = { key: "k", source: "a", target: "b", label: "l", shared: [], directed: true };
-    expect(LINK_COLORS.none).toBe("#ff8a2b");
+    expect(LINK_COLORS.none).toBe("#a1a1a1");
     expect(toEdge({ ...base, level: "none" }).style?.stroke).toBe(LINK_COLORS.none);
     expect(toEdge({ ...base, level: "lines" }).style?.stroke).toBe(LINK_COLORS.lines);
     expect(toEdge({ ...base, level: "file" })).toMatchObject({

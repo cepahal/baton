@@ -48,6 +48,14 @@ export {
 } from "./contracts/schema.js";
 export { type CursorParserOptions, createCursorParser, cursorTimestamp } from "./cursor/parser.js";
 export {
+  DEFAULT_CODEX_ID,
+  DEFAULT_CODEX_MODEL,
+  DEFAULT_LOCAL_ID,
+  DEFAULT_LOCAL_LABEL,
+  DEFAULT_LOCAL_MODEL,
+  DEFAULT_SUMMARIZER_MODEL,
+} from "./default-models.js";
+export {
   assignDelegationSlot,
   DEFAULT_DELEGATION_ORDER,
   delegationWorkers,
@@ -180,6 +188,8 @@ export {
   CanvasResponse,
   ClientMessage,
   DaemonName,
+  DelegationHandoffRequest,
+  DelegationHandoffResponse,
   DelegationOrder,
   DelegationOrderResponse,
   DelegationPicks,

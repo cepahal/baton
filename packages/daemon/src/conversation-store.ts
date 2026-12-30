@@ -14,6 +14,9 @@ const Conversation = z.object({
   effort: z.string().default("medium"),
   selectedAgents: z.array(z.string()).default([]),
   externalSessionId: z.string().optional(),
+  cliSession: z.uuid().optional(),
+  handoff: z.string().optional(),
+  reread: z.boolean().optional(),
   state: z.enum(["running", "ready", "waiting", "failed"]),
   resumed: z.boolean(),
   cwd: z.string(),
@@ -61,13 +64,14 @@ export class ConversationStore {
   }
   list() {
     return [...this.records.values()].map(
-      ({ run: { id, title, agent, model, effort, state } }) => ({
+      ({ run: { id, title, agent, model, effort, state, handoff } }) => ({
         id,
         title,
         agent,
         model,
         effort,
         state,
+        ...(handoff ? { handoff } : {}),
       }),
     );
   }

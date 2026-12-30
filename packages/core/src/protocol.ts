@@ -36,6 +36,20 @@ export const DelegationOrderResponse = z.object({
   picks: DelegationPicks.optional(),
 });
 
+export const DelegationHandoffRequest = z.object({
+  order: DelegationOrder,
+  confirmed: z.boolean().default(false),
+});
+
+export const DelegationHandoffResponse = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("confirm"),
+    delegations: z.array(z.object({ id: z.string(), title: z.string() })),
+  }),
+  z.object({ status: z.literal("saved"), order: DelegationOrder }),
+]);
+export type DelegationHandoffResponse = z.infer<typeof DelegationHandoffResponse>;
+
 const HubSeq = z.number().int().nonnegative();
 
 export const Subscription = z.string().min(1);

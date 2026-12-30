@@ -42,6 +42,10 @@ described in [docs/team.md](docs/team.md).
   comment (`scripts/comments.mjs`). Say it with names and tests; anything longer
   goes in `docs/`. A `#!` line, `#requires` and a Dockerfile `# syntax=` line
   are instructions, not comments.
+- **No hardcoded model names or versioned app paths.** `pnpm lint` fails on either
+  outside tests (`scripts/pinned.mjs`). Read models from the catalog; the few
+  defaults live in `packages/core/src/default-models.ts`. Find apps at runtime:
+  a folder with a version in its name changes at the next update.
 - **No `any`.** Use `unknown` and narrow it, usually with a zod schema. Biome
   reports `noExplicitAny` as an error.
 - **Use zod at every boundary.** Validate anything that enters a package from

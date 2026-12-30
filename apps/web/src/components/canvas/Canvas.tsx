@@ -12,10 +12,9 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type Box, type Route, routeCables } from "../../lib/cable-routing.js";
 import { resolveOverlap } from "../../lib/canvas-layout.js";
 import type { CanvasLink, CanvasModel } from "../../lib/canvas-model.js";
-import { CARD_H, CARD_W, cableRank, trunkLinks } from "../../lib/canvas-model.js";
+import { CARD_H, CARD_W, trunkLinks } from "../../lib/canvas-model.js";
 import { type HandoffDrag, SESSION_DRAG_TYPE } from "../../lib/drag.js";
 import { lightUp } from "../../lib/link-highlight.js";
 import { LinkEdge, type LinkEdgeType } from "./LinkEdge.js";
@@ -54,10 +53,11 @@ const nodeTypes = { repo: RepoNode, session: SessionNode, note: NoteNode };
 const edgeTypes = { link: LinkEdge };
 
 export const LINK_COLORS: Record<CanvasLink["level"], string> = {
-  none: "#ff8a2b",
-  file: "#ff3b4f",
-  lines: "#ff1f3d",
+  none: "#a1a1a1",
+  file: "#e5565f",
+  lines: "#ff2d46",
 };
+export const DELEGATION_COLOR = "#c7c729";
 
 export function Canvas(props: Props) {
   return (
@@ -208,18 +208,7 @@ function CanvasFlow(props: Props) {
   }, [flow, measured, cardCount, props.fitOnPopulate]);
   const links = useMemo(() => trunkLinks(model.links), [model.links]);
   const [hovered, setHovered] = useState<string>();
-  const edges = useMemo(() => {
-    const routes = routeCables(
-      sessionBoxes(nodes),
-      links.map((link) => ({
-        id: link.key,
-        source: link.source,
-        target: link.target,
-        rank: cableRank(link),
-      })),
-    );
-    return links.map((link) => toEdge(link, routes.get(link.key)));
-  }, [links, nodes]);
+  const edges = useMemo(() => links.map(toEdge), [links]);
   const shownEdges = useMemo(() => lightUp(edges, hovered), [edges, hovered]);
 
   return (
@@ -282,7 +271,7 @@ function CanvasFlow(props: Props) {
         defaultViewport={{ x: 0, y: 0, zoom: 1 }}
         proOptions={{ hideAttribution: true }}
       >
-        <Background variant={BackgroundVariant.Lines} gap={24} lineWidth={0.5} color="#3a302f" />
+        <Background variant={BackgroundVariant.Lines} gap={24} lineWidth={1} color="#282828" />
         <Controls showInteractive={false} showZoom={false} />
       </ReactFlow>
       {onNoteCreate && (
@@ -375,35 +364,16 @@ export function toNoteNodes(
   }));
 }
 
-export function sessionBoxes(nodes: readonly Node[]): Map<string, Box> {
-  const origins = new Map(nodes.map((node) => [node.id, node.position]));
-  return new Map(
-    nodes
-      .filter((node) => node.type === "session")
-      .map((node) => {
-        const origin = origins.get(node.parentId ?? "") ?? { x: 0, y: 0 };
-        const box = {
-          x: origin.x + node.position.x,
-          y: origin.y + node.position.y,
-          width: node.measured?.width ?? CARD_W,
-          height: node.measured?.height ?? CARD_H,
-          group: node.parentId,
-        };
-        return [node.id, box];
-      }),
-  );
-}
-
-export function toEdge(link: CanvasLink, route?: Route): LinkEdgeType {
-  const color = link.santaro ? "#ff7900" : LINK_COLORS[link.level];
+export function toEdge(link: CanvasLink): LinkEdgeType {
+  const color = link.santaro ? DELEGATION_COLOR : LINK_COLORS[link.level];
   return {
     id: link.key,
     type: "link",
     source: link.source,
     target: link.target,
     className: `link is-${link.level}${link.directed ? " is-directed" : ""}`,
-    style: { stroke: color, strokeWidth: link.santaro || link.level !== "none" ? 3 : 2 },
-    zIndex: 1,
+    style: { stroke: color, strokeWidth: 3 },
+    zIndex: 0,
     data: {
       label: link.label,
       level: link.level,
@@ -411,7 +381,6 @@ export function toEdge(link: CanvasLink, route?: Route): LinkEdgeType {
       shared: link.shared,
       color,
       ...(link.santaro ? { santaro: true } : {}),
-      ...(route ? { route } : {}),
     },
   };
 }

@@ -15,7 +15,7 @@ it("validates local updates and loads the versioned order after restarting", asy
   const [codex, agy] = DEFAULT_DELEGATION_ORDER;
   const before = fastify({ loggerInstance: silent });
   const after = fastify({ loggerInstance: silent });
-  const current = registerDelegationOrder(before, file, () => [claude, codex]);
+  const { current } = registerDelegationOrder(before, file, () => [claude, codex]);
   try {
     const first = await before.inject({ url });
     expect(first.headers["x-baton-composer"]).toBe("1");

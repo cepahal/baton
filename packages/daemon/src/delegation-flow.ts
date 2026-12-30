@@ -1,12 +1,15 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
-import type { AgentChoiceData, DelegationOrder } from "@baton/core";
+import {
+  type AgentChoiceData,
+  DEFAULT_LOCAL_ID,
+  DEFAULT_LOCAL_MODEL,
+  type DelegationOrder,
+} from "@baton/core";
 import { z } from "zod";
 import type { AgentCommand } from "./agentlink.js";
 
-const BUILT_IN_LOCAL = "ollama:qwen3.5:4b";
-const BUILT_IN_LOCAL_MODEL = "qwen3.5:4b";
 const MAX_LAYERS = 8;
 
 const Layer = z.object({
@@ -26,10 +29,10 @@ export type FlowStep = Layer & { label: string };
 export type DelegationFlow = { steps: FlowStep[]; reason?: string };
 
 export function flowStep(id: string, choice: AgentChoiceData | undefined): FlowStep | undefined {
-  const label = choice?.label ?? `Local · ${BUILT_IN_LOCAL_MODEL}`;
+  const label = choice?.label ?? `Local · ${DEFAULT_LOCAL_MODEL}`;
   if (choice?.model?.startsWith("ollama/"))
     return { id, label, backend: "ollama", model: choice.model.slice("ollama/".length) };
-  if (id === BUILT_IN_LOCAL) return { id, label, backend: "ollama", model: BUILT_IN_LOCAL_MODEL };
+  if (id === DEFAULT_LOCAL_ID) return { id, label, backend: "ollama", model: DEFAULT_LOCAL_MODEL };
   const backend = choice && santaroBackend(choice.backend);
   if (!choice || !backend) return undefined;
   return { id, label, backend, ...(choice.model ? { model: choice.model } : {}) };
@@ -63,7 +66,7 @@ export function userFlow(
 ): DelegationFlow {
   const steps = workers.map((id) => {
     const choice = available.find((candidate) => candidate.id === id && candidate.available);
-    const usable = id === BUILT_IN_LOCAL || (choice && selected.has(id));
+    const usable = id === DEFAULT_LOCAL_ID || (choice && selected.has(id));
     const step = usable ? flowStep(id, choice) : undefined;
     if (step) return step;
     throw new Error(

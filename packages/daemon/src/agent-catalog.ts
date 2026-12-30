@@ -13,7 +13,7 @@ import {
 import { type SantaroModels, santaroModels } from "./santaro-models.js";
 
 const SavedPreferences = z.object({
-  version: z.literal(1),
+  version: z.literal(2),
   known: z.array(z.string()),
   selected: z.array(z.string()),
   orchestrator: z.string().nullable(),
@@ -227,7 +227,7 @@ export class AgentPreferenceStore {
   }
 
   #persist(preferences: Omit<Preferences, "version">): void {
-    this.#saved = { version: 1, ...preferences };
+    this.#saved = { version: 2, ...preferences };
     if (!this.file) return;
     mkdirSync(dirname(this.file), { recursive: true });
     const temporary = `${this.file}.${randomUUID()}.tmp`;

@@ -211,6 +211,55 @@ describe("a delegation turn", () => {
     expect(result.picks).toBeUndefined();
   }, 60_000);
 
+  it("asks before handing an open delegation to another model, then switches on the next turn", async () => {
+    const hub = new Hub({
+      log: new MemoryEventLog({ maxBytes: 4 * 1024 * 1024 }),
+      activeWindowMs: 100_000,
+      logger: silent,
+    });
+    const catalog = new LocalSessions(silent, hub);
+    const app = await createServer(hub, silent, { localSessions: catalog });
+    const headers = { host: "127.0.0.1" };
+    const call = (method: "PUT" | "POST", url: string, payload: object) =>
+      app.inject({ url: `/local/${url}`, method, headers, payload });
+    const settled = () =>
+      vi.waitFor(
+        () => {
+          const [record] = [...catalog.conversations.records.values()];
+          expect(record?.run.state).toBe("ready");
+          return record;
+        },
+        { timeout: 30_000, interval: 50 },
+      );
+    await call("PUT", "delegation-order", ["claude-code:haiku"]);
+    const alone = { orchestratorOnly: true, directory: dir, model: "haiku" };
+    const started = await call("POST", "delegation", { message: "Remember plum", ...alone });
+    const { id } = z.object({ id: z.string() }).parse(started.json());
+
+    const order = ["claude-code:sonnet"];
+    const during = await call("POST", "delegation-handoff", { order });
+    expect(during.json()).toEqual({
+      status: "confirm",
+      delegations: [{ id, title: "Remember plum" }],
+    });
+    const confirmed = await call("POST", "delegation-handoff", { order, confirmed: true });
+    expect(confirmed.json()).toEqual({ status: "saved", order });
+    const first = await settled();
+    expect(first?.run).toMatchObject({ model: "haiku", handoff: "claude-code:sonnet" });
+
+    await call("POST", "delegation", { message: "Go on", session: id });
+    const second = await settled();
+    expect(second?.run.model).toBe("sonnet");
+    expect(second?.run.handoff).toBeUndefined();
+    await app.close();
+    const launches = readFileSync(log, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => Entry.parse(JSON.parse(line)).args ?? []);
+    expect(launches.map((args) => args[args.indexOf("--model") + 1])).toEqual(["haiku", "sonnet"]);
+    expect(launches[1]).toEqual(expect.arrayContaining(["--resume", id]));
+  }, 60_000);
+
   it("lets a local model do the work itself through Santaro, with no other CLI", async () => {
     const result = await turn(
       {

@@ -9,6 +9,9 @@ import {
   AgentSelectionUpdate,
   type BatonEvent,
   createCliStreamParser,
+  DEFAULT_LOCAL_ID,
+  DEFAULT_LOCAL_MODEL,
+  DelegationHandoffRequest,
   type DelegationPicks,
 } from "@baton/core";
 import { z } from "zod";
@@ -29,6 +32,7 @@ import {
   userFlow,
   userWorkers,
 } from "./delegation-flow.js";
+import { affectedBy, handoffPrompt, openConversations, takeOver } from "./delegation-handoff.js";
 import { registerDelegationOrder } from "./delegation-order-store.js";
 import type { BatonApp } from "./handoff-routes.js";
 import type { LocalSessions } from "./local-sessions.js";
@@ -158,7 +162,7 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
   void refreshSantaroModels();
   const store = catalog.conversations;
   const plans = new Map<string, DelegationFlow & { task: string }>();
-  const delegationOrder = registerDelegationOrder(
+  const { current: delegationOrder, save: saveDelegationOrder } = registerDelegationOrder(
     app,
     store.directory ? join(dirname(store.directory), "delegation-order.json") : undefined,
     () => catalog.agentPreferences.catalog().selected,
@@ -166,6 +170,7 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
   );
   const controller = new AbortController();
   const active = new Set<Promise<void>>();
+  const working = new Map<string, Run>();
   app.addHook("onClose", async () => {
     controller.abort();
     await Promise.allSettled(active);
@@ -238,8 +243,8 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
           (c) => c.id === id && c.available && catalog.selected.includes(id),
         );
         const local =
-          id === "ollama:qwen3.5:4b"
-            ? "qwen3.5:4b"
+          id === DEFAULT_LOCAL_ID
+            ? DEFAULT_LOCAL_MODEL
             : choice?.local && choice.model?.startsWith("ollama/")
               ? choice.model.slice(7)
               : undefined;
@@ -441,6 +446,7 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
       label = choice.label;
       if (choice.backend === "ollama" && run.orchestratorOnly) {
         const answer = await localTurn(run, message, run.model);
+        delete run.reread;
         run.state = "ready";
         record(run, "reply", answer);
         return;
@@ -514,6 +520,7 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
         if (!answer) throw new Error("The orchestrator returned an empty response.");
         run.externalSessionId = readExternalSessionId(run.agent, output) ?? run.externalSessionId;
         run.resumed = true;
+        delete run.reread;
         return answer;
       };
 
@@ -604,6 +611,50 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
       });
     }
   });
+  app.post("/local/delegation-handoff", async (req, reply) => {
+    if (!isDirectLoopback(req)) return reply.code(404).send();
+    const body = DelegationHandoffRequest.safeParse(req.body);
+    if (!body.success) return reply.code(400).send({ error: "Invalid delegation order." });
+    await ensureSantaroModels();
+    const available = availableAgentChoices();
+    const { order, confirmed } = body.data;
+    const runs = openConversations(store.records.values()).map(
+      ({ run }) => working.get(run.id) ?? run,
+    );
+    const affected = affectedBy(delegationOrder(), order, runs, available);
+    for (const { run, lead } of affected) {
+      if (lead === undefined) continue;
+      const choice = available.find((candidate) => candidate.id === lead && candidate.available);
+      if (!choice || !(run.orchestratorOnly ? runsAlone(choice) : choice.canOrchestrate))
+        return reply.code(400).send({
+          error: `${choice?.label ?? lead} cannot take over “${run.title}”: ${choice ? "a local model cannot lead a delegation" : "it is not available"}.`,
+        });
+    }
+    if (affected.length > 0 && !confirmed)
+      return reply.send({
+        status: "confirm",
+        delegations: affected.map(({ run }) => ({ id: run.id, title: run.title })),
+      });
+    if (!(await saveDelegationOrder(order)))
+      return reply.code(400).send({ error: "Choose a selected agent model." });
+    for (const { run, lead } of affected) {
+      run.selectedAgents = [...new Set([...run.selectedAgents, ...order])];
+      if (lead !== undefined) {
+        const current = conversationChoice(available, run);
+        if (current?.id === lead) delete run.handoff;
+        else run.handoff = lead;
+      }
+      const label = available.find((choice) => choice.id === lead)?.label;
+      record(
+        run,
+        "system",
+        label
+          ? `Handoff: ${label} takes over on the next turn and rereads the whole context.`
+          : "The delegation order changed. It applies from the next turn.",
+      );
+    }
+    return reply.send({ status: "saved", order });
+  });
   app.post("/local/delegation", async (req, reply) => {
     if (!isDirectLoopback(req)) return reply.code(404).send();
     const body = Turn.safeParse(req.body);
@@ -680,7 +731,17 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
     if (run.state === "running")
       return reply.code(409).send({ error: "The orchestrator is still working." });
     const answering = run.state === "waiting";
-    const next: Run = { ...run, state: "running" };
+    const successor = run.handoff
+      ? available.find((choice) => choice.id === run?.handoff && choice.available)
+      : undefined;
+    if (run.handoff && !successor)
+      return reply.code(400).send({
+        error: `${run.handoff} was going to take over but is no longer available. Choose another model in Settings → Delegation order.`,
+      });
+    const next: Run = { ...(successor ? takeOver(run, successor) : run), state: "running" };
+    if (successor && plans.get(run.id)?.steps.some((step) => step.id === successor.id))
+      plans.delete(run.id);
+    working.set(next.id, next);
     record(next, "prompt", message);
     if (next.promptSession) {
       record(next, "system", `Running ${next.model}`);
@@ -694,7 +755,10 @@ export function registerDelegation(app: BatonApp, catalog: LocalSessions) {
       app.log.error({ err: error }, "Could not save the orchestrator response");
     });
     active.add(job);
-    void job.finally(() => active.delete(job));
+    void job.finally(() => {
+      active.delete(job);
+      working.delete(next.id);
+    });
     return reply.code(202).send({ id: run.id });
   });
 }
@@ -834,6 +898,7 @@ export function localFanOut(available: AgentChoiceData[]): string[] {
 }
 
 function conversationPrompt(run: Run, message: string, events: BatonEvent[]): string {
+  if (run.reread) return handoffPrompt(run, message, events);
   if (run.externalSessionId || (run.agent === "claude-code" && run.resumed) || events.length < 2)
     return message;
   const previous = events

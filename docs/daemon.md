@@ -220,6 +220,16 @@ CLI. The composer's Delegation toggle decides what that CLI may do.
 - **On, with more agents listed**: that order is the flow. A listed agent that is
   not installed or not selected fails the turn.
 
+Dropping a model onto another in Settings posts the new order to
+`POST /local/delegation-handoff`. If it changes an open delegation (running,
+waiting for an answer, or the latest one when active in the past day), the reply
+is `{ status: "confirm", delegations }` and nothing is saved until the request is
+repeated with `confirmed: true`. A running turn is never interrupted: the new
+lead is stored as `handoff` and takes over when the next message is sent. Within
+one CLI the session is resumed with the new model. Across CLIs a new session
+starts with the full transcript in its first prompt, limited to the newest
+600,000 characters (40,000 for a local model).
+
 The flow reaches Santaro as `SANTARO_CHAIN`, which refuses any other model at
 each layer. Santaro appends one line to `SANTARO_RECEIPT` for every task the
 orchestrator delegates. If a turn ends with no delegation and no `[INPUT]`

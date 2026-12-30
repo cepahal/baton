@@ -107,6 +107,18 @@ describe("installed agent catalog", () => {
     );
   });
 
+  it("offers every model again when the saved selection came from the removed checkboxes", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "baton-agent-hidden-")), "agents.json");
+    const choices = buildAgentChoices(listed({ claude: true, agy: true }));
+    const known = choices.map((choice) => choice.id);
+    writeFileSync(
+      file,
+      JSON.stringify({ version: 1, known, selected: ["claude-code:haiku"], orchestrator: null }),
+    );
+    expect(new AgentPreferenceStore(file).catalog(choices).selected).toEqual(known);
+    expect(new AgentPreferenceStore(file).catalog(choices).selected).toEqual(known);
+  });
+
   it("shows why Santaro cannot use a provider, without letting it be picked", () => {
     const choices = buildAgentChoices(
       listed({

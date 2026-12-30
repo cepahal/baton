@@ -1,45 +1,32 @@
 import type { AgentChoiceData } from "@baton/core";
 
-export type ProviderId = "openai" | "anthropic" | "ollama" | "cursor" | "external";
+export type ProviderId = "claude" | "openai" | "other" | "local";
 
-export interface ProviderGroup {
+type Choice = Pick<AgentChoiceData, "backend"> & { local?: boolean };
+
+export interface ProviderGroup<T extends Choice> {
   id: ProviderId;
   label: string;
-  choices: AgentChoiceData[];
+  choices: T[];
 }
 
 const ORDER: { id: ProviderId; label: string }[] = [
+  { id: "claude", label: "Claude" },
   { id: "openai", label: "OpenAI" },
-  { id: "anthropic", label: "Anthropic" },
-  { id: "ollama", label: "Ollama" },
-  { id: "cursor", label: "X (Cursor)" },
-  { id: "external", label: "External" },
+  { id: "other", label: "Other Providers" },
+  { id: "local", label: "Local Models" },
 ];
 
-function providerOf(choice: AgentChoiceData): ProviderId {
-  if (
-    choice.local === true ||
-    (choice.backend as string) === "ollama" ||
-    (choice.backend as string) === "local"
-  ) {
-    return "ollama";
-  }
+function providerOf(choice: Choice): ProviderId {
+  if (choice.local || choice.backend === "ollama") return "local";
+  if (choice.backend === "claude-code") return "claude";
   if (choice.backend === "codex") return "openai";
-  if (choice.backend === "claude-code") return "anthropic";
-  if (choice.backend === "cursor") return "cursor";
-  return "external";
+  return "other";
 }
 
-export function groupByProvider(choices: AgentChoiceData[]): ProviderGroup[] {
-  const buckets = new Map<ProviderId, AgentChoiceData[]>();
-  for (const choice of choices) {
-    const id = providerOf(choice);
-    const list = buckets.get(id) ?? [];
-    list.push(choice);
-    buckets.set(id, list);
-  }
+export function groupByProvider<T extends Choice>(choices: T[]): ProviderGroup<T>[] {
   return ORDER.flatMap(({ id, label }) => {
-    const list = buckets.get(id);
-    return list && list.length > 0 ? [{ id, label, choices: list }] : [];
+    const list = choices.filter((choice) => providerOf(choice) === id);
+    return list.length > 0 ? [{ id, label, choices: list }] : [];
   });
 }
