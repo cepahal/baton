@@ -3,9 +3,9 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BatonEvent } from "@baton/core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { writeService } from "../src/agentlink.js";
-import { watchSantaro } from "../src/santaro.js";
+import { sqlite, watchSantaro } from "../src/santaro.js";
 import { silent } from "./helpers.js";
 
 const TASK = "00000000-0000-4000-8000-000000000042";
@@ -168,83 +168,100 @@ describe("Santaro feed", () => {
     expect((last?.meta?.santaro as { failed?: boolean } | undefined)?.failed).toBe(failed);
   });
 
-  it("restores delegated sessions from the saved feed while the router is offline", async () => {
-    const moduleName = "node:sqlite";
-    const { DatabaseSync } = await import(moduleName);
+  it("stays quiet about a saved feed on a Node without SQLite", async () => {
     dir = await mkdtemp(join(tmpdir(), "santaro-saved-feed-"));
-    const state = join(dir, "state");
-    await mkdir(state);
-    const db = new DatabaseSync(join(state, "state.db"));
-    db.exec(`CREATE TABLE baton_feed_v2 (
+    await writeFile(join(dir, "state.db"), "");
+    writeService({ name: "santaro", info: { stateDir: dir } }, dir);
+    const lookup = vi.spyOn(process, "getBuiltinModule").mockReturnValue(undefined);
+    const debug = vi.spyOn(silent, "debug");
+    const stop = watchSantaro({ publish: async () => {} }, silent, dir);
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalledWith("node:sqlite"));
+    await stop();
+    expect(debug).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
+  it.skipIf(!sqlite())(
+    "restores delegated sessions from the saved feed while the router is offline",
+    async () => {
+      const module = sqlite();
+      if (!module) return;
+      const { DatabaseSync } = module;
+      dir = await mkdtemp(join(tmpdir(), "santaro-saved-feed-"));
+      const state = join(dir, "state");
+      await mkdir(state);
+      const db = new DatabaseSync(join(state, "state.db"));
+      db.exec(`CREATE TABLE baton_feed_v2 (
       id INTEGER, task_id TEXT, attempt_id INTEGER, kind TEXT, model TEXT,
       status TEXT, reason TEXT, exit_code INTEGER, output TEXT, at INTEGER,
       category TEXT, working_dir TEXT, baton_context TEXT
     )`);
-    const save = db.prepare(
-      "INSERT INTO baton_feed_v2 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    );
-    for (const item of [
-      row(1, {
-        kind: "task",
-        attempt_id: null,
-        model: null,
-        status: "running",
-        baton_context: JSON.stringify({ title: "Check UI", orchestrator_id: TASK }),
-      }),
-      row(2, { kind: "attempt", model: "ollama", status: "running" }),
-      row(3, { kind: "prompt", model: "ollama", output: hex("Check the UI") }),
-      row(4, { kind: "task", attempt_id: null, model: null, status: "completed" }),
-    ]) {
-      save.run(
-        ...[
-          item.id,
-          item.task_id,
-          item.attempt_id,
-          (item as Record<string, unknown>).kind,
-          item.model,
-          item.status,
-          item.reason,
-          item.exit_code,
-          item.output,
-          item.at,
-          item.category,
-          item.working_dir,
-          item.baton_context,
-        ],
+      const save = db.prepare(
+        "INSERT INTO baton_feed_v2 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       );
-    }
-    db.close();
-    writeService({ name: "santaro", info: { stateDir: state } }, dir);
-    const events: BatonEvent[] = [];
-    const stop = watchSantaro(
-      {
-        publish: async (batch) => {
-          events.push(...batch);
+      for (const item of [
+        row(1, {
+          kind: "task",
+          attempt_id: null,
+          model: null,
+          status: "running",
+          baton_context: JSON.stringify({ title: "Check UI", orchestrator_id: TASK }),
+        }),
+        row(2, { kind: "attempt", model: "ollama", status: "running" }),
+        row(3, { kind: "prompt", model: "ollama", output: hex("Check the UI") }),
+        row(4, { kind: "task", attempt_id: null, model: null, status: "completed" }),
+      ]) {
+        save.run(
+          ...[
+            item.id,
+            item.task_id,
+            item.attempt_id,
+            (item as Record<string, unknown>).kind,
+            item.model,
+            item.status,
+            item.reason,
+            item.exit_code,
+            item.output,
+            item.at,
+            item.category,
+            item.working_dir,
+            item.baton_context,
+          ],
+        );
+      }
+      db.close();
+      writeService({ name: "santaro", info: { stateDir: state } }, dir);
+      const events: BatonEvent[] = [];
+      const stop = watchSantaro(
+        {
+          publish: async (batch) => {
+            events.push(...batch);
+          },
         },
-      },
-      silent,
-      dir,
-    );
-    const deadline = Date.now() + 3000;
-    while (!events.some((e) => e.meta?.status === "completed") && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    await stop();
-    expect(
-      events.some(
-        (e) => e.sessionId === `santaro:${TASK}` && e.agent === "local" && e.kind === "prompt",
-      ),
-    ).toBe(true);
-    expect(
-      events.some((e) => e.sessionId === `santaro:${TASK}` && e.meta?.status === "completed"),
-    ).toBe(true);
-    expect(
-      events.some(
-        (e) =>
-          e.sessionId === `santaro-orchestrator:${TASK}` &&
-          (e.meta?.santaro as { parentSessionId?: string } | undefined)?.parentSessionId ===
-            `santaro-prompt:${TASK}`,
-      ),
-    ).toBe(true);
-  });
+        silent,
+        dir,
+      );
+      const deadline = Date.now() + 3000;
+      while (!events.some((e) => e.meta?.status === "completed") && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      await stop();
+      expect(
+        events.some(
+          (e) => e.sessionId === `santaro:${TASK}` && e.agent === "local" && e.kind === "prompt",
+        ),
+      ).toBe(true);
+      expect(
+        events.some((e) => e.sessionId === `santaro:${TASK}` && e.meta?.status === "completed"),
+      ).toBe(true);
+      expect(
+        events.some(
+          (e) =>
+            e.sessionId === `santaro-orchestrator:${TASK}` &&
+            (e.meta?.santaro as { parentSessionId?: string } | undefined)?.parentSessionId ===
+              `santaro-prompt:${TASK}`,
+        ),
+      ).toBe(true);
+    },
+  );
 });

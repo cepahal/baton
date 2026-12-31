@@ -82,12 +82,29 @@ function fetchSantaro(endpoint: Endpoint, path: string, signal?: AbortSignal) {
   });
 }
 
+interface Statement {
+  all(...values: unknown[]): unknown[];
+  run(...values: unknown[]): unknown;
+}
+
+interface Database {
+  prepare(sql: string): Statement;
+  exec(sql: string): void;
+  close(): void;
+}
+
+export function sqlite() {
+  return process.getBuiltinModule("node:sqlite") as
+    | { DatabaseSync: new (file: string, options?: { readOnly: boolean }) => Database }
+    | undefined;
+}
+
 async function savedFeed(stateDir: string, after: number): Promise<Row[]> {
   const file = join(stateDir, "state.db");
   if (!existsSync(file)) return [];
-  const moduleName = "node:sqlite";
-  const { DatabaseSync } = await import(moduleName);
-  const database = new DatabaseSync(file, { readOnly: true });
+  const module = sqlite();
+  if (!module) return [];
+  const database = new module.DatabaseSync(file, { readOnly: true });
   try {
     return Feed.parse(
       database.prepare("SELECT * FROM baton_feed_v2 WHERE id > ? ORDER BY id LIMIT 24").all(after),
