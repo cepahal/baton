@@ -24,6 +24,7 @@ export type WatcherOptions = {
   poll?: boolean;
   pollIntervalMs?: number;
   sweepIntervalMs?: number;
+  folderCheckMs?: number;
   now?: () => number;
 };
 
@@ -43,7 +44,7 @@ const RETRY_MS = 250;
 const RETRIES = 3;
 const RECHECK_MS = 150;
 const SWEEP_MS = 1000;
-const NEW_FOLDER_MS = 500;
+const FOLDER_CHECK_MS = 5000;
 
 type Stamp = { size: number; mtimeMs: number; ctimeMs: number };
 
@@ -67,7 +68,9 @@ export class TranscriptWatcher {
   #sources: LogSource[] = [];
   #watcher: FSWatcher | undefined;
   #sweep: NodeJS.Timeout | undefined;
-  readonly #rescans = new Set<NodeJS.Timeout>();
+  #folderCheck: NodeJS.Timeout | undefined;
+  #checkingFolders = false;
+  readonly #folders = new Map<string, number>();
   readonly #stamps = new Map<string, Stamp>();
   #closed = false;
 
@@ -135,7 +138,6 @@ export class TranscriptWatcher {
       },
     )
       .on("add", (path) => this.#schedule(path))
-      .on("addDir", (dir) => this.#rescanSoon(dir))
       .on("change", (path) => this.#schedule(path))
       .on("unlink", (path) => this.#schedule(path))
       .on("error", (err) => this.#log.error({ err }, "file watcher error"));
@@ -149,13 +151,15 @@ export class TranscriptWatcher {
     for (const path of new Set([...known, ...now])) this.#schedule(path);
     const sweepMs = this.options.sweepIntervalMs ?? SWEEP_MS;
     if (sweepMs > 0) this.#sweep = setInterval(() => void this.#sweepSizes(), sweepMs);
+    const folderMs = this.options.folderCheckMs ?? FOLDER_CHECK_MS;
+    if (folderMs > 0) this.#folderCheck = setInterval(() => void this.#checkFolders(), folderMs);
     this.#log.info({ dirs }, "watching for transcript changes");
   }
 
   async close(): Promise<void> {
     this.#closed = true;
     clearInterval(this.#sweep);
-    for (const timer of this.#rescans) clearTimeout(timer);
+    clearInterval(this.#folderCheck);
     for (const job of this.#jobs.values()) clearTimeout(job.recheck);
     await this.#watcher?.close();
     await this.idle();
@@ -169,21 +173,37 @@ export class TranscriptWatcher {
     }
   }
 
-  #rescanSoon(dir: string): void {
-    const timer = setTimeout(() => {
-      this.#rescans.delete(timer);
-      void this.#rescan(dir);
-    }, NEW_FOLDER_MS);
-    this.#rescans.add(timer);
+  async #checkFolders(): Promise<void> {
+    if (this.#checkingFolders) return;
+    this.#checkingFolders = true;
+    for (const source of this.#sources) {
+      if (!this.#folders.has(source.dir)) this.#folders.set(source.dir, -1);
+    }
+    for (const dir of this.#folders.keys()) {
+      if (this.#closed) break;
+      await this.#checkFolder(dir);
+    }
+    this.#checkingFolders = false;
   }
 
-  async #rescan(dir: string): Promise<void> {
-    const entries = await readdir(dir, { recursive: true, withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      if (!entry.isFile()) continue;
-      const path = join(entry.parentPath, entry.name);
-      if (!this.#tailFor(path)?.has(path)) this.#schedule(path);
+  async #checkFolder(dir: string): Promise<void> {
+    const info = await stampOf(dir);
+    if (!info) {
+      this.#folders.delete(dir);
+      return;
     }
+    if (this.#folders.get(dir) === info.mtimeMs) return;
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => undefined);
+    if (!entries) return;
+    for (const entry of entries) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!this.#folders.has(path)) this.#folders.set(path, -1);
+      } else if (!this.#tailFor(path)?.has(path)) {
+        this.#schedule(path);
+      }
+    }
+    this.#folders.set(dir, info.mtimeMs);
   }
 
   async #sweepSizes(): Promise<void> {

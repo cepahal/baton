@@ -1,6 +1,7 @@
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { BATON_VERSION } from "@baton/core";
 import { z } from "zod";
 import type { AgentCommand } from "./agentlink.js";
 
@@ -242,7 +243,7 @@ export async function handleMessage(
         protocolVersion:
           typeof params?.protocolVersion === "string" ? params.protocolVersion : "2025-06-18",
         capabilities: { tools: {} },
-        serverInfo: { name: NETWORK_SERVER, version: "1.0.1" },
+        serverInfo: { name: NETWORK_SERVER, version: BATON_VERSION },
       });
     case "ping":
       return reply({});

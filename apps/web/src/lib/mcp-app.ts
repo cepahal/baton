@@ -1,5 +1,6 @@
 import {
   AgentCatalog,
+  BATON_VERSION,
   CanvasPositions,
   EventsResponse,
   Handoff,
@@ -90,7 +91,7 @@ async function initialize(): Promise<McpApp> {
     "@modelcontextprotocol/ext-apps/app-with-deps"
   );
   const app = new App(
-    { name: "Baton", version: "1.0.1" },
+    { name: "Baton", version: BATON_VERSION },
     {
       availableDisplayModes: ["inline", "fullscreen"],
     },

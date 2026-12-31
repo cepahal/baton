@@ -1,25 +1,11 @@
 import { appendFileSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BatonEvent } from "@baton/core";
-import type * as Chokidar from "chokidar";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { logSources } from "../src/sources.js";
 import { StateStore } from "../src/state-store.js";
 import { TranscriptWatcher } from "../src/watcher.js";
 import { record, SESSION_A, SESSION_B, silent, tempProjects } from "./helpers.js";
-
-const chokidar = vi.hoisted(() => ({ started: [] as Chokidar.FSWatcher[] }));
-vi.mock("chokidar", async (importOriginal) => {
-  const real = await importOriginal<typeof Chokidar>();
-  return {
-    ...real,
-    watch: (...args: Parameters<typeof real.watch>) => {
-      const started = real.watch(...args);
-      chokidar.started.push(started);
-      return started;
-    },
-  };
-});
 
 async function until(cond: () => boolean, timeoutMs = 10_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -143,7 +129,7 @@ describe("TranscriptWatcher startup", () => {
     await until(() => events.filter((e) => e.kind === "prompt").length === 2);
   });
 
-  it("finds a session whose file event was lost while its new folders were being watched", async () => {
+  it("finds a new session even when every file event for it was lost", async () => {
     const dirs = await tempProjects();
     cleanup = dirs.cleanup;
     mkdirSync(dirs.cursorDir, { recursive: true });
@@ -162,17 +148,16 @@ describe("TranscriptWatcher startup", () => {
       poll: true,
       pollIntervalMs: 60 * 60_000,
       sweepIntervalMs: 50,
+      folderCheckMs: 100,
     });
     await watcher.start();
     await new Promise((r) => setTimeout(r, 1000));
-    const project = join(dirs.cursorDir, "home-dev-proj");
-    const folder = join(project, "agent-transcripts", SESSION_B);
+    const folder = join(dirs.cursorDir, "home-dev-proj", "agent-transcripts", SESSION_B);
     mkdirSync(folder, { recursive: true });
     writeFileSync(
       join(folder, `${SESSION_B}.jsonl`),
       `${JSON.stringify({ role: "user", message: { content: "<user_query>Say hello</user_query>" } })}\n`,
     );
-    chokidar.started.at(-1)?.emit("addDir", project);
     await until(() => events.some((e) => e.sessionId === SESSION_B && e.kind === "prompt"));
     await new Promise((r) => setTimeout(r, 500));
     expect(events.filter((e) => e.sessionId === SESSION_B && e.kind === "prompt")).toHaveLength(1);

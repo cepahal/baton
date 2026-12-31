@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { BATON_VERSION } from "@baton/core";
 import type { AgentCommand } from "./agentlink.js";
 
 type PendingRequest = { resolve(value: Record<string, unknown>): void; reject(error: Error): void };
@@ -33,7 +34,7 @@ export class SantaroMcpClient {
       {
         protocolVersion: "2025-06-18",
         capabilities: {},
-        clientInfo: { name: "Baton remote worker", version: "1.0.1" },
+        clientInfo: { name: "Baton remote worker", version: BATON_VERSION },
       },
       signal,
     );
