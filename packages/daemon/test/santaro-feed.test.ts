@@ -54,7 +54,10 @@ afterEach(async () => {
 
 type Register = (dir: string, port: number) => Promise<void>;
 
-async function feedEvents(register: Register): Promise<BatonEvent[]> {
+async function feedEvents(
+  register: Register,
+  extra: ReturnType<typeof row>[] = [],
+): Promise<BatonEvent[]> {
   {
     const cut = 40;
     const rows = [
@@ -64,6 +67,7 @@ async function feedEvents(register: Register): Promise<BatonEvent[]> {
       row(4, { kind: "stdout", output: hex(stream.slice(0, cut)) }),
       row(5, { kind: "stdout", output: hex(`${stream.slice(cut)}\n`) }),
       row(6, { kind: "attempt", status: "completed", exit_code: 0 }),
+      ...extra,
     ];
     dir = await mkdtemp(join(tmpdir(), "santaro-feed-"));
     server = createServer((req, res) => {
@@ -137,6 +141,31 @@ describe("Santaro feed", () => {
       writeService({ name: "santaro", pid: null, info: { stateDir: state } }, home);
     });
     expect(events.some((e) => e.sessionId === `santaro:${TASK}` && e.kind === "prompt")).toBe(true);
+  });
+
+  it.each([
+    ["failed", ["failed"], true],
+    ["timed out", ["timed_out"], true],
+    ["retried after failing", ["failed", "running"], undefined],
+    ["completed", ["completed"], undefined],
+  ])("marks a task that %s", async (_, statuses, failed) => {
+    const events = await feedEvents(
+      async (home, port) => {
+        writeService(
+          {
+            name: "santaro",
+            http: { url: `http://127.0.0.1:${port}`, token: TOKEN },
+            info: { stateDir: "/state" },
+          },
+          home,
+        );
+      },
+      statuses.map((status, index) =>
+        row(7 + index, { kind: "task", attempt_id: null, model: null, status }),
+      ),
+    );
+    const last = events.filter((e) => e.sessionId === `santaro:${TASK}`).at(-1);
+    expect((last?.meta?.santaro as { failed?: boolean } | undefined)?.failed).toBe(failed);
   });
 
   it("restores delegated sessions from the saved feed while the router is offline", async () => {

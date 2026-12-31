@@ -16,6 +16,7 @@ import { resolveOverlap } from "../../lib/canvas-layout.js";
 import type { CanvasLink, CanvasModel } from "../../lib/canvas-model.js";
 import { CARD_H, CARD_W, trunkLinks } from "../../lib/canvas-model.js";
 import { type HandoffDrag, SESSION_DRAG_TYPE } from "../../lib/drag.js";
+import { DEFAULT_FLOW, type FlowDirection, orientLinks } from "../../lib/flow.js";
 import { lightUp } from "../../lib/link-highlight.js";
 import { LinkEdge, type LinkEdgeType } from "./LinkEdge.js";
 import { NoteNode, type NoteNodeType } from "./NoteNode.js";
@@ -28,6 +29,7 @@ type Props = {
   fitOnPopulate?: boolean;
   emptyMessage?: string;
   shareable?: boolean;
+  flow?: FlowDirection;
   now: number;
   openId: string | undefined;
   onOpen(sessionId: string): void;
@@ -72,6 +74,7 @@ function CanvasFlow(props: Props) {
     props;
   const flow = useReactFlow<CanvasNode, LinkEdgeType>();
   const {
+    flow: direction = DEFAULT_FLOW,
     notes = NO_NOTES,
     onNoteCreate,
     onNoteMove,
@@ -103,6 +106,7 @@ function CanvasFlow(props: Props) {
           onHandoff,
           onToggle: props.onToggle,
           shareable: props.shareable,
+          flow: direction,
         },
         noteTarget?.session,
       ),
@@ -121,6 +125,7 @@ function CanvasFlow(props: Props) {
       noteTarget,
       props.shareable,
       props.onToggle,
+      direction,
     ],
   );
   const [nodes, setNodes] = useState<CanvasNode[]>(built);
@@ -206,7 +211,12 @@ function CanvasFlow(props: Props) {
     fitted.current = cardCount;
     void flow.fitView({ padding: 0.15, minZoom: 0.2, maxZoom: 1 });
   }, [flow, measured, cardCount, props.fitOnPopulate]);
-  const links = useMemo(() => trunkLinks(model.links), [model.links]);
+  const links = useMemo(() => {
+    const spots = new Map(
+      model.groups.flatMap((g) => g.cards.map((card) => [card.key, card.position] as const)),
+    );
+    return orientLinks(trunkLinks(model.links), spots, direction);
+  }, [model, direction]);
   const [hovered, setHovered] = useState<string>();
   const edges = useMemo(() => links.map(toEdge), [links]);
   const shownEdges = useMemo(() => lightUp(edges, hovered), [edges, hovered]);
@@ -300,6 +310,7 @@ type Handlers = Pick<
   "now" | "openId" | "onOpen" | "onRemove" | "onDomain" | "onHandoff" | "onToggle"
 > & {
   shareable?: boolean | undefined;
+  flow?: FlowDirection | undefined;
 };
 
 export function toNodes(model: CanvasModel, h: Handlers, noteTarget?: string): CanvasNode[] {
@@ -332,6 +343,7 @@ export function toNodes(model: CanvasModel, h: Handlers, noteTarget?: string): C
           onHandoff: h.onHandoff,
           onToggle: h.onToggle,
           shareable: h.shareable,
+          flow: h.flow ?? DEFAULT_FLOW,
         },
         ...(c.session.sessionId === noteTarget ? { className: "is-note-target" } : {}),
         zIndex: 1,

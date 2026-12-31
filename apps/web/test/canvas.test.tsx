@@ -3,6 +3,8 @@ import { type Node, ReactFlowProvider } from "@xyflow/react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { CanvasSettings } from "../src/components/CanvasSettings.js";
+import { Conversations } from "../src/components/Composer.js";
 import {
   cardsMoved,
   DELEGATION_COLOR,
@@ -25,11 +27,13 @@ import {
   GROUP_HEAD,
   GROUP_PAD,
   groupTitle,
+  PITCH,
   personalLayout,
   placeDrop,
   rangesOverlap,
   SPAWN_DISTANCE,
 } from "../src/lib/canvas-model.js";
+import { alongOf, FlowDirection } from "../src/lib/flow.js";
 
 const NOW = Date.parse("2026-11-02T12:00:00.000Z");
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -148,16 +152,18 @@ describe("flowBetween", () => {
 });
 
 describe("Santaro session graph", () => {
-  it("places the spawned orchestrator after its prompt with a yellow parent link", () => {
+  it.each(FlowDirection.options)("places the spawned orchestrator after its prompt, %s", (flow) => {
     const prompt = session("santaro-prompt:root", { santaro: { role: "prompt", title: "Fix UI" } });
     const agent = session("santaro-orchestrator:root", {
       agent: "codex",
       santaro: { role: "orchestrator", parentSessionId: prompt.sessionId, title: "Fix UI" },
     });
-    const layout = personalLayout([agent, prompt]);
-    expect(layout[`session:${agent.sessionId}`]?.y).toBe(layout[`session:${prompt.sessionId}`]?.y);
-    expect(layout[`session:${agent.sessionId}`]?.x).toBe(
-      (layout[`session:${prompt.sessionId}`]?.x ?? 0) + CARD_W + 96,
+    const layout = personalLayout([agent, prompt], {}, new Set(), flow);
+    const above = layout[`session:${prompt.sessionId}`] ?? { x: 0, y: 0 };
+    const below = layout[`session:${agent.sessionId}`] ?? { x: 0, y: 0 };
+    expect(alongOf(flow, below)).toBe(alongOf(flow, above) + PITCH[flow].along);
+    expect(flow === "left-to-right" ? below.y : below.x).toBe(
+      flow === "left-to-right" ? above.y : above.x,
     );
     const graph = buildCanvas([agent, prompt], layout, { personal: true });
     const link = graph.links.find(
@@ -481,6 +487,89 @@ describe("canvas nodes and edges", () => {
       expect(html).toContain(text);
     }
     expect(html).toContain('aria-label="Live"');
+  });
+
+  it.each([
+    ["top-to-bottom", ["top", "bottom"], ["left", "right"]],
+    ["left-to-right", ["left", "right"], ["top", "bottom"]],
+  ] as const)("puts the card sockets on the edges links use, %s", (flow, used, unused) => {
+    const positions = { "session:front": { x: 50, y: 80 } };
+    const node = toNodes(buildCanvas([front], positions), { ...handlers, flow })[1];
+    if (node?.type !== "session") throw new Error("expected a session node");
+    const html = renderToStaticMarkup(
+      createElement(
+        ReactFlowProvider,
+        null,
+        createElement(SessionNode, {
+          id: node.id,
+          type: "session",
+          data: node.data,
+          selected: false,
+          dragging: false,
+          zIndex: 1,
+          isConnectable: false,
+          positionAbsoluteX: 0,
+          positionAbsoluteY: 0,
+          draggable: true,
+          selectable: true,
+          deletable: false,
+        }),
+      ),
+    );
+    for (const side of used) expect(html).toContain(`data-handlepos="${side}"`);
+    for (const side of unused) expect(html).not.toContain(`data-handlepos="${side}"`);
+  });
+
+  it.each([
+    ["a failed task", { role: "subagent", failed: true }, undefined, "is-failed"],
+    ["a failed Baton run", { role: "orchestrator" }, "failed", "is-failed"],
+    ["a second-order delegation", { role: "subagent", depth: 2 }, undefined, "is-nested"],
+    ["a third-order delegation", { role: "subagent", depth: 3 }, undefined, "is-nested"],
+    ["a first-order delegation", { role: "subagent", depth: 1 }, undefined, ""],
+  ] as const)("colors %s", (_, santaro, state, expected) => {
+    const card = session("santaro-orchestrator:run", { santaro });
+    const at = { "session:santaro-orchestrator:run": { x: 0, y: 0 } };
+    const node = toNodes(buildCanvas([card], at), handlers).find((n) => n.type === "session");
+    if (node?.type !== "session") throw new Error("expected a session node");
+    const runs = state ? [{ id: "run", title: "Run", model: "m", effort: "medium", state }] : [];
+    const html = renderToStaticMarkup(
+      createElement(
+        Conversations.Provider,
+        { value: runs },
+        createElement(
+          ReactFlowProvider,
+          null,
+          createElement(SessionNode, {
+            id: node.id,
+            type: "session",
+            data: node.data,
+            selected: false,
+            dragging: false,
+            zIndex: 1,
+            isConnectable: false,
+            positionAbsoluteX: 0,
+            positionAbsoluteY: 0,
+            draggable: true,
+            selectable: true,
+            deletable: false,
+          }),
+        ),
+      ),
+    );
+    for (const name of ["is-failed", "is-nested"]) {
+      expect(html.includes(name)).toBe(name === expected);
+    }
+  });
+
+  it("offers both card directions in settings, with the current one checked", () => {
+    const html = renderToStaticMarkup(
+      createElement(CanvasSettings, { flow: "left-to-right", onFlow: () => {} }),
+    );
+    expect(html).toContain("Top to bottom");
+    expect(html).toContain("Left to right");
+    expect(html).toMatch(/checked="" value="left-to-right"|value="left-to-right" checked=""/);
+    expect(html).not.toMatch(/checked="" value="top-to-bottom"|value="top-to-bottom" checked=""/);
+    expect(html).not.toMatch(/<small|<p[ >]/);
   });
 
   it("shows a blank domain chip when the domain is unknown", () => {

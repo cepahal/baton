@@ -206,7 +206,8 @@ describe("a delegation turn", () => {
     expect(result.agent[0]?.chain).toBeNull();
     expect(result.agent[0]?.args).toContain("acceptEdits");
     expect(result.agent[0]?.args).not.toContain("--tools");
-    expect(result.agent[0]?.input).toContain("Delegation is off");
+    const sent = [...(result.agent[0]?.args ?? []), result.agent[0]?.input].join("\n");
+    expect(sent).toContain("Delegation is off");
     expect(result.state).toBe("ready");
     expect(result.picks).toBeUndefined();
   }, 60_000);

@@ -1,4 +1,4 @@
-import { type Edge, EdgeLabelRenderer, type EdgeProps } from "@xyflow/react";
+import { type Edge, EdgeLabelRenderer, type EdgeProps, Position } from "@xyflow/react";
 import type { LinkLevel } from "../../lib/canvas-model.js";
 import { HIGHLIGHT_COLORS, type Highlight } from "../../lib/link-highlight.js";
 import { noodleMiddle, noodlePath } from "../../lib/noodle.js";
@@ -23,7 +23,11 @@ export function LinkEdge(props: EdgeProps<LinkEdgeType>) {
   const from = { x: props.sourceX, y: props.sourceY };
   const to = { x: props.targetX, y: props.targetY };
   const width = Number(style?.strokeWidth ?? 3);
-  const d = noodlePath(from, to);
+  const d = noodlePath(
+    from,
+    to,
+    props.sourcePosition === Position.Right ? "left-to-right" : "top-to-bottom",
+  );
   const lit = data.highlight ? HIGHLIGHT_COLORS[data.highlight] : undefined;
   const drawn = lit ? width + 1 : width;
   const title =

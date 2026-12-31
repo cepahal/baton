@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { normalizeRemoteUrl, type RepoInfo, repoRelativePath } from "@baton/core";
+import { normalizeRemoteUrl, type RepoInfo } from "@baton/core";
 import { osDir } from "./paths.js";
 
 export type GitRunner = (cwd: string, args: readonly string[]) => Promise<string | undefined>;
@@ -17,10 +17,11 @@ export async function lookupRepo(dir: string, run: GitRunner = runGit): Promise<
   const git: GitRunner = async (cwd, args) => (await run(cwd, args))?.trim();
   const root = await git(dir, ["rev-parse", "--show-toplevel"]);
   if (!root) return NOT_A_REPO;
-  const [branch, remotes, roots] = await Promise.all([
+  const [branch, remotes, roots, prefix] = await Promise.all([
     git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"]),
     git(dir, ["remote"]),
     git(dir, ["rev-list", "--max-parents=0", "HEAD"]),
+    git(dir, ["rev-parse", "--show-prefix"]),
   ]);
   let repoId: string | null = null;
   const names = (remotes ?? "").split(/\r?\n/).filter((r) => r !== "");
@@ -36,7 +37,8 @@ export async function lookupRepo(dir: string, run: GitRunner = runGit): Promise<
         .filter((r) => /^[0-9a-f]{7,64}$/.test(r))
         .sort()[0] ?? null;
   }
-  return { repoId, branch: branch || null, relativeCwd: repoRelativePath(root, dir) };
+  const relativeCwd = prefix === undefined ? null : prefix.replace(/\/+$/, "");
+  return { repoId, branch: branch || null, relativeCwd };
 }
 
 export type RepoResolverOptions = {

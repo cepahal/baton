@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -11,8 +11,10 @@ import {
 describe("shared workspace checks", () => {
   it("verifies write, rename, and read-back in the configured root", () => {
     const root = mkdtempSync(join(tmpdir(), "baton-share-"));
-    expect(verifySharedWorkspace(root).root).toBe(root);
-    expect(resolveSharedPath(root, "src/change.ts")).toBe(join(root, "src", "change.ts"));
+    expect(verifySharedWorkspace(root).root).toBe(realpathSync(root));
+    expect(resolveSharedPath(root, "src/change.ts")).toBe(
+      join(realpathSync(root), "src", "change.ts"),
+    );
     expect(sharedWorkspaceId(root, "project-alpha")).toBe("project-alpha");
   });
 

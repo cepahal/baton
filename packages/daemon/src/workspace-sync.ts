@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { type GitExec, gitExec } from "./git-exec.js";
@@ -40,9 +40,10 @@ export async function bundleForPull(
   git: GitExec = gitExec,
 ): Promise<Pulled> {
   const dir = join(root, relativeWorkspacePath(path));
-  const top = await must(git, dir, ["rev-parse", "--show-toplevel"], "Not a git repository");
-  if (!inside(root, top)) throw new Error("That folder's repository is outside the workspace.");
-  const repo = relative(resolve(root), resolve(top)).replaceAll("\\", "/");
+  const found = await must(git, dir, ["rev-parse", "--show-toplevel"], "Not a git repository");
+  const [realRoot, top] = await Promise.all([realpath(root), realpath(found)]);
+  if (!inside(realRoot, top)) throw new Error("That folder's repository is outside the workspace.");
+  const repo = relative(realRoot, top).replaceAll("\\", "/");
   const stash = (await git(top, ["stash", "create"])).stdout.trim();
   const commit = stash || (await must(git, top, ["rev-parse", "HEAD"], "The repository is empty"));
   await must(git, top, ["update-ref", PULL_REF, commit], "Could not mark the pull commit");
@@ -112,7 +113,9 @@ export async function checkoutPulled(
 
 async function isRepoRoot(dir: string, git: GitExec) {
   const top = await git(dir, ["rev-parse", "--show-toplevel"]);
-  return top.code === 0 && resolve(top.stdout.trim()) === resolve(dir);
+  if (top.code !== 0) return false;
+  const [found, wanted] = await Promise.all([realpath(top.stdout.trim()), realpath(dir)]);
+  return relative(found, wanted) === "";
 }
 
 export async function taskPatch(tree: string, base: string, git: GitExec = gitExec) {

@@ -273,6 +273,16 @@ button {
   --node-head: #1d725e;
 }
 
+.scard.is-nested {
+  --node-head: #5d4a94;
+}
+
+.scard.is-failed {
+  --node-head: #b3261e;
+  border-color: #e5484d;
+  background: #4a2222;
+}
+
 .scard > :not(.scard-head, .react-flow__handle) {
   margin-inline: 12px;
 }
@@ -4243,6 +4253,41 @@ body {
 .compute-surface,
 .settings-surface {
   overflow: auto;
+}
+
+.canvas-settings {
+  width: min(656px, calc(100% - 2 * clamp(14px, 4vw, 32px)));
+  margin: clamp(14px, 4vw, 32px) auto 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.canvas-settings legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 9px;
+  padding: 0;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+.canvas-settings label {
+  clear: both;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.canvas-settings label:has(:checked) {
+  border-color: #ed5700;
+}
+.canvas-settings label span {
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .delegation-settings {

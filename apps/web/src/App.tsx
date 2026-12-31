@@ -1,6 +1,6 @@
-import { type CanvasPoint, CanvasPositions, type DomainLabel, type MeResponse } from "@baton/core";
+import type { CanvasPoint, CanvasPositions, DomainLabel, MeResponse } from "@baton/core";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { z } from "zod";
+import { CanvasSettings } from "./components/CanvasSettings.js";
 import { Composer, type Conversation, Conversations } from "./components/Composer.js";
 import { Canvas } from "./components/canvas/Canvas.js";
 import { NotePreview } from "./components/canvas/NotePreview.js";
@@ -38,7 +38,7 @@ import {
   buildCanvas,
   cardKey,
   dedupe,
-  familySpot,
+  familyLayout,
   isSantaro,
   personalLayout,
   placeDrop,
@@ -57,6 +57,7 @@ import {
   subscribeMcpWidth,
 } from "./lib/mcp-app.js";
 import { randomNoteColor } from "./lib/notes-api.js";
+import { type Arrangement, LAYOUT_KEY, readLayout, writeLayout } from "./lib/saved-layout.js";
 import { deleteSession } from "./lib/sessions.js";
 import { isLive } from "./lib/time.js";
 import { HandoffPage } from "./pages/HandoffPage.js";
@@ -121,21 +122,17 @@ export function App({ me }: { me: MeResponse | undefined }) {
     embedded || loopback ? "mine" : "team",
   );
   const personal = view === "mine";
-  const [savedLayout] = useState(() => {
-    try {
-      return PersonalLayout.parse(
-        JSON.parse(browserStorage()?.getItem("baton.personal-layout") ?? "{}"),
-      );
-    } catch {
-      return PersonalLayout.parse({});
-    }
-  });
-  const [positions, setPositions] = useState<CanvasPositions>(savedLayout.positions);
+  const [savedLayout] = useState(() => readLayout(browserStorage()?.getItem(LAYOUT_KEY)));
+  const [flow, setFlow] = useState(savedLayout.flow);
+  const [arrangements, setArrangements] = useState(savedLayout.arrangements);
+  const { positions, pinned } = arrangements[flow];
+  const arrange = useCallback(
+    (change: (current: Arrangement) => Arrangement) =>
+      setArrangements((all) => ({ ...all, [flow]: change(all[flow]) })),
+    [flow],
+  );
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set(savedLayout.hidden));
   const [placed, setPlaced] = useState<ReadonlySet<string>>(() => new Set(savedLayout.placed));
-  const [pinned, setPinned] = useState<ReadonlySet<string>>(
-    () => new Set(savedLayout.pinned ?? Object.keys(savedLayout.positions)),
-  );
   const localUsage = useLocalUsage(personal && !embedded);
   const localClaims = useLocalClaims(loopback || embedded);
   const notes = personal ? personalNotes : teamNotes;
@@ -144,17 +141,17 @@ export function App({ me }: { me: MeResponse | undefined }) {
   useEffect(() => {
     try {
       browserStorage()?.setItem(
-        "baton.personal-layout",
-        JSON.stringify({
-          positions,
+        LAYOUT_KEY,
+        writeLayout({
+          flow,
+          arrangements,
           hidden: [...hidden],
           placed: [...placed],
-          pinned: [...pinned],
           conversation: canvasRun,
         }),
       );
     } catch {}
-  }, [positions, hidden, placed, pinned, canvasRun]);
+  }, [flow, arrangements, hidden, placed, canvasRun]);
   const focusRun = (id: string) => {
     setOpenId(undefined);
     setCanvasRun(id);
@@ -197,24 +194,30 @@ export function App({ me }: { me: MeResponse | undefined }) {
   );
 
   const layout = useMemo(
-    () => personalLayout(personalSessions, positions, pinned),
-    [personalSessions, positions, pinned],
+    () => personalLayout(personalSessions, positions, pinned, flow),
+    [personalSessions, positions, pinned, flow],
   );
   useEffect(() => {
     const stale = Object.entries(layout).some(
       ([key, spot]) => positions[key]?.x !== spot.x || positions[key]?.y !== spot.y,
     );
-    if (stale) setPositions((current) => ({ ...current, ...layout }));
-  }, [layout, positions]);
+    if (stale)
+      arrange((current) => ({ ...current, positions: { ...current.positions, ...layout } }));
+  }, [layout, positions, arrange]);
   const personalModel = useMemo(
     () => buildCanvas(personalSessions, layout, { personal: true, handoffs: canvasHandoffs }),
     [personalSessions, layout, canvasHandoffs],
   );
   const localIds = useMemo(() => new Set(local.map((session) => session.sessionId)), [local]);
-  const movePersonal = useCallback((moved: CanvasPositions) => {
-    setPositions((current) => ({ ...current, ...moved }));
-    setPinned((current) => new Set([...current, ...Object.keys(moved)]));
-  }, []);
+  const movePersonal = useCallback(
+    (moved: CanvasPositions) => {
+      arrange((current) => ({
+        positions: { ...current.positions, ...moved },
+        pinned: new Set([...current.pinned, ...Object.keys(moved)]),
+      }));
+    },
+    [arrange],
+  );
   const dropPersonal = useCallback(
     (id: string, point: CanvasPoint) => {
       if (!localIds.has(id)) return;
@@ -224,10 +227,12 @@ export function App({ me }: { me: MeResponse | undefined }) {
         return next;
       });
       setPlaced((current) => new Set(current).add(id));
-      setPositions((current) => ({ ...current, [cardKey(id)]: point }));
-      setPinned((current) => new Set(current).add(cardKey(id)));
+      arrange((current) => ({
+        positions: { ...current.positions, [cardKey(id)]: point },
+        pinned: new Set(current.pinned).add(cardKey(id)),
+      }));
     },
-    [localIds],
+    [localIds, arrange],
   );
   const removePersonal = useCallback((id: string) => {
     setHidden((current) => new Set(current).add(id));
@@ -241,11 +246,17 @@ export function App({ me }: { me: MeResponse | undefined }) {
       const ids = personalModel.groups.flatMap((g) => g.cards.map((c) => c.session.sessionId));
       setHidden((current) => new Set([...current, ...ids]));
       setPlaced((current) => new Set([...current].filter((id) => !ids.includes(id))));
-      setPositions((current) =>
-        Object.fromEntries(
-          Object.entries(current).filter(([key]) => !ids.some((id) => cardKey(id) === key)),
+      const cleared = new Set(ids.map(cardKey));
+      const without = ({ positions, pinned }: Arrangement): Arrangement => ({
+        positions: Object.fromEntries(
+          Object.entries(positions).filter(([key]) => !cleared.has(key)),
         ),
-      );
+        pinned,
+      });
+      setArrangements((all) => ({
+        "top-to-bottom": without(all["top-to-bottom"]),
+        "left-to-right": without(all["left-to-right"]),
+      }));
     } else {
       remove(model.groups.flatMap((g) => g.cards.map((c) => c.key)));
     }
@@ -264,8 +275,9 @@ export function App({ me }: { me: MeResponse | undefined }) {
       };
       const shared = new Set(sessions.map((item) => item.sessionId));
       if (shared.has(head.sessionId)) move({ [cardKey(head.sessionId)]: spot });
+      const arranged = familyLayout(family, spot, flow);
       const unshared = family
-        .map((member, index) => ({ id: member.sessionId, at: familySpot(spot, index) }))
+        .map(({ sessionId }) => ({ id: sessionId, at: arranged[cardKey(sessionId)] ?? spot }))
         .filter((member) => !shared.has(member.id));
       if (unshared.length === 0) {
         handoff();
@@ -282,7 +294,7 @@ export function App({ me }: { me: MeResponse | undefined }) {
         (error: Error) => setPublishError(error.message),
       );
     },
-    [byId, model, move, sessions, sidebar],
+    [byId, model, move, sessions, sidebar, flow],
   );
   const moveShared = useCallback(
     (moved: CanvasPositions) => {
@@ -668,6 +680,7 @@ export function App({ me }: { me: MeResponse | undefined }) {
             role="tabpanel"
             aria-label="Settings"
           >
+            <CanvasSettings flow={flow} onFlow={setFlow} />
             <DelegationSettings
               catalog={agentSettings.catalog}
               catalogError={agentSettings.error}
@@ -694,7 +707,8 @@ export function App({ me }: { me: MeResponse | undefined }) {
             )}
             <div className="canvas-wrap">
               <Canvas
-                key={`canvas-${personal ? runFilter : view}`}
+                key={`canvas-${personal ? runFilter : view}-${flow}`}
+                flow={flow}
                 model={personal ? personalModel : model}
                 fitOnPopulate
                 shareable={personal}
@@ -822,14 +836,6 @@ export function App({ me }: { me: MeResponse | undefined }) {
     </Conversations.Provider>
   );
 }
-
-const PersonalLayout = z.object({
-  positions: CanvasPositions.default({}),
-  hidden: z.array(z.string()).default([]),
-  placed: z.array(z.string()).default([]),
-  pinned: z.array(z.string()).optional(),
-  conversation: z.string().default("all"),
-});
 
 function browserStorage(): Storage | undefined {
   try {

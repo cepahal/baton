@@ -9,6 +9,7 @@ import {
   SESSION_DRAG_TYPE,
   setHandoffDrag,
 } from "../../lib/drag.js";
+import type { FlowDirection } from "../../lib/flow.js";
 import { formatAgo, isLive } from "../../lib/time.js";
 import { AgentIcon, agentLabel } from "../AgentIcon.js";
 import { useConversation } from "../Composer.js";
@@ -18,6 +19,7 @@ import { DomainChip } from "./DomainChip.js";
 
 export type SessionNodeData = {
   card: CanvasCard;
+  flow: FlowDirection;
   now: number;
   open: boolean;
   onOpen(sessionId: string): void;
@@ -43,9 +45,12 @@ export function SessionNode({ data }: NodeProps<SessionNodeType>) {
   const live = isLive(s.lastActivity, now);
   const user = s.user ?? s.source ?? "local";
   const [target, setTarget] = useState(false);
+  const sideways = data.flow === "left-to-right";
+  const failed = s.santaro?.failed || run?.state === "failed";
+  const nested = s.santaro?.role === "subagent" && (s.santaro.depth ?? 1) > 1;
   return (
     <article
-      className={`scard is-role-${s.santaro?.role ?? "session"}${run?.state === "waiting" ? " needs-input" : ""}${open ? " is-open" : ""}${target ? " is-drop-target" : ""}`}
+      className={`scard is-role-${s.santaro?.role ?? "session"}${nested ? " is-nested" : ""}${failed ? " is-failed" : ""}${run?.state === "waiting" ? " needs-input" : ""}${open ? " is-open" : ""}${target ? " is-drop-target" : ""}`}
       data-baton-session={s.sessionId}
       aria-label={`Session ${s.projectName}`}
       title={s.projectPath}
@@ -66,8 +71,16 @@ export function SessionNode({ data }: NodeProps<SessionNodeType>) {
         if (drag.sessionId !== s.sessionId) data.onHandoff(drag, s.sessionId);
       }}
     >
-      <Handle type="target" position={Position.Left} className="scard-handle" />
-      <Handle type="source" position={Position.Right} className="scard-handle" />
+      <Handle
+        type="target"
+        position={sideways ? Position.Left : Position.Top}
+        className="scard-handle"
+      />
+      <Handle
+        type="source"
+        position={sideways ? Position.Right : Position.Bottom}
+        className="scard-handle"
+      />
       <header className="scard-head">
         <span className="scard-chevron" aria-hidden>
           ▾

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -215,6 +215,7 @@ describe("lookupRepo", () => {
   it("prefers origin's normalized URL", async () => {
     const git = fakeGit({
       "rev-parse --show-toplevel": "C:/src/proj\n",
+      "rev-parse --show-prefix": "packages/core/\n",
       "symbolic-ref --quiet --short HEAD": "feature/x\n",
       remote: "upstream\norigin\n",
       "remote get-url origin": "git@github.com:Org/Proj.git\n",
@@ -229,6 +230,7 @@ describe("lookupRepo", () => {
   it("falls back to the root commit, and to null outside git", async () => {
     const git = fakeGit({
       "rev-parse --show-toplevel": "/repo\n",
+      "rev-parse --show-prefix": "",
       remote: "",
       "rev-list --max-parents=0 HEAD": "bbbbbbb1\naaaaaaa2\n",
     });
@@ -282,6 +284,17 @@ describe("lookupRepo", () => {
         cwd: root,
       });
       expect((await lookupRepo(root)).repoId).toBe("github.com/org/proj");
+    });
+
+    it("finds the repository through a linked folder", async () => {
+      const link = `${root}-link`;
+      await symlink(root, link, "junction");
+      try {
+        expect((await lookupRepo(join(link, "apps", "web"))).relativeCwd).toBe("apps/web");
+        expect((await lookupRepo(link)).relativeCwd).toBe("");
+      } finally {
+        await unlink(link);
+      }
     });
 
     it("tags published events through the sink", async () => {

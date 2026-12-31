@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -26,8 +26,15 @@ const temp = () => {
   return dir;
 };
 afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0))
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
+const linked = () => {
+  const link = `${temp()}-link`;
+  symlinkSync(temp(), link, "junction");
+  dirs.unshift(link);
+  return link;
+};
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
     cwd,
@@ -35,41 +42,48 @@ const git = (cwd: string, ...args: string[]) =>
   }).trim();
 
 describe("admin-hosted workspace", () => {
-  it("pulls a repo like git, runs in a worktree and returns changes as an admin branch", async () => {
-    const admin = temp();
-    const repo = join(admin, "app");
-    execFileSync("git", ["init", "-q", repo]);
-    writeFileSync(join(repo, "a.txt"), "one\n");
-    git(repo, "add", ".");
-    git(repo, "commit", "-qm", "init");
-    writeFileSync(join(repo, "a.txt"), "one\ntwo\n");
+  it.each([
+    ["a plain folder", temp],
+    ["a linked folder", linked],
+  ])(
+    "pulls and returns changes like git when the workspace is %s",
+    async (_, workspace) => {
+      const admin = workspace();
+      const repo = join(admin, "app");
+      execFileSync("git", ["init", "-q", repo]);
+      writeFileSync(join(repo, "a.txt"), "one\n");
+      git(repo, "add", ".");
+      git(repo, "commit", "-qm", "init");
+      writeFileSync(join(repo, "a.txt"), "one\ntwo\n");
 
-    const pulled = await bundleForPull(admin, "app", undefined);
-    expect(pulled.repo).toBe("app");
-    const mirror = temp();
-    const tree = await checkoutPulled(mirror, pulled, "00000000-0000-4000-8000-000000000001");
-    expect(readFileSync(join(tree, "a.txt"), "utf8").replaceAll("\r", "")).toBe("one\ntwo\n");
-    expect(await mirrorHead(mirror, "app")).toBe(pulled.commit);
+      const pulled = await bundleForPull(admin, "app", undefined);
+      expect(pulled.repo).toBe("app");
+      const mirror = temp();
+      const tree = await checkoutPulled(mirror, pulled, "00000000-0000-4000-8000-000000000001");
+      expect(readFileSync(join(tree, "a.txt"), "utf8").replaceAll("\r", "")).toBe("one\ntwo\n");
+      expect(await mirrorHead(mirror, "app")).toBe(pulled.commit);
 
-    writeFileSync(join(tree, "b.txt"), "new\n");
-    const patch = await taskPatch(tree, pulled.commit);
-    const result = await applyPushed(
-      admin,
-      "app",
-      pulled.commit,
-      patch,
-      "00000000-0000-4000-8000-000000000001",
-      "remote change",
-    );
-    expect(result.branch).toBe("baton/remote-00000000-0000-4000-8000-000000000001");
-    expect(git(repo, "show", `${result.branch}:b.txt`)).toBe("new");
-    expect(readFileSync(join(repo, "a.txt"), "utf8").replaceAll("\r", "")).toBe("one\ntwo\n");
-    expect(() => readFileSync(join(repo, "b.txt"))).toThrow();
+      writeFileSync(join(tree, "b.txt"), "new\n");
+      const patch = await taskPatch(tree, pulled.commit);
+      const result = await applyPushed(
+        admin,
+        "app",
+        pulled.commit,
+        patch,
+        "00000000-0000-4000-8000-000000000001",
+        "remote change",
+      );
+      expect(result.branch).toBe("baton/remote-00000000-0000-4000-8000-000000000001");
+      expect(git(repo, "show", `${result.branch}:b.txt`)).toBe("new");
+      expect(readFileSync(join(repo, "a.txt"), "utf8").replaceAll("\r", "")).toBe("one\ntwo\n");
+      expect(() => readFileSync(join(repo, "b.txt"))).toThrow();
 
-    const again = await bundleForPull(admin, "app", pulled.commit);
-    expect(again.bundle.length).toBeLessThan(pulled.bundle.length * 2);
-    await checkoutPulled(mirror, again, "00000000-0000-4000-8000-000000000002");
-  });
+      const again = await bundleForPull(admin, "app", pulled.commit);
+      expect(again.bundle.length).toBeLessThan(pulled.bundle.length * 2);
+      await checkoutPulled(mirror, again, "00000000-0000-4000-8000-000000000002");
+    },
+    90_000,
+  );
 
   it("refuses paths that leave the workspace", () => {
     expect(() => relativeWorkspacePath("../etc")).toThrow();

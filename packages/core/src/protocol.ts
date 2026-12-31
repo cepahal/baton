@@ -195,6 +195,7 @@ export const SantaroSession = z.object({
   domain: DomainLabel.optional(),
   category: z.string().optional(),
   depth: z.number().int().min(1).max(8).optional(),
+  failed: z.boolean().optional(),
 });
 export type SantaroSession = z.infer<typeof SantaroSession>;
 

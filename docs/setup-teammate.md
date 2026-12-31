@@ -86,7 +86,7 @@ macOS:
 ```sh
 git clone https://github.com/cepahal/baton.git ~/baton
 cd ~/baton
-corepack enable
+npm install --global pnpm@10
 pnpm install
 pnpm build
 alias baton="node ~/baton/packages/daemon/dist/index.js"
@@ -97,17 +97,24 @@ Windows:
 ```powershell
 git clone https://github.com/cepahal/baton.git $HOME\baton
 cd $HOME\baton
-corepack enable            # on a permissions error, ask your human to run it in an admin PowerShell
-pnpm install
-pnpm build
+npm.cmd install --global pnpm@10
+pnpm.cmd install
+pnpm.cmd build
 function baton { node $HOME\baton\packages\daemon\dist\index.js @args }
 ```
+
+Fresh Windows blocks PowerShell scripts, so keep the `.cmd` on `npm` and `pnpm`.
+On macOS, if the global install reports a permissions error, ask your human
+before using `sudo`.
 
 **Check:** `baton --version` prints a version. It should match the server's:
 `baton doctor` (B4) compares them.
 
 To keep the `baton` shortcut in new terminals, add the `alias`/`function` line
-to `~/.zshrc` (macOS) or `$PROFILE` (Windows). Ask first.
+to `~/.zshrc` (macOS) or `$PROFILE` (Windows). Ask first. Windows loads
+`$PROFILE` only if scripts are allowed
+(`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, a setting change to ask
+about too).
 
 ### B3. Choose what to share
 
@@ -192,7 +199,7 @@ accept there.
 When the server's owner says to update (or a "please update" message appears):
 
 ```sh
-cd ~/baton    # Windows: cd $HOME\baton
+cd ~/baton    # Windows: cd $HOME\baton, and type pnpm.cmd for pnpm
 git pull
 pnpm install
 pnpm build

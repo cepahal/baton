@@ -19,6 +19,7 @@ namespace BatonDesktop {
         readonly bool portable;
         readonly Uri sidebarUrl;
         const string LoaderHost = "baton-app.local";
+        const int FirstStartSeconds = 180;
         bool pageReady, daemonReady;
         string failure;
 
@@ -88,7 +89,7 @@ namespace BatonDesktop {
                 using (var process = Process.Start(info)) {
                     var timer = Stopwatch.StartNew();
                     while (!await Ready(client)) {
-                        if (timer.Elapsed.TotalSeconds > 35 || process.HasExited) {
+                        if (timer.Elapsed.TotalSeconds > FirstStartSeconds || process.HasExited) {
                             var log = Path.Combine(profile, "logs", "daemon.log");
                             var reason = DaemonLog.FatalMessage(log, process.Id);
                             throw new InvalidOperationException("Baton could not start its local service. " + (reason ?? "See the log at " + log + "."));

@@ -55,3 +55,6 @@ first. State lives in `~/.local/state/baton/` (macOS/Linux) or
   [agentlink registry](docs/agentlink.md).
 - Inside Claude Desktop: [docs/claude-desktop.md](docs/claude-desktop.md).
 - Developers: [CLAUDE.md](CLAUDE.md), `pnpm check` before any change.
+- Windows releases: set the new version in `packages/core/src/version.ts`,
+  `docs/version.md` and each `package.json`, push a matching `v` tag, then
+  publish the draft release that the tag builds.

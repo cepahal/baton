@@ -24,6 +24,13 @@ afterEach(() => {
 });
 
 describe("the desktop build", () => {
+  it("waits out a first start on a new PC, where virus scanning slows the service", () => {
+    const app = readFileSync(join(repo, "desktop/Baton.cs"), "utf8");
+    const seconds = Number(app.match(/FirstStartSeconds = (\d+);/)?.[1]);
+    expect(seconds).toBeGreaterThanOrEqual(120);
+    expect(app).toContain("TotalSeconds > FirstStartSeconds || process.HasExited");
+  });
+
   it("does not take tar from PATH, where Git hooks put one that rejects drive letters", () => {
     const script = readFileSync(join(repo, "desktop/build.ps1"), "utf8");
     expect(script).toContain("System32\\tar.exe");

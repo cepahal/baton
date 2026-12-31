@@ -68,7 +68,7 @@ macOS:
 ```sh
 git clone https://github.com/cepahal/baton.git ~/baton
 cd ~/baton
-corepack enable
+npm install --global pnpm@10
 pnpm install
 pnpm build
 alias baton="node ~/baton/packages/daemon/dist/index.js"
@@ -79,16 +79,23 @@ Windows:
 ```powershell
 git clone https://github.com/cepahal/baton.git $HOME\baton
 cd $HOME\baton
-corepack enable            # if this fails with a permissions error, ask your human to run it in an admin PowerShell
-pnpm install
-pnpm build
+npm.cmd install --global pnpm@10
+pnpm.cmd install
+pnpm.cmd build
 function baton { node $HOME\baton\packages\daemon\dist\index.js @args }
 ```
 
-**Check:** `baton --version` prints `baton 0.1.0-beta.1` (or newer).
+Fresh Windows blocks PowerShell scripts, so keep the `.cmd` on `npm` and `pnpm`.
+On macOS, if the global install reports a permissions error, ask your human
+before using `sudo`.
+
+**Check:** `baton --version` prints `baton` and a version number.
 
 To keep the `baton` shortcut in new terminals, add that `alias`/`function` line
-to `~/.zshrc` (macOS) or `$PROFILE` (Windows). Ask first.
+to `~/.zshrc` (macOS) or `$PROFILE` (Windows). Ask first. Windows loads
+`$PROFILE` only if scripts are allowed
+(`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, a setting change to ask
+about too).
 
 ## 4. Make the team token
 
@@ -200,7 +207,7 @@ Update the server first, then tell teammates to update. Mismatched daemons stop
 with a "please update" message.
 
 ```sh
-cd ~/baton    # Windows: cd $HOME\baton
+cd ~/baton    # Windows: cd $HOME\baton, and type pnpm.cmd for pnpm
 git pull
 pnpm install
 pnpm build

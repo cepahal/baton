@@ -1,7 +1,8 @@
+import { appendFileSync, utimesSync } from "node:fs";
 import { appendFile, mkdir, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { type BatonEvent, handoffPrompt } from "@baton/core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseCli } from "../src/cli.js";
 import { defaultCursorDir, resolveConfig } from "../src/config.js";
 import { runDoctor } from "../src/doctor.js";
@@ -9,6 +10,7 @@ import { runHandoffStart } from "../src/handoff-commands.js";
 import { planReplay } from "../src/replay.js";
 import { logSources } from "../src/sources.js";
 import { StateStore } from "../src/state-store.js";
+import { TranscriptTail } from "../src/tail.js";
 import { TranscriptWatcher } from "../src/watcher.js";
 import { silent, tempProjects } from "./helpers.js";
 
@@ -253,6 +255,42 @@ describe("Cursor live watcher", () => {
       text: "Shell pwd",
       meta: { toolName: "Shell" },
     });
+  });
+
+  it("does not reread the chat when Cursor adds a line while it is being read", async () => {
+    dirs = await tempProjects();
+    const transcript = join(
+      dirs.cursorDir,
+      workspaceSlug,
+      "agent-transcripts",
+      CHAT,
+      `${CHAT}.jsonl`,
+    );
+    await mkdir(dirname(transcript), { recursive: true });
+    await writeFile(transcript, `${prompt("Start work")}\n`);
+    const events: BatonEvent[] = [];
+    await startWatcher(events);
+    await waitFor(() => events.some((event) => event.kind === "prompt"));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await watcher?.idle();
+    const read = TranscriptTail.prototype.catchUp;
+    const during = vi.spyOn(TranscriptTail.prototype, "catchUp").mockImplementationOnce(function (
+      this: TranscriptTail,
+    ) {
+      appendFileSync(transcript, `${toolCall(workspacePath)}\n`);
+      const later = new Date(Date.now() + 5000);
+      utimesSync(transcript, later, later);
+      return read.call(this);
+    });
+    await appendFile(transcript, `${prompt("Keep going")}\n`);
+    await waitFor(() => events.some((event) => event.kind === "tool_call"));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await watcher?.idle();
+    during.mockRestore();
+    expect(events.filter((event) => event.kind === "prompt").map((event) => event.text)).toEqual([
+      "Start work",
+      "Keep going",
+    ]);
   });
 
   it("recovers a same-size rewrite that replaces an invalid row with valid JSONL", async () => {

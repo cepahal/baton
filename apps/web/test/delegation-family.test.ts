@@ -1,7 +1,8 @@
 import type { CanvasPositions, SessionInfo } from "@baton/core";
 import { describe, expect, it } from "vitest";
-import { buildCanvas, cardKey, familySpot } from "../src/lib/canvas-model.js";
+import { buildCanvas, cardKey, familyLayout } from "../src/lib/canvas-model.js";
 import { familyOf } from "../src/lib/delegation-family.js";
+import { alongOf, FlowDirection } from "../src/lib/flow.js";
 
 const session = (sessionId: string, santaro?: SessionInfo["santaro"]): SessionInfo => ({
   sessionId,
@@ -45,12 +46,7 @@ describe("familyOf", () => {
 
 describe("collapsed delegations on the canvas", () => {
   const head = { x: 0, y: 0 };
-  const positions: CanvasPositions = Object.fromEntries(
-    familyOf(lead.sessionId, all).map((item, index) => [
-      cardKey(item.sessionId),
-      familySpot(head, index),
-    ]),
-  );
+  const positions: CanvasPositions = familyLayout(familyOf(lead.sessionId, all), head);
   const cards = (expanded: Set<string>) =>
     buildCanvas(all, positions, { expanded }).groups.flatMap((group) => group.cards);
 
@@ -59,6 +55,18 @@ describe("collapsed delegations on the canvas", () => {
     expect(rest).toEqual([]);
     expect(only?.session.sessionId).toBe(prompt.sessionId);
     expect(only?.attached).toEqual({ count: 3, expanded: false });
+  });
+
+  it.each(FlowDirection.options)("drops each delegation past what spawned it, %s", (flow) => {
+    const spot = { x: 500, y: 300 };
+    const laid = familyLayout(familyOf(lead.sessionId, all), spot, flow);
+    const depth = (item: SessionInfo) =>
+      alongOf(flow, laid[cardKey(item.sessionId)] ?? { x: Number.NaN, y: Number.NaN });
+    expect(laid[cardKey(prompt.sessionId)]).toEqual(spot);
+    expect(depth(lead)).toBeGreaterThan(depth(prompt));
+    expect(depth(worker)).toBeGreaterThan(depth(lead));
+    expect(depth(grandchild)).toBeGreaterThan(depth(worker));
+    expect(familyLayout([], spot, flow)).toEqual({});
   });
 
   it("shows every delegation once expanded", () => {

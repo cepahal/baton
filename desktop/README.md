@@ -4,7 +4,7 @@ Baton ships desktop wrappers for Windows x64 (WebView2) and macOS (AppKit + WKWe
 
 ## Ordered project tasks
 
-Open Settings → Delegation order. Add, remove or swap workers. The list may contain just Local · Qwen 3.5 4B. For a remote worker, select its model in the agent picker first. Project tasks support Claude Code, Codex, Antigravity and Ollama. Only include remote workers when the project may be sent to them.
+Open Settings → Delegation order. Add, remove or swap workers. A local model cannot lead a delegation order: to use only the local model, turn Delegation off and choose it. For a remote worker, select its model in the agent picker first. Project tasks support Claude Code, Codex, Antigravity and Ollama. Only include remote workers when the project may be sent to them.
 
 In a new conversation, open **+**, turn on **Delegation**, then choose **Select project folder**. The last folder you added becomes the project. Expand **Project options** to limit edits or set a check. Describe the task and optionally supply comma-separated editable paths, read-only inputs and a trusted Python test filename in the project root. Baton asks Santaro to run each worker at most once and stops on success. Workers use the same directory, so later attempts can see partial edits. Without a test, completion checks for changed content only. Delegation starts off. With it off, the selected orchestrator handles the request directly and folders are attached as context. Follow-ups keep the conversation mode.
 

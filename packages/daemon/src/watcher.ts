@@ -43,6 +43,21 @@ const RETRY_MS = 250;
 const RETRIES = 3;
 const RECHECK_MS = 150;
 const SWEEP_MS = 1000;
+const NEW_FOLDER_MS = 500;
+
+type Stamp = { size: number; mtimeMs: number; ctimeMs: number };
+
+function rewrittenInPlace(offset: number, now: Stamp, before: Stamp | undefined): boolean {
+  if (!before || now.size !== offset || before.size !== offset) return false;
+  return now.mtimeMs !== before.mtimeMs || now.ctimeMs !== before.ctimeMs;
+}
+
+async function stampOf(path: string): Promise<Stamp | undefined> {
+  return stat(path).then(
+    ({ size, mtimeMs, ctimeMs }) => ({ size, mtimeMs, ctimeMs }),
+    () => undefined,
+  );
+}
 
 export class TranscriptWatcher {
   readonly #tails = new Map<string, TranscriptTail>();
@@ -52,7 +67,8 @@ export class TranscriptWatcher {
   #sources: LogSource[] = [];
   #watcher: FSWatcher | undefined;
   #sweep: NodeJS.Timeout | undefined;
-  readonly #mtimes = new Map<string, { mtimeMs: number; ctimeMs: number }>();
+  readonly #rescans = new Set<NodeJS.Timeout>();
+  readonly #stamps = new Map<string, Stamp>();
   #closed = false;
 
   constructor(readonly options: WatcherOptions) {
@@ -89,7 +105,7 @@ export class TranscriptWatcher {
     const opened = await Promise.all(
       groups.map((g) => this.#limit(() => this.#open(g, recent.has(g.key)))),
     );
-    await this.#rememberMtimes(files);
+    await this.#rememberStamps(files);
     this.#pruneState(new Set(files.map(logKey)));
 
     const backlog = opened.flatMap((r) => r.backlog);
@@ -119,6 +135,7 @@ export class TranscriptWatcher {
       },
     )
       .on("add", (path) => this.#schedule(path))
+      .on("addDir", (dir) => this.#rescanSoon(dir))
       .on("change", (path) => this.#schedule(path))
       .on("unlink", (path) => this.#schedule(path))
       .on("error", (err) => this.#log.error({ err }, "file watcher error"));
@@ -138,6 +155,7 @@ export class TranscriptWatcher {
   async close(): Promise<void> {
     this.#closed = true;
     clearInterval(this.#sweep);
+    for (const timer of this.#rescans) clearTimeout(timer);
     for (const job of this.#jobs.values()) clearTimeout(job.recheck);
     await this.#watcher?.close();
     await this.idle();
@@ -148,6 +166,23 @@ export class TranscriptWatcher {
       const running = [...this.#jobs.values()].filter((j) => j.running);
       if (running.length === 0) return;
       await Promise.all(running.map((j) => j.idle));
+    }
+  }
+
+  #rescanSoon(dir: string): void {
+    const timer = setTimeout(() => {
+      this.#rescans.delete(timer);
+      void this.#rescan(dir);
+    }, NEW_FOLDER_MS);
+    this.#rescans.add(timer);
+  }
+
+  async #rescan(dir: string): Promise<void> {
+    const entries = await readdir(dir, { recursive: true, withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const path = join(entry.parentPath, entry.name);
+      if (!this.#tailFor(path)?.has(path)) this.#schedule(path);
     }
   }
 
@@ -168,24 +203,17 @@ export class TranscriptWatcher {
       .filter(({ part }) => !part.sealed);
     await Promise.all(
       parts.map(async ({ tail, part }) => {
-        const info = await stat(part.path).then(
-          (s) => ({ size: s.size, mtimeMs: s.mtimeMs, ctimeMs: s.ctimeMs }),
-          () => undefined,
-        );
+        const info = await stampOf(part.path);
         if (!info) return;
         const key = logKey(part.path);
-        const previousMtime = this.#mtimes.get(key);
         const rewritten =
-          tail.agent === "cursor" &&
-          info.size === part.offset &&
-          previousMtime !== undefined &&
-          (info.mtimeMs !== previousMtime.mtimeMs || info.ctimeMs !== previousMtime.ctimeMs);
+          tail.agent === "cursor" && rewrittenInPlace(part.offset, info, this.#stamps.get(key));
         const changed = info.size !== part.offset || rewritten;
         const running = this.#jobs.get(this.#keyOf(part.path))?.running;
         if (changed) {
           if (!running) this.#schedule(part.path);
         } else {
-          this.#mtimes.set(key, { mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs });
+          this.#stamps.set(key, info);
         }
       }),
     );
@@ -371,7 +399,7 @@ export class TranscriptWatcher {
     if (source.agent === "cursor" && (await this.#cursorWasRewritten(tail, paths))) {
       tail.rereadCursorHistory();
     }
-    await this.#rememberMtimes(paths);
+    await this.#rememberStamps(paths);
 
     for (let attempt = 0; ; attempt++) {
       try {
@@ -410,14 +438,11 @@ export class TranscriptWatcher {
     }
   }
 
-  async #rememberMtimes(paths: readonly string[]): Promise<void> {
+  async #rememberStamps(paths: readonly string[]): Promise<void> {
     await Promise.all(
       paths.map(async (path) => {
-        const times = await stat(path).then(
-          (s) => ({ mtimeMs: s.mtimeMs, ctimeMs: s.ctimeMs }),
-          () => undefined,
-        );
-        if (times) this.#mtimes.set(logKey(path), times);
+        const stamp = await stampOf(path);
+        if (stamp) this.#stamps.set(logKey(path), stamp);
       }),
     );
   }
@@ -426,14 +451,9 @@ export class TranscriptWatcher {
     const parts = new Map(tail.parts.map((part) => [part.path, part]));
     for (const path of paths) {
       const part = parts.get(path);
-      const previous = this.#mtimes.get(logKey(path));
-      if (!part || !previous) continue;
-      const current = await stat(path).catch(() => undefined);
-      if (
-        current &&
-        current.size === part.offset &&
-        (current.mtimeMs !== previous.mtimeMs || current.ctimeMs !== previous.ctimeMs)
-      ) {
+      if (!part) continue;
+      const current = await stampOf(path);
+      if (current && rewrittenInPlace(part.offset, current, this.#stamps.get(logKey(path)))) {
         return true;
       }
     }

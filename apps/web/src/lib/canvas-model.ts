@@ -7,6 +7,7 @@ import type {
   TouchedFile,
 } from "@baton/core";
 import { headFinder } from "./delegation-family.js";
+import { alongOf, DEFAULT_FLOW, type FlowDirection, flowPoint } from "./flow.js";
 
 export const CARD_W = 236;
 export const CARD_H = 132;
@@ -124,13 +125,21 @@ function collapse(sessions: SessionInfo[], expanded: ReadonlySet<string> | undef
   return { shown, attached };
 }
 
-export function familySpot(head: CanvasPoint, index: number): CanvasPoint {
-  if (index === 0) return head;
-  const at = index - 1;
-  return {
-    x: head.x + (Math.floor(at / FAMILY_ROWS) + 1) * COLUMN,
-    y: head.y + (at % FAMILY_ROWS) * ROW,
-  };
+export function familyLayout(
+  family: readonly SessionInfo[],
+  head: CanvasPoint,
+  flow: FlowDirection = DEFAULT_FLOW,
+): CanvasPositions {
+  const [first] = family;
+  if (!first) return {};
+  const laid = personalLayout(family, {}, new Set(), flow);
+  const origin = laid[cardKey(first.sessionId)] ?? head;
+  return Object.fromEntries(
+    Object.entries(laid).map(([key, spot]) => [
+      key,
+      { x: head.x + spot.x - origin.x, y: head.y + spot.y - origin.y },
+    ]),
+  );
 }
 
 export function groupBox(
@@ -272,11 +281,13 @@ export function taskTitle(s: SessionInfo): { title: string; subtitle: string } {
   return { title: `${project.title || "Santaro"} · ${short}`, subtitle: project.subtitle };
 }
 
-const ROW = CARD_H + 40;
-const COLUMN = CARD_W + 96;
+export const PITCH: Record<FlowDirection, { along: number; across: number }> = {
+  "top-to-bottom": { along: CARD_H + 72, across: CARD_W + 56 },
+  "left-to-right": { along: CARD_W + 96, across: CARD_H + 40 },
+};
+const cellOf = (flow: FlowDirection) => flowPoint(flow, PITCH[flow].along, PITCH[flow].across);
 const PER_LEVEL = 8;
 const SHELF_COLUMNS = 8;
-const FAMILY_ROWS = 3;
 const CLEAR_X = 40;
 const CLEAR_Y = GROUP_HEAD + GROUP_PAD + 8;
 const REACH = 8;
@@ -418,10 +429,12 @@ function roomFor(
   wanted: CanvasPoint,
   mine: readonly CanvasPoint[],
   others: readonly Span[],
+  flow: FlowDirection,
 ): CanvasPoint | undefined {
   const boxedIn = others.some((other) => touches(span(mine), other));
   for (const { across, down } of NEARBY) {
-    const spot = { x: wanted.x + down * COLUMN, y: wanted.y + across * ROW };
+    const step = flowPoint(flow, down * PITCH[flow].along, across * PITCH[flow].across);
+    const spot = { x: wanted.x + step.x, y: wanted.y + step.y };
     if (mine.some((own) => overlaps(own, spot))) continue;
     const grown = boxedIn ? span([spot]) : span([...mine, spot]);
     if (!others.some((other) => touches(grown, other))) return spot;
@@ -429,7 +442,7 @@ function roomFor(
   return undefined;
 }
 
-function scattered(spots: readonly CanvasPoint[]): boolean {
+function scattered(spots: readonly CanvasPoint[], cell: CanvasPoint): boolean {
   const [first, ...rest] = spots;
   if (!first) return false;
   const reached = [first];
@@ -437,7 +450,7 @@ function scattered(spots: readonly CanvasPoint[]): boolean {
   for (let index = 0; index < reached.length; index++) {
     const from = reached[index] as CanvasPoint;
     const near = (spot: CanvasPoint) =>
-      Math.abs(spot.x - from.x) <= 2 * COLUMN && Math.abs(spot.y - from.y) <= 2 * ROW;
+      Math.abs(spot.x - from.x) <= 2 * cell.x && Math.abs(spot.y - from.y) <= 2 * cell.y;
     reached.push(...apart.filter(near));
     apart = apart.filter((spot) => !near(spot));
   }
@@ -450,10 +463,11 @@ function freeSpot(
   shelf: number,
   taken: readonly Span[],
   offset: CanvasPoint,
+  cell: CanvasPoint,
 ): CanvasPoint {
   const left = LEFT + offset.x;
-  for (let y = TOP + offset.y; ; y += ROW) {
-    for (let x = left; x === left || x + width <= LEFT + shelf; x += COLUMN) {
+  for (let y = TOP + offset.y; ; y += cell.y) {
+    for (let x = left; x === left || x + width <= LEFT + shelf; x += cell.x) {
       const spot = { left: x, top: y, right: x + width, bottom: y + height };
       if (!taken.some((other) => touches(spot, other))) return { x, y };
     }
@@ -464,7 +478,9 @@ export function personalLayout(
   sessions: readonly SessionInfo[],
   previous: CanvasPositions = {},
   pinned: ReadonlySet<string> = new Set(),
+  flow: FlowDirection = DEFAULT_FLOW,
 ): CanvasPositions {
+  const cell = cellOf(flow);
   const blocks = new Map<string, SessionInfo[]>();
   const keyOf = taskKeys(dedupe(sessions));
   for (const session of dedupe(sessions)) {
@@ -497,7 +513,10 @@ export function personalLayout(
   for (const [key, area] of [...claimed].sort(([, a], [, b]) => size(b) - size(a))) {
     const cards = blocks.get(key) ?? [];
     if (cards.some((card) => pinned.has(cardKey(card.sessionId)))) continue;
-    const spread = scattered(cards.flatMap((card) => positions[cardKey(card.sessionId)] ?? []));
+    const spread = scattered(
+      cards.flatMap((card) => positions[cardKey(card.sessionId)] ?? []),
+      cell,
+    );
     if (!spread || !neighbours(key).some((other) => touches(area, other))) continue;
     claimed.delete(key);
     for (const card of cards) delete positions[cardKey(card.sessionId)];
@@ -519,17 +538,18 @@ export function personalLayout(
       const upstream = spotsOf(
         feeders(card, block).map((id) => block.get(id) as SessionInfo),
       ).reduce<CanvasPoint | undefined>(
-        (far, spot) => (!far || spot.x > far.x ? spot : far),
+        (far, spot) => (!far || alongOf(flow, spot) > alongOf(flow, far) ? spot : far),
         undefined,
       );
       const area = span(mine);
       const needed = card.santaro?.dependencies ?? [];
       const tied = leans(card, block).some((id) => needed.includes(id));
       const lean = tied ? { x: 0, y: 0 } : sway(card.sessionId);
+      const next = flowPoint(flow, PITCH[flow].along, 0);
       const wanted = upstream
-        ? { x: upstream.x + COLUMN + lean.x, y: upstream.y + lean.y }
+        ? { x: upstream.x + next.x + lean.x, y: upstream.y + next.y + lean.y }
         : { x: area.left + lean.x, y: area.top + lean.y };
-      const spot = roomFor(wanted, mine, around(key));
+      const spot = roomFor(wanted, mine, around(key), flow);
       if (!spot) {
         for (const moving of cards) delete positions[cardKey(moving.sessionId)];
         claimed.delete(key);
@@ -541,7 +561,7 @@ export function personalLayout(
     }
   }
   const total = blocks.size === 0 ? 0 : [...blocks.values()].flat().length + absent.length;
-  const shelf = Math.max(SHELF_COLUMNS, Math.ceil(Math.sqrt(total * 2.5))) * COLUMN;
+  const shelf = Math.max(SHELF_COLUMNS, Math.ceil(Math.sqrt(total * 2.5))) * cell.x;
   for (const [key, cards] of fresh) {
     const rows = tiers(cards);
     const block = new Map(cards.map((card) => [card.sessionId, card]));
@@ -549,18 +569,23 @@ export function personalLayout(
     const shape = rows.flatMap((row, level) =>
       row.map(({ card, column }) => {
         const lean = sway(chainHead(card, block));
-        return {
-          key: cardKey(card.sessionId),
-          x: level * COLUMN + lean.x,
-          y: Math.round((column - first) * ROW) + lean.y,
-        };
+        const at = flowPoint(
+          flow,
+          level * PITCH[flow].along,
+          Math.round((column - first) * PITCH[flow].across),
+        );
+        return { key: cardKey(card.sessionId), x: at.x + lean.x, y: at.y + lean.y };
       }),
     );
     const area = span(shape);
-    const origin = freeSpot(area.right - area.left, area.bottom - area.top, shelf, around(key), {
-      x: nudge(`left ${key}`, 32),
-      y: nudge(`top ${key}`, 44),
-    });
+    const origin = freeSpot(
+      area.right - area.left,
+      area.bottom - area.top,
+      shelf,
+      around(key),
+      { x: nudge(`left ${key}`, 32), y: nudge(`top ${key}`, 44) },
+      cell,
+    );
     const placed: CanvasPoint[] = [];
     for (const card of shape) {
       const spot = { x: origin.x + card.x - area.left, y: origin.y + card.y - area.top };

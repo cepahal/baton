@@ -36,6 +36,7 @@ const Feed = z.array(
   }),
 );
 const PAGE = 24;
+const FAILED_STATUSES = new Set(["failed", "timed_out"]);
 const Context = z.object({
   orchestrator_id: z.uuid().nullish(),
   depends_on: z.array(z.uuid()).max(32).default([]),
@@ -121,7 +122,7 @@ export async function readSantaroUsage(home = agentlinkHome()): Promise<SantaroU
   return undefined;
 }
 
-function subagent(row: Row) {
+function subagent(row: Row, failed: boolean) {
   let graph: z.infer<typeof Context> | undefined;
   if (row.baton_context) {
     try {
@@ -135,6 +136,7 @@ function subagent(row: Row) {
     ...(graph?.title ? { title: graph.title } : {}),
     ...(graph?.domain ? { domain: graph.domain } : {}),
     ...(graph?.depth ? { depth: graph.depth } : {}),
+    ...(failed ? { failed } : {}),
     ...(graph?.orchestrator_id
       ? { parentSessionId: `santaro-orchestrator:${graph.orchestrator_id}` }
       : {}),
@@ -159,6 +161,7 @@ export function watchSantaro(
   const decoders = new Map<string, TextDecoder>();
   const files = new Map<number, SantaroFiles>();
   const models = new Map<string, NonNullable<Row["model"]>>();
+  const failed = new Set<string>();
   const streams = new Map<number, { parser: SantaroStreamParser; partial: string }>();
   const agentOf = (model: Row["model"] | undefined): BatonEvent["agent"] =>
     model === "claude"
@@ -263,7 +266,11 @@ export function watchSantaro(
   };
 
   function eventsFor(row: Row): BatonEvent[] {
-    const info = subagent(row);
+    if (row.kind === "task") {
+      if (FAILED_STATUSES.has(row.status ?? "")) failed.add(row.task_id);
+      else failed.delete(row.task_id);
+    }
+    const info = subagent(row, failed.has(row.task_id));
     const runs = event(row, info);
     const parent = info.parentSessionId;
     const run = runs[runs.length - 1];
@@ -302,6 +309,7 @@ export function watchSantaro(
       decoders.clear();
       files.clear();
       models.clear();
+      failed.clear();
       streams.clear();
     }
     for (let page = 0; page < 8 && !controller.signal.aborted; page++) {

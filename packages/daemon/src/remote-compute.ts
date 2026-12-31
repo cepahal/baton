@@ -1861,7 +1861,11 @@ export class RemoteCompute {
       meta: {
         model: task.modelId,
         status: task.state,
-        santaro: { role: "orchestrator", title: `Remote · ${task.modelId}` },
+        santaro: {
+          role: "orchestrator",
+          title: `Remote · ${task.modelId}`,
+          ...(task.state === "failed" ? { failed: true } : {}),
+        },
         remote: {
           direction: task.direction,
           worker: task.peerName,

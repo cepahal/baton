@@ -4,11 +4,13 @@ import {
   CARD_H,
   CARD_W,
   type CanvasLink,
+  PITCH,
   personalLayout,
   taskKeys,
   taskTitle,
   trunkLinks,
 } from "../src/lib/canvas-model.js";
+import { alongOf, DEFAULT_FLOW, FlowDirection, flowPoint } from "../src/lib/flow.js";
 
 const run = (sessionId: string, santaro: SessionInfo["santaro"]): SessionInfo => ({
   agent: "codex",
@@ -41,15 +43,25 @@ const overlapping = (positions: CanvasPositions) => {
   );
 };
 
-const lefts = (positions: CanvasPositions, cards: readonly SessionInfo[]) =>
-  cards.map((card) => positions[`session:${card.sessionId}`]?.x ?? 0);
+const acrossOf = (flow: FlowDirection, spot: { x: number; y: number }) =>
+  flow === "left-to-right" ? spot.y : spot.x;
 
-const columns = (positions: CanvasPositions, cards: readonly SessionInfo[]) => {
-  const all = lefts(positions, cards);
-  return new Set(all.map((x) => Math.round((x - Math.min(...all)) / (CARD_W + 96)))).size;
-};
+const spotOf = (positions: CanvasPositions, id: string) =>
+  positions[`session:${id}`] ?? { x: Number.NaN, y: Number.NaN };
 
-describe("task layout", () => {
+describe.each(FlowDirection.options)("task layout %s", (flow) => {
+  const lay = (
+    sessions: readonly SessionInfo[],
+    previous?: CanvasPositions,
+    pinned?: ReadonlySet<string>,
+  ) => personalLayout(sessions, previous, pinned, flow);
+  const depths = (positions: CanvasPositions, cards: readonly SessionInfo[]) =>
+    cards.map((card) => alongOf(flow, spotOf(positions, card.sessionId)));
+  const levels = (positions: CanvasPositions, cards: readonly SessionInfo[]) => {
+    const all = depths(positions, cards);
+    return new Set(all.map((at) => Math.round((at - Math.min(...all)) / PITCH[flow].along))).size;
+  };
+
   it("keeps one task's runs together under its own name", () => {
     const [lead, worker] = task("login", 1) as [SessionInfo, SessionInfo];
     const [other] = task("other", 0) as [SessionInfo];
@@ -69,30 +81,32 @@ describe("task layout", () => {
     const keyOf = taskKeys([chat, worker, unrelated]);
     expect(keyOf(chat)).toBe(keyOf(worker));
     expect(keyOf(unrelated)).not.toBe(keyOf(chat));
-    const layout = personalLayout([worker, chat]);
-    expect(layout["session:santaro:w"]?.y).toBe(layout["session:7c3b7f10"]?.y);
+    const layout = lay([worker, chat]);
+    const [parent, child] = [spotOf(layout, chat.sessionId), spotOf(layout, worker.sessionId)];
+    expect(acrossOf(flow, child)).toBe(acrossOf(flow, parent));
+    expect(alongOf(flow, child)).toBe(alongOf(flow, parent) + PITCH[flow].along);
   });
 
   it("takes its shape from how the work depended on itself", () => {
     const fan = task("fan", 3);
     const chain = task("chain", 3, true);
-    const layout = personalLayout([...fan, ...chain]);
-    expect(columns(layout, fan)).toBe(2);
-    expect(columns(layout, chain)).toBe(4);
+    const layout = lay([...fan, ...chain]);
+    expect(levels(layout, fan)).toBe(2);
+    expect(levels(layout, chain)).toBe(4);
     expect(overlapping(layout)).toBe(false);
   });
 
   it("hangs side-by-side runs a little unevenly, the same way every time", () => {
     const fan = task("fan", 4);
-    const layout = personalLayout(fan);
-    expect(new Set(lefts(layout, fan.slice(1))).size).toBeGreaterThan(1);
-    expect(personalLayout(fan)).toEqual(layout);
+    const layout = lay(fan);
+    expect(new Set(depths(layout, fan.slice(1))).size).toBeGreaterThan(1);
+    expect(lay(fan)).toEqual(layout);
   });
 
   it("adds new sessions without moving the ones already placed", () => {
     const first = [...task("a", 2), ...task("b", 1)];
-    const before = personalLayout(first);
-    const after = personalLayout([...first, ...task("a", 3).slice(3), ...task("c", 2)], before);
+    const before = lay(first);
+    const after = lay([...first, ...task("a", 3).slice(3), ...task("c", 2)], before);
     for (const [key, spot] of Object.entries(before)) expect(after[key]).toEqual(spot);
     expect(Object.keys(after)).toHaveLength(Object.keys(before).length + 4);
     expect(overlapping(after)).toBe(false);
@@ -105,18 +119,19 @@ describe("task layout", () => {
       parentSessionId: "santaro-orchestrator:checked",
       dependencies: ["santaro:checked-2"],
     });
-    const layout = personalLayout([...cards, check]);
-    const checked = layout["session:santaro:checked-2"];
-    expect(layout["session:santaro:check"]?.y).toBe(checked?.y);
-    expect(layout["session:santaro:check"]?.x).toBeGreaterThan(checked?.x ?? 0);
+    const layout = lay([...cards, check]);
+    const checked = spotOf(layout, "santaro:checked-2");
+    const checker = spotOf(layout, check.sessionId);
+    expect(acrossOf(flow, checker)).toBe(acrossOf(flow, checked));
+    expect(alongOf(flow, checker)).toBeGreaterThan(alongOf(flow, checked));
   });
 
   it("keeps a task that grows next to a neighbour from spreading over it", () => {
     let seen = [...task("a", 1), ...task("b", 1), ...task("c", 1)];
-    let layout = personalLayout(seen);
+    let layout = lay(seen);
     for (let workers = 2; workers <= 6; workers++) {
       seen = [...seen, task("a", workers).at(-1) as SessionInfo];
-      layout = personalLayout(seen, layout);
+      layout = lay(seen, layout);
     }
     const area = (name: string) => {
       const spots = seen
@@ -141,28 +156,36 @@ describe("task layout", () => {
   it("re-places a task spread across its neighbours, unless it was placed by hand", () => {
     const spread = [...task("a", 1), ...task("b", 0)];
     const stale = {
-      "session:santaro-orchestrator:a": { x: 0, y: 0 },
-      "session:santaro:a-0": { x: 2000, y: 1000 },
-      "session:santaro-orchestrator:b": { x: 1000, y: 500 },
+      "session:santaro-orchestrator:a": flowPoint(flow, 0, 0),
+      "session:santaro:a-0": flowPoint(flow, 2000, 1000),
+      "session:santaro-orchestrator:b": flowPoint(flow, 1000, 500),
     };
-    const tidied = personalLayout(spread, stale);
+    const tidied = lay(spread, stale);
     const gap = (positions: CanvasPositions) =>
       Math.abs(
-        (positions["session:santaro:a-0"]?.y ?? 0) -
-          (positions["session:santaro-orchestrator:a"]?.y ?? 0),
+        acrossOf(flow, spotOf(positions, "santaro:a-0")) -
+          acrossOf(flow, spotOf(positions, "santaro-orchestrator:a")),
       );
-    expect(gap(tidied)).toBeLessThan(CARD_H);
+    expect(gap(tidied)).toBeLessThan(flow === "left-to-right" ? CARD_H : CARD_W);
     expect(tidied["session:santaro-orchestrator:b"]).toEqual(
       stale["session:santaro-orchestrator:b"],
     );
-    expect(personalLayout(spread, tidied)).toEqual(tidied);
-    expect(personalLayout(spread, stale, new Set(["session:santaro:a-0"]))).toEqual(stale);
+    expect(lay(spread, tidied)).toEqual(tidied);
+    expect(lay(spread, stale, new Set(["session:santaro:a-0"]))).toEqual(stale);
   });
 
   it("does not put a new task where a filtered-out one was", () => {
-    const hidden = personalLayout(task("a", 2));
-    const shown = personalLayout(task("b", 2), hidden);
+    const hidden = lay(task("a", 2));
+    const shown = lay(task("b", 2), hidden);
     expect(overlapping({ ...hidden, ...shown })).toBe(false);
+  });
+});
+
+describe("flow direction", () => {
+  it("lays out top to bottom unless told otherwise", () => {
+    const cards = task("a", 3, true);
+    expect(DEFAULT_FLOW).toBe("top-to-bottom");
+    expect(personalLayout(cards)).toEqual(personalLayout(cards, {}, new Set(), "top-to-bottom"));
   });
 });
 
